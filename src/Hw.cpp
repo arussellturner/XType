@@ -380,19 +380,23 @@ constexpr int kButtonCount = sizeof(kButtons) / sizeof(kButtons[0]);
 // a press made while the main loop is busy (a screen update, a save) is still
 // seen, and several quick presses are all counted.
 constexpr int kButtonQueueLen = 16;
+constexpr int kTouchQueueLen = 16;
 constexpr uint32_t kButtonSampleMs = 10;
 QueueHandle_t g_buttonQueue = nullptr;
+QueueHandle_t g_touchQueue = nullptr;
 
 // The power and OK buttons each have two meanings: a short press is reported
 // when the button is released, a long press as soon as it has been held this
 // long (without waiting for the release). The other buttons report on press.
 constexpr uint32_t kLongPressMs = 700;
+constexpr uint8_t kArmReleaseSamples = 5;  // 50 ms of continuous release before arming power
 
 struct HoldButton {
   uint8_t index;
   xcore::Key shortKey;
   xcore::Key longKey;
-  bool armed;  // false until seen released once (see buttonTask)
+  bool armed;  // false until seen released continuously (see buttonTask)
+  uint8_t releasedSamples = 0;
   bool down = false;
   bool longSent = false;
   uint32_t downAt = 0;
@@ -405,7 +409,9 @@ void buttonTask(void*) {
   };
   // The press that woke the device must not count as a new press (it would put
   // the device straight back to sleep), so the power button is ignored until it
-  // has been seen released once.
+  // has been continuously released for kArmReleaseSamples ticks. Checking the
+  // physical pin as well prevents arming on the first tick before InputManager's
+  // debounce has populated currentState.
   HoldButton holds[] = {
       {InputManager::BTN_POWER, xcore::Key::BtnPower, xcore::Key::BtnPowerLong, false},
       {InputManager::BTN_CONFIRM, xcore::Key::BtnConfirm, xcore::Key::BtnConfirmLong, true},
@@ -414,8 +420,14 @@ void buttonTask(void*) {
     g_input.update();
     for (HoldButton& b : holds) {
       const bool pressed = g_input.isPressed(b.index);
+      const bool rawPressed =
+          b.index == InputManager::BTN_POWER && g_input.isPowerButtonPhysicallyPressed();
       if (!b.armed) {
-        if (!pressed) b.armed = true;
+        if (!pressed && !rawPressed) {
+          if (++b.releasedSamples >= kArmReleaseSamples) b.armed = true;
+        } else {
+          b.releasedSamples = 0;
+        }
       } else if (pressed && !b.down) {
         b.down = true;
         b.longSent = false;
@@ -434,13 +446,18 @@ void buttonTask(void*) {
       if (g_input.wasPressed(kButtons[i].index)) send(key);
     }
     if (g_input.hasTouch()) {
-      // X4 Pro has no physical OK/Back GPIO buttons; map touch taps and the
-      // GT911 capacitive Home key so menus and view toggling work without a keyboard.
+      // X4 Pro has no physical OK/Back GPIO buttons; map touch coordinates to
+      // touch events and the GT911 capacitive Home key to Back.
       if (g_input.wasHomeKeyTapped()) send(xcore::Key::BtnBack);
+      auto sendTouch = [](float nx, float ny, bool longPress) {
+        if (!g_touchQueue) return;
+        const TouchEvent tev{nx, ny, longPress};
+        xQueueSend(g_touchQueue, &tev, 0);
+      };
       float nx = 0;
       float ny = 0;
-      if (g_input.wasTouchTap(nx, ny)) send(xcore::Key::BtnConfirm);
-      if (g_input.wasTouchLongPress(nx, ny)) send(xcore::Key::BtnConfirmLong);
+      if (g_input.wasTouchTap(nx, ny)) sendTouch(nx, ny, false);
+      if (g_input.wasTouchLongPress(nx, ny)) sendTouch(nx, ny, true);
     }
     vTaskDelay(pdMS_TO_TICKS(kButtonSampleMs));
   }
@@ -508,6 +525,7 @@ bool begin() {
 
   g_input.begin();
   g_buttonQueue = xQueueCreate(kButtonQueueLen, sizeof(uint8_t));
+  if (g_input.hasTouch()) g_touchQueue = xQueueCreate(kTouchQueueLen, sizeof(TouchEvent));
   if (g_buttonQueue) xTaskCreate(buttonTask, "buttons", 3072, nullptr, 3, nullptr);
   g_sdReady = SdMan.begin();
   g_display.begin();
@@ -626,6 +644,12 @@ bool pollButton(xcore::KeyEvent& ev) {
   ev = xcore::KeyEvent{};
   ev.key = static_cast<xcore::Key>(key);
   return true;
+}
+
+bool hasTouch() { return g_input.hasTouch(); }
+
+bool pollTouch(TouchEvent& ev) {
+  return g_touchQueue && xQueueReceive(g_touchQueue, &ev, 0) == pdTRUE;
 }
 
 int batteryPercent() {

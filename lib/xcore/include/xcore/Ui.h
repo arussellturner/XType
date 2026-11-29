@@ -31,17 +31,21 @@ enum class ViewIcon : uint8_t {
 };
 // `right` is drawn at the right edge (the battery level); to its left, in this
 // order, `icon`, `page` ("2 of 7") and `notices` (either may be null); `left`
-// gets the rest.
+// gets the rest. When `kbButton` is true, an on-screen keyboard toggle icon is
+// drawn at the far right edge and `right` shifts left of it.
 void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon = ViewIcon::None,
-                   const char* notices = nullptr, const char* page = nullptr);
+                   const char* notices = nullptr, const char* page = nullptr, bool kbButton = false,
+                   bool kbActive = false);
+bool hitTestKeyboardToggle(const Canvas& c, int x, int y);
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);
-// Labels in boxes directly above the X4's four front buttons, in their physical
-// order: Back, OK, Left, Right. An empty or null label leaves its place blank.
-// Only meaningful in portrait, where those buttons sit under the screen: in any
-// other orientation nothing is drawn and false is returned, so the caller can
-// fall back to drawHintBar().
-bool drawButtonBar(Canvas& c, const char* const labels[4]);
+
+enum class ButtonIcon : uint8_t { None, Back, Confirm, Up, Down };
+
+// Icon boxes next to the X4's four front buttons (in their physical order:
+// Back, OK, Left/Up, Right/Down), rotated to match the screen orientation so
+// every orientation shows button indicators along its button edge.
+void drawButtonBar(Canvas& c, const ButtonIcon icons[4]);
 
 // Draws text wrapped to `width`, honouring '\n'. Returns the y below the last line.
 int drawWrapped(Canvas& c, const Font& font, int x, int y, int width, const char* text);
@@ -51,6 +55,8 @@ struct TextArea {
   int x, y, width, height;
 };
 TextArea textArea(const Canvas& c);
+// Area between status bar and control button bar (used by menus and help).
+TextArea controlArea(const Canvas& c);
 // Number of text lines of `font` that fit in the text area.
 int editorRows(const Canvas& c, const Font& font);
 
@@ -99,8 +105,17 @@ class TextField {
   bool backspace();
 };
 
-// "Title / prompt / [field]" screen.
-void drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field, const char* error);
+struct TextEntryLayout {
+  int boxX = 0;
+  int boxY = 0;
+  int boxW = 0;
+  int boxH = 0;
+  int actionsY = 0;
+};
+
+// "Title / prompt / [field]" screen. Returns geometry for touch controls.
+TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
+                              const char* error);
 
 // Centered title with a wrapped body below it.
 void drawMessage(Canvas& c, const char* title, const char* body);

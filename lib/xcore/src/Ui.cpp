@@ -10,18 +10,39 @@ namespace xcore::ui {
 namespace {
 constexpr int kBarPad = 5;   // vertical padding inside status/hint bars
 constexpr int kRowPad = 7;   // vertical padding inside menu rows
+constexpr int kSideBarW = 36;  // width of vertical button indicator bar in landscape
 constexpr int kTextTopGap = 6;
 constexpr int kTextBottomGap = 4;
 
-struct Content {
-  int x, y, width, height;
-};
-// Area between the status bar and the hint bar.
-Content contentArea(const Canvas& c) {
+// Full-width area between status bar and bottom hint strip (dialogs and QR).
+TextArea dialogArea(const Canvas& c) {
   const int top = statusBarHeight() + 10;
   return {kMargin, top, c.width() - 2 * kMargin, c.height() - top - hintBarHeight() - 6};
 }
 }  // namespace
+
+TextArea controlArea(const Canvas& c) {
+  const int baseTop = statusBarHeight() + 10;
+  const int bottomPad = hintBarHeight() + 6;
+  switch (c.orientation()) {
+    case Orientation::Portrait:
+      return {kMargin, baseTop, c.width() - 2 * kMargin, c.height() - baseTop - bottomPad};
+    case Orientation::PortraitFlipped: {
+      // Button bar sits directly below the status bar along the top bezel.
+      const int top = statusBarHeight() + hintBarHeight() + 10;
+      return {kMargin, top, c.width() - 2 * kMargin, c.height() - top - bottomPad};
+    }
+    case Orientation::Landscape:
+      // Button bar sits along the right edge.
+      return {kMargin, baseTop, c.width() - kMargin - (kSideBarW + 2 + kMargin), c.height() - baseTop - bottomPad};
+    case Orientation::LandscapeFlipped: {
+      // Button bar sits along the left edge.
+      const int left = kSideBarW + 2 + kMargin;
+      return {left, baseTop, c.width() - left - kMargin, c.height() - baseTop - bottomPad};
+    }
+  }
+  return dialogArea(c);
+}
 
 const Font& uiFont() { return face(Face::Regular, 1); }
 const Font& uiBoldFont() { return face(Face::Bold, 1); }
@@ -35,17 +56,42 @@ namespace {
 // word per row, bit 29 leftmost.
 constexpr int kViewIconW = 30;
 constexpr int kViewIconH = 18;
+constexpr int kKbIconW = 28;
+constexpr int kKbIconH = 18;
 constexpr uint32_t kMarkdownIcon[kViewIconH] = {
     0x0FFFFFFC, 0x1FFFFFFE, 0x38000007, 0x30000003, 0x30000003, 0x31830303,
     0x31C70303, 0x31EF0303, 0x31BB0303, 0x31931FE3, 0x31830FC3, 0x31830783,
     0x31830303, 0x30000003, 0x30000003, 0x38000007, 0x1FFFFFFE, 0x0FFFFFFC};
+
+void drawKeyboardIcon(Canvas& c, int x, int y, bool active) {
+  if (active) {
+    c.fillRect(x, y, kKbIconW, kKbIconH, true);
+  } else {
+    c.drawRect(x, y, kKbIconW, kKbIconH, true);
+  }
+  const bool fg = !active;
+  // 3 compact key rows inside the 28x18 frame
+  for (int col = 0; col < 5; ++col) {
+    c.fillRect(x + 4 + col * 4, y + 4, 3, 2, fg);
+    c.fillRect(x + 5 + col * 4, y + 8, 3, 2, fg);
+  }
+  c.fillRect(x + 4, y + 12, 3, 2, fg);
+  c.fillRect(x + 9, y + 12, 10, 2, fg);
+  c.fillRect(x + 21, y + 12, 3, 2, fg);
+}
 }  // namespace
 
 void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon, const char* notices,
-                   const char* page) {
+                   const char* page, bool kbButton, bool kbActive) {
   const Font& f = smallFont();
   const int baseline = kBarPad + f.ascent;
   int x = c.width() - kMargin;  // everything on the right is laid out leftwards from here
+  if (kbButton) {
+    x -= kKbIconW;
+    const int iconTop = (statusBarHeight() - 1 - kKbIconH) / 2;
+    drawKeyboardIcon(c, x, iconTop, kbActive);
+    x -= 10;
+  }
   if (right && *right) {
     x -= f.textWidth(right);
     c.drawText(f, x, baseline, right);
@@ -77,6 +123,10 @@ void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon
   c.hline(0, statusBarHeight() - 1, c.width());
 }
 
+bool hitTestKeyboardToggle(const Canvas& c, int x, int y) {
+  return x >= c.width() - 72 && x < c.width() && y >= 0 && y < statusBarHeight() + 24;
+}
+
 void drawHintBar(Canvas& c, const char* text) {
   const Font& f = smallFont();
   const int top = c.height() - hintBarHeight();
@@ -84,24 +134,101 @@ void drawHintBar(Canvas& c, const char* text) {
   if (text && *text) c.drawTextEllipsis(f, kMargin, top + 1 + kBarPad + f.ascent, text, c.width() - 2 * kMargin);
 }
 
-bool drawButtonBar(Canvas& c, const char* const labels[4]) {
-  if (c.orientation() != Orientation::Portrait) return false;
-  // Left edges and width of the areas above the four buttons on the 480 px wide
-  // screen (the same positions CrossPoint labels them at).
-  constexpr int kX[4] = {25, 130, 245, 350};
-  constexpr int kW = 106;
-  const Font& f = smallFont();
-  const int top = c.height() - hintBarHeight() + 1;
-  const int boxH = hintBarHeight() - 2;
-  for (int i = 0; i < 4; ++i) {
-    const char* label = labels[i];
-    if (!label || !*label) continue;
-    c.drawRect(kX[i], top, kW, boxH);
-    const int w = f.textWidth(label);
-    const int tx = w < kW - 8 ? kX[i] + (kW - w) / 2 : kX[i] + 4;
-    c.drawTextEllipsis(f, tx, top + (boxH - f.lineHeight) / 2 + f.ascent, label, kW - 8);
+namespace {
+
+void drawBitmask(Canvas& c, int x, int y, int w, int h, const uint32_t* rows) {
+  for (int r = 0; r < h; ++r) {
+    for (int col = 0; col < w; ++col) {
+      if (rows[r] & (1u << (w - 1 - col))) c.pixel(x + col, y + r);
+    }
   }
-  return true;
+}
+
+void drawButtonIcon(Canvas& c, ButtonIcon icon, int cx, int cy) {
+  switch (icon) {
+    case ButtonIcon::Back: {
+      // 18 x 13 curved return arrow (↩)
+      constexpr int kW = 18;
+      constexpr int kH = 13;
+      constexpr uint32_t kRows[kH] = {
+          0x03000, 0x07000, 0x0F000, 0x1FFF0, 0x3FFF8, 0x1FFFC, 0x0F00E,
+          0x0700E, 0x0300E, 0x0000E, 0x01FFC, 0x01FF8, 0x00000,
+      };
+      drawBitmask(c, cx - kW / 2, cy - kH / 2, kW, kH, kRows);
+      break;
+    }
+    case ButtonIcon::Confirm: {
+      // 18 x 13 checkmark (✓)
+      constexpr int kW = 18;
+      constexpr int kH = 13;
+      constexpr uint32_t kRows[kH] = {
+          0x00006, 0x0000F, 0x0001E, 0x0003C, 0x00078, 0x180F0, 0x3C1E0,
+          0x1E3C0, 0x0F780, 0x07F00, 0x03E00, 0x01C00, 0x00800,
+      };
+      drawBitmask(c, cx - kW / 2, cy - kH / 2, kW, kH, kRows);
+      break;
+    }
+    case ButtonIcon::Up:
+      for (int r = 0; r < 8; ++r) c.hline(cx - r, cy - 4 + r, 2 * r + 1);
+      break;
+    case ButtonIcon::Down:
+      for (int r = 0; r < 8; ++r) c.hline(cx - (7 - r), cy - 4 + r, 2 * (7 - r) + 1);
+      break;
+    case ButtonIcon::None:
+      break;
+  }
+}
+
+}  // namespace
+
+void drawButtonBar(Canvas& c, const ButtonIcon icons[4]) {
+  // Physical positions along the button edge, mapped from portrait X = {25, 130, 245, 350}, W = 106.
+  constexpr int kPortraitX[4] = {25, 130, 245, 350};
+  constexpr int kBoxSpan = 106;
+  const int barH = hintBarHeight() - 2;
+  const int topClamp = statusBarHeight() + 2;
+
+  for (int i = 0; i < 4; ++i) {
+    if (icons[i] == ButtonIcon::None) continue;
+    int bx = 0, by = 0, bw = 0, bh = 0;
+    const int p0 = kPortraitX[i];
+    const int p1 = p0 + kBoxSpan;
+    switch (c.orientation()) {
+      case Orientation::Portrait:
+        bx = p0;
+        by = c.height() - hintBarHeight() + 1;
+        bw = kBoxSpan;
+        bh = barH;
+        break;
+      case Orientation::PortraitFlipped:
+        // Horizontally mirrored (x_flipped = 479 - x_portrait) at the top under the status bar.
+        bx = Canvas::kPanelH - p1;
+        by = topClamp;
+        bw = kBoxSpan;
+        bh = barH;
+        break;
+      case Orientation::LandscapeFlipped:
+        // Left edge (physical bottom of portrait = right edge of panel = left edge when flipped).
+        bx = 2;
+        by = p0 < topClamp ? topClamp : p0;
+        bw = kSideBarW;
+        bh = p1 - by;
+        break;
+      case Orientation::Landscape: {
+        // Right edge (panel py = 479 - x_portrait, so inverted top-to-bottom).
+        const int y0 = Canvas::kPanelH - p1;
+        const int y1 = Canvas::kPanelH - p0;
+        bx = c.width() - kSideBarW - 2;
+        by = y0 < topClamp ? topClamp : y0;
+        bw = kSideBarW;
+        bh = y1 - by;
+        break;
+      }
+    }
+    if (bw <= 0 || bh <= 0) continue;
+    c.drawRect(bx, by, bw, bh);
+    drawButtonIcon(c, icons[i], bx + bw / 2, by + bh / 2);
+  }
 }
 
 int drawWrapped(Canvas& c, const Font& font, int x, int y, int width, const char* text) {
@@ -217,7 +344,7 @@ void Menu::moveDown() {
 }
 
 void Menu::draw(Canvas& c) const {
-  const Content area = contentArea(c);
+  const TextArea area = controlArea(c);
   const Font& tf = uiBoldFont();
   const Font& f = uiFont();
   const Font& df = smallFont();
@@ -316,8 +443,9 @@ bool TextField::backspace() {
   return true;
 }
 
-void drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field, const char* error) {
-  const Content area = contentArea(c);
+TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
+                              const char* error) {
+  const TextArea area = controlArea(c);
   const Font& tf = uiBoldFont();
   const Font& f = uiFont();
   int y = area.y;
@@ -325,11 +453,12 @@ void drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextF
   y += tf.lineHeight + 12;
   if (prompt && *prompt) y = drawWrapped(c, f, area.x, y, area.width, prompt) + 8;
 
+  const int boxTop = y;
   const int boxH = f.lineHeight + 16;
-  c.drawRect(area.x, y, area.width, boxH);
-  c.drawRect(area.x + 1, y + 1, area.width - 2, boxH - 2);
+  c.drawRect(area.x, boxTop, area.width, boxH);
+  c.drawRect(area.x + 1, boxTop + 1, area.width - 2, boxH - 2);
   const int innerW = area.width - 24;
-  const int baseline = y + 8 + f.ascent;
+  const int baseline = boxTop + 8 + f.ascent;
 
   // Masked fields show bullets for everything but the character just typed.
   std::string shown;
@@ -346,14 +475,15 @@ void drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextF
     start += utf8Len(shown.c_str(), len, start);
   }
   const int endX = c.drawText(f, area.x + 12, baseline, shown.c_str() + start, len - start);
-  c.fillRect(endX + 1, y + 8, 2, f.lineHeight);
+  c.fillRect(endX + 1, boxTop + 8, 2, f.lineHeight);
   y += boxH + 12;
 
-  if (error && *error) drawWrapped(c, f, area.x, y, area.width, error);
+  if (error && *error) y = drawWrapped(c, f, area.x, y, area.width, error) + 12;
+  return {area.x, boxTop, area.width, boxH, y};
 }
 
 void drawMessage(Canvas& c, const char* title, const char* body) {
-  const Content area = contentArea(c);
+  const TextArea area = dialogArea(c);
   const Font& tf = uiBoldFont();
   int y = area.y;
   if (title && *title) {
@@ -365,7 +495,7 @@ void drawMessage(Canvas& c, const char* title, const char* body) {
 
 void drawQr(Canvas& c, const char* title, const char* body, const char* code, int size, QrModuleFn module,
             void* ctx) {
-  const Content area = contentArea(c);
+  const TextArea area = dialogArea(c);
   const Font& tf = uiBoldFont();
   int y = area.y;
   c.drawTextEllipsis(tf, area.x, y + tf.ascent, title, area.width);

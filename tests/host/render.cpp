@@ -10,6 +10,7 @@
 #include "xcore/FontData.h"
 #include "xcore/MarkdownView.h"
 #include "xcore/TextBuffer.h"
+#include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
 
 using namespace xcore;
@@ -177,7 +178,7 @@ int main(int argc, char** argv) {
     menu.add("Chapter seven", "", true, "40 words \xC2\xB7 synced 11/28/26 9:02 PM");
     menu.add("A note with quite a long name to elide", "", true, "8 words \xC2\xB7 not synced");
     menu.add("All notes");
-    menu.add("Font settings", ">");
+    menu.add("Settings", ">");
     menu.add("Keyboard", "Connected");
     menu.add("Wi-Fi", "Not set up");
     menu.add("Sync / Save", "");
@@ -187,8 +188,14 @@ int main(int argc, char** argv) {
     ui::drawStatusBar(c, "XType", "87%");
     menu.draw(c);
     {
-      const char* const labels[4] = {"Back", "Select", "Up", "Down"};
-      if (!ui::drawButtonBar(c, labels)) ui::drawHintBar(c, "Up/Down: move   OK: Select   Back: Back");
+      const bool swap = oc.o == Orientation::Landscape;
+      const ui::ButtonIcon icons[4] = {
+          ui::ButtonIcon::Back,
+          ui::ButtonIcon::Confirm,
+          swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up,
+          swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down,
+      };
+      ui::drawButtonBar(c, icons);
     }
     save(c, out + "/menu" + famTag + "_" + oc.tag + ".pbm");
 
@@ -206,6 +213,95 @@ int main(int argc, char** argv) {
                [](void*, int x, int y) { return ((x * 31 + y * 17 + x * y) % 5) < 2; }, nullptr);
     ui::drawHintBar(c, "Waiting for approval...   Back: cancel");
     save(c, out + "/qr" + famTag + "_" + oc.tag + ".pbm");
+  }
+
+  // Also render the menu in the flipped orientations so all four button bar
+  // positions can be inspected.
+  setFontFamily(0);
+  const struct {
+    Orientation o;
+    const char* tag;
+  } flipped[] = {{Orientation::PortraitFlipped, "portrait_flipped"},
+                 {Orientation::LandscapeFlipped, "landscape_flipped"}};
+  for (const auto& fc : flipped) {
+    c.setOrientation(fc.o);
+    ui::Menu menu;
+    menu.title = "Settings";
+    menu.add("Font", "Serif");
+    menu.add("Font size", "M");
+    menu.add("Orientation", orientationName(fc.o));
+    menu.add("Screen updates", "Fastest");
+    menu.add("Markdown ReadMe", ">");
+    menu.selected = 2;
+    c.clear();
+    ui::drawStatusBar(c, "XType", "100%");
+    menu.draw(c);
+    const bool swap =
+        fc.o == xcore::Orientation::Landscape || fc.o == xcore::Orientation::PortraitFlipped;
+    const ui::ButtonIcon icons[4] = {
+        ui::ButtonIcon::Back,
+        ui::ButtonIcon::Confirm,
+        swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up,
+        swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down,
+    };
+    ui::drawButtonBar(c, icons);
+    save(c, out + "/menu_" + fc.tag + ".pbm");
+  }
+
+  // Render on-screen touch keyboard screens across orientations and layers.
+  const struct {
+    Orientation o;
+    const char* tag;
+  } oskOrientations[] = {
+      {Orientation::Portrait, "portrait"},
+      {Orientation::Landscape, "landscape"},
+      {Orientation::PortraitFlipped, "portrait_flipped"},
+      {Orientation::LandscapeFlipped, "landscape_flipped"},
+  };
+  for (const auto& oc : oskOrientations) {
+    c.setOrientation(oc.o);
+    ui::TouchKeyboard kb;
+    TextBuffer tb;
+    tb.allocate(4096);
+    tb.insert(0, "Hello X4 Pro!\nTesting the on-screen keyboard layout.", 53);
+    Editor ed(tb);
+    const Font& font = face(Face::Regular, 1);
+    const ui::TextArea ta = ui::textArea(c);
+    const int availH = kb.top(c) - ta.y - 4;
+    const int lineH = font.lineHeight + font.px / 8;
+    ed.setLayout(&font, ta.width, availH / lineH);
+    c.clear();
+    ed.draw(c, ta.x, ta.y);
+    kb.draw(c);
+    ui::drawStatusBar(c, "Notes", "94%", ui::ViewIcon::Markdown, nullptr, "Page 1", true, true);
+    save(c, out + "/osk_editor_" + oc.tag + ".pbm");
+  }
+  {
+    c.setOrientation(Orientation::Portrait);
+    ui::TouchKeyboard kb;
+    kb.setLayer(ui::TouchKeyboard::Layer::Numbers);
+    c.clear();
+    ui::drawStatusBar(c, "XType", "94%", ui::ViewIcon::None, nullptr, nullptr, true, true);
+    ui::TextField field;
+    field.text = "MyWiFiPassword!";
+    const ui::TextEntryLayout tl = ui::drawTextEntry(c, "Wi-Fi password", "Network: HomeWiFi", field, nullptr);
+    const int bw = (ui::controlArea(c).width - 10) / 2;
+    c.drawRect(ui::controlArea(c).x, tl.actionsY, bw, 38);
+    c.fillRect(ui::controlArea(c).x + bw + 10, tl.actionsY, bw, 38);
+    kb.draw(c);
+    save(c, out + "/osk_entry_portrait.pbm");
+
+    kb.setLayer(ui::TouchKeyboard::Layer::Symbols);
+    c.clear();
+    ui::drawStatusBar(c, "Note", "94%", ui::ViewIcon::Rendered, nullptr, "Page 1", true, true);
+    kb.draw(c);
+    save(c, out + "/osk_symbols_portrait.pbm");
+
+    c.setOrientation(Orientation::Landscape);
+    c.clear();
+    ui::drawStatusBar(c, "Note", "94%", ui::ViewIcon::Rendered, nullptr, "Page 1", true, true);
+    kb.draw(c);
+    save(c, out + "/osk_symbols_landscape.pbm");
   }
   return 0;
 }

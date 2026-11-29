@@ -315,7 +315,7 @@
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
-          <div class="v">11,137,946 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+          <div class="v">11,138,432 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
         </div>
       </div>
 
@@ -481,12 +481,14 @@
         </li>
       </ul>
 
-      <h3>4. Xteink X4 Pro Support (Experimental)</h3>
+      <h3>4. Xteink X4 Pro Support &amp; On-Screen Keyboard (Experimental)</h3>
       <p>
         Adding the <code>[env:x4pro]</code> ESP32-S3 target in <code>platformio.ini</code> reuses the same
         <code>lib/xcore</code> UI and derives display pins, 1-bit native SDMMC storage (<code>GPIO41/42/40</code> +
         <code>GPIO5</code>), <code>BoardConfig::holdPowerRails()</code> (asserting <code>GPIO1</code> for GT911 touch),
-        CW2017 fuel gauge, and <code>ESP_SLEEP_WAKEUP_EXT1</code> wake handling from <code>freeink-sdk</code>. Because
+        CW2017 fuel gauge, and <code>ESP_SLEEP_WAKEUP_EXT1</code> wake handling from <code>freeink-sdk</code>. An
+        orientation-aware capacitive on-screen keyboard (<code>TouchKeyboard</code>) with letters, numbers, and full
+        ASCII symbols works across every note and text prompt and can be dismissed or reopened at any time. Because
         XType hasn't yet been run on physical X4 Pro hardware, X4 Pro builds are labeled <em>Experimental</em> in the Web
         Flasher alongside a 16 MB flash backup tool.
       </p>
@@ -510,16 +512,16 @@
       </p>
       <ul>
         <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake.</li>
-        <li><strong>On Xteink X4</strong>: Front buttons follow the on-screen hints directly above them (<strong>Back</strong>, <strong>OK / Select</strong>, <strong>Up</strong>, <strong>Down</strong>); the side buttons also scroll.</li>
-        <li><strong>On Xteink X4 Pro (experimental)</strong>: Side Left/Right buttons move Up/Down; tap the touchscreen for <strong>OK</strong>, long-press the touchscreen for <strong>Note Settings</strong>, and tap the capacitive <strong>Home</strong> key for <strong>Back</strong>.</li>
+        <li><strong>On Xteink X4</strong>: Icon button boxes (<code>↩</code>, <code>✓</code>, <code>▲</code>, <code>▼</code>) follow the physical button edge in all four orientations, with matching front and side rocker navigation.</li>
+        <li><strong>On Xteink X4 Pro (experimental)</strong>: Side Left/Right buttons move Up/Down; tap the touchscreen for <strong>OK</strong>, long-press for <strong>Note Settings</strong>, and tap the capacitive <strong>Home</strong> key for <strong>Back</strong>. In notes and every text input prompt (New note, Rename, Wi-Fi password), use the top-right keyboard icon (or <strong>Note settings &rarr; On-screen keyboard</strong>) to open the 4-row touch keyboard with full ASCII letters, Shift/Caps, numbers (<code>123</code>), and special characters (<code>#+=</code>), and tap the keyboard's Hide key or the top-right icon to close it completely in any orientation.</li>
       </ul>
 
       <h3>3. Writing, Views &amp; Half-Page Scrolling</h3>
       <ul>
         <li><strong>Plain vs. Rendered Mode</strong>: Press <code>Ctrl+P</code> (or the <strong>OK</strong> button) at any time inside a note to toggle between raw Markdown (status bar shows <code>[M↓]</code>) and live rendered Markdown (status bar shows <code>Aa</code>).</li>
         <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, or Left/Right buttons) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
-        <li><strong>Font settings &amp; refresh speeds</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and choose a Screen Speed preset from <em>Fastest</em> (lowest latency) to <em>Crisp</em>. Open <strong>Markdown ReadMe</strong> inside <em>Font settings</em> for an in-app cheat sheet.</li>
-        <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean-up refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched.</li>
+        <li><strong>Settings &amp; refresh speeds</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and choose a Screen Speed preset from <em>Fastest</em> (lowest latency) to <em>Crisp</em>. Open <strong>Markdown ReadMe</strong> inside <em>Settings</em> for an in-app cheat sheet.</li>
+        <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean-up refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched, and the button must be released after waking before a long press can sleep again.</li>
       </ul>
 
       <table>
@@ -534,7 +536,7 @@
         <tbody>
           <tr><td><code>Esc</code> / Back button</td><td>Save &amp; open main menu</td><td><code>#</code>, <code>##</code>, <code>### Title</code></td><td>Headings (H1–H3)</td></tr>
           <tr><td><code>Ctrl+P</code> / OK button</td><td>Toggle Plain (<code>[M↓]</code>) / Rendered (<code>Aa</code>)</td><td><code>**bold**</code> / <code>*italic*</code></td><td>Bold &amp; italic text</td></tr>
-          <tr><td><code>Ctrl+I</code> / Hold OK</td><td>Note settings (rename, word count, timestamps)</td><td><code>`code`</code> / <code>~~strike~~</code></td><td>Monospace / strikethrough</td></tr>
+          <tr><td><code>Ctrl+I</code> / Hold OK</td><td>Note settings (rename, Save / Sync, word count, timestamps)</td><td><code>`code`</code> / <code>~~strike~~</code></td><td>Monospace / strikethrough</td></tr>
           <tr><td><code>Ctrl+S</code></td><td>Save immediately (also auto-saves)</td><td><code>- item</code> / <code>1. item</code> / <code>- [x] task</code></td><td>Bullets, numbered &amp; checklists</td></tr>
           <tr><td><code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Increase / decrease font size</td><td><code>&gt; quote</code> / <code>```code```</code> / <code>---</code></td><td>Block quote, code block, rule</td></tr>
           <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean-up full refresh (clears ghosting)</td><td><code>Ctrl+Left/Right</code>, <code>Ctrl+Home/End</code></td><td>Word jump &amp; start/end of note</td></tr>
@@ -543,10 +545,12 @@
 
       <h3>4. Wi-Fi &amp; Google Drive Sync</h3>
       <p>
-        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu, then open <strong>Sync / Save</strong>. First-time sign-in
+        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu, then open <strong>Sync / Save</strong> (or
+        <strong>Save / Sync</strong> inside a note's Note settings menu). First-time sign-in
         shows a Google verification URL, QR code, and short code (OAuth Device Flow) you enter on your phone or laptop.
-        Notes are backed up one-way into the <code>/XType</code> folder on Drive, and each sync updates the device clock and
-        records <code>saved</code> / <code>synced</code> timestamps in local time.
+        Notes are backed up one-way into the <code>/XType</code> folder on Drive; progress screens use clean-up refreshes,
+        and XType automatically retries the clock handshake up to 3 times if Wi-Fi is connected. Each sync updates the
+        device clock and records <code>saved</code> / <code>synced</code> timestamps in local time.
       </p>
 
       <!-- =========================================================== PART 3 -->

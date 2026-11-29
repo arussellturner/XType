@@ -28,8 +28,10 @@ void off();
 
 // Sets the clock from NTP (tz is a POSIX time-zone string); TLS certificate
 // checks need the real date. Returns false if no time arrived and none was
-// trusted before; *fresh reports whether a network time actually arrived.
-bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh);
+// trusted before; *fresh reports whether a network time actually arrived, and
+// *cancelled (if given) whether the caller's cancel check stopped it.
+bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh = nullptr,
+               bool* cancelled = nullptr);
 
 struct Response {
   int status = 0;  // HTTP status, or a negative HTTPClient error code

@@ -20,6 +20,33 @@ const char* orientationName(Orientation o) {
 
 void Canvas::clear(bool black) { std::memset(fb_, black ? 0x00 : 0xFF, kBufferBytes); }
 
+void Canvas::mapTouch(float nx, float ny, int& x, int& y) const {
+  if (nx < 0.0f) nx = 0.0f;
+  if (nx > 1.0f) nx = 1.0f;
+  if (ny < 0.0f) ny = 0.0f;
+  if (ny > 1.0f) ny = 1.0f;
+  const int px = static_cast<int>(nx * static_cast<float>(kPanelW - 1) + 0.5f);
+  const int py = static_cast<int>(ny * static_cast<float>(kPanelH - 1) + 0.5f);
+  switch (orientation_) {
+    case Orientation::Portrait:
+      x = kPanelH - 1 - py;
+      y = px;
+      break;
+    case Orientation::Landscape:
+      x = px;
+      y = py;
+      break;
+    case Orientation::PortraitFlipped:
+      x = py;
+      y = kPanelW - 1 - px;
+      break;
+    case Orientation::LandscapeFlipped:
+      x = kPanelW - 1 - px;
+      y = kPanelH - 1 - py;
+      break;
+  }
+}
+
 void Canvas::pixel(int x, int y, bool black) {
   if (x < 0 || y < 0 || x >= width() || y >= height()) return;
   int px = x;

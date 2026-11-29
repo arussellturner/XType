@@ -110,8 +110,13 @@ void off() {
   WiFi.mode(WIFI_OFF);
 }
 
-bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh) {
+bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh,
+               bool* cancelled) {
   if (fresh) *fresh = false;
+  if (cancelled) *cancelled = false;
+  // Restart SNTP so retries send a fresh query right away instead of waiting on
+  // any earlier backoff.
+  if (esp_sntp_enabled()) esp_sntp_stop();
   configTzTime(tz, "time.google.com", "pool.ntp.org");
   // With a trusted time already (good enough for certificate checks) the
   // correction is given a moment to arrive but does not hold the sync up.
@@ -122,7 +127,10 @@ bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelF
       if (fresh) *fresh = true;
       return true;
     }
-    if (cancel && cancel()) return false;
+    if (cancel && cancel()) {
+      if (cancelled) *cancelled = true;
+      return false;
+    }
     delay(100);
   }
   return haveTrustedTime;

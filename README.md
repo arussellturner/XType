@@ -122,20 +122,17 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In portrait, each menu labels the four front buttons along the bottom of the
-screen, directly above them: Back, the OK action, Up and Down. The two side
-buttons also move up and down. In the other orientations the same information
-is a line of text.
+In every orientation, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the X4 Pro (experimental), an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
 
 | Menu item | What it does |
 | --- | --- |
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Font settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
+| Settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
-| Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) |
+| Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) using clean-up refreshes and automatic 3× clock handshake retries |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
 
@@ -149,8 +146,10 @@ cycles portrait, landscape and their flipped versions.
 - **Hold** (about 0.7 s): saves and goes to sleep, showing the XType mark.
 - **Asleep, hold** (a little under a second): wakes. A short press, or a knock
   in a bag, does nothing: the device goes straight back to sleep with the
-  screen untouched. (When XType runs under Launcher, Launcher wakes first and
-  a short press is enough.)
+  screen untouched. The power button stays disarmed until you let go of it
+  completely, so holding past wake will not trigger sleep again right away.
+  (When XType runs under Launcher, Launcher wakes first and a short press is
+  enough.)
 
 ### In a note
 
@@ -158,7 +157,7 @@ cycles portrait, landscape and their flipped versions.
 | --- | --- |
 | Esc, or the Back button | Menu |
 | Ctrl+P, or the OK button | Switch between the plain and the rendered view (see below) |
-| Ctrl+I, or hold the OK button | Note settings: rename the note; its word count, last save and last sync |
+| Ctrl+I, or hold the OK button | Note settings: rename the note, Save / Sync, word count, last save and last sync (plus On-screen keyboard toggle on X4 Pro) |
 | Ctrl+S | Save now (saving is otherwise automatic) |
 | Ctrl+= / Ctrl+- | Larger / smaller text |
 | Ctrl+L | Redraw the screen cleanly (clears ghosting) |
@@ -211,8 +210,11 @@ more of the screen is redrawn for that one keystroke.
 
 Hold OK (about 0.7 s) or press Ctrl+I in a note. **Rename** changes the note's
 name on the card; if the note has been uploaded, the next sync renames the file
-on Drive instead of uploading a second copy. **Last synced** shows the date and
-time of the last upload and how many words the note had then.
+on Drive instead of uploading a second copy. **Save / Sync** starts a Google
+Drive sync directly from the open note (using clean-up screen refreshes so the
+progress screen stays crisp and automatically retrying the network handshake up
+to 3 times). **Last synced** shows the date and time of the last upload and how
+many words the note had then.
 
 The X4 has no battery-backed clock. XType sets its clock from the network at
 each sync and carries it across sleep and restarts with the chip's low-power
@@ -227,7 +229,7 @@ the main menu leaves them out. Times are in UTC unless a time zone is set: add
 
 The X4's panel sits behind a controller chip, and every change to the screen is
 one update that has to finish before the next can start. **Screen updates**,
-under Font settings, chooses how each one is done:
+under Settings, chooses how each one is done:
 
 | Setting | Time per keystroke (measured) | How |
 | --- | --- | --- |
@@ -308,8 +310,10 @@ note at the cursor.
   verified on the X4).
 - All Xteink X4 Pro (`esp32s3`) runtime behavior: `dist/XType-x4pro.bin` and
   `dist/CrossPoint-XType-x4pro.bin` compile cleanly and match manifest checks,
-  but have not yet been flashed onto physical X4 Pro hardware (native SDMMC,
-  GT911 touch taps/Home key, `EXT1` long-press wake, CW2017 battery gauge, and
+  and the on-screen touch keyboard layout/hit-testing passes host tests across
+  all four orientations and all 95 printable ASCII characters, but the images
+  have not yet been flashed onto physical X4 Pro hardware (native SDMMC, GT911
+  touch & on-screen keyboard, `EXT1` long-press wake, CW2017 battery gauge, and
   any non-SSD1677 panel batch fallback).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).

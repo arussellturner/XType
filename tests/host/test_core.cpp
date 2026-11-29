@@ -16,6 +16,7 @@
 #include "xcore/Markdown.h"
 #include "xcore/MarkdownView.h"
 #include "xcore/TextBuffer.h"
+#include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
 #include "xcore/Util.h"
 
@@ -1399,9 +1400,19 @@ static void testCanvasAndUi() {
     }
     ui::drawHintBar(c, "Up/Down: move   OK: select   Back: cancel   and a lot more hint text than fits");
     {
-      const char* const labels[4] = {"Back", "A label far too long for its box", "", nullptr};
-      // Drawn only where the front buttons are under the screen.
-      CHECK(ui::drawButtonBar(c, labels) == (static_cast<Orientation>(o) == Orientation::Portrait));
+      c.clear();
+      const ui::ButtonIcon icons[4] = {ui::ButtonIcon::Back, ui::ButtonIcon::Confirm, ui::ButtonIcon::Up,
+                                       ui::ButtonIcon::Down};
+      ui::drawButtonBar(c, icons);
+      std::vector<uint8_t> bar = fb;
+      c.clear();
+      const ui::ButtonIcon none[4] = {ui::ButtonIcon::None, ui::ButtonIcon::None, ui::ButtonIcon::None,
+                                      ui::ButtonIcon::None};
+      ui::drawButtonBar(c, none);
+      CHECK(bar != fb);
+      const ui::TextArea ca = ui::controlArea(c);
+      CHECK(ca.x >= ui::kMargin && ca.y >= ui::statusBarHeight());
+      CHECK(ca.width > 200 && ca.height > 200);
     }
     ui::drawMessage(c, "Title", "Body line one.\n\nSupercalifragilisticexpialidociousSupercalifragilisticexpialidocious end");
     ui::drawQr(c, "Sign in", "Scan and enter the code", "ABCD-EFGH", 33,
@@ -1684,6 +1695,130 @@ static void testUtil() {
   CHECK(nameLess("Same", "same") != nameLess("same", "Same"));  // total order
 }
 
+static void testTouchKeyboard() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+
+  auto bitAtPanel = [&](int px, int py) {
+    const uint8_t byte = fb[py * Canvas::kPanelStride + (px >> 3)];
+    return (byte & static_cast<uint8_t>(0x80u >> (px & 7))) == 0;
+  };
+
+  for (int o = 0; o < kOrientationCount; ++o) {
+    const auto ori = static_cast<Orientation>(o);
+    c.setOrientation(ori);
+
+    // mapTouch(nx, ny) must round-trip with Canvas::pixel(x, y) across all 4 orientations.
+    const float probes[][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, {0.25f, 0.75f}, {0.82f, 0.14f}};
+    for (const auto& p : probes) {
+      c.clear();
+      int lx = -1, ly = -1;
+      c.mapTouch(p[0], p[1], lx, ly);
+      CHECK(lx >= 0 && lx < c.width() && ly >= 0 && ly < c.height());
+      c.pixel(lx, ly, true);
+      const int expectedPx = static_cast<int>(p[0] * static_cast<float>(Canvas::kPanelW - 1) + 0.5f);
+      const int expectedPy = static_cast<int>(p[1] * static_cast<float>(Canvas::kPanelH - 1) + 0.5f);
+      CHECK(bitAtPanel(expectedPx, expectedPy));
+    }
+
+    CHECK(ui::hitTestKeyboardToggle(c, c.width() - 20, 10));
+    CHECK(!ui::hitTestKeyboardToggle(c, 20, 10));
+    CHECK(!ui::hitTestKeyboardToggle(c, c.width() - 20, c.height() / 2));
+
+    ui::TouchKeyboard kb;
+    CHECK(kb.height(c) > 180 && kb.height(c) < c.height() / 2 + 80);
+    CHECK(kb.top(c) + kb.height(c) == c.height());
+
+    // Draws cleanly with kb toggle in status bar and across all 3 layers.
+    c.clear();
+    ui::drawStatusBar(c, "Note", "90%", ui::ViewIcon::Markdown, nullptr, "Page 1", true, true);
+    kb.draw(c);
+
+    // Out-of-bounds tap above keyboard returns None.
+    CHECK(kb.hitTest(c, c.width() / 2, kb.top(c) - 10).action == ui::OskAction::None);
+
+    // Verify all 95 printable ASCII characters (0x20..0x7E) plus all special actions are reachable.
+    bool seenAscii[128] = {};
+    bool seenBs = false, seenEnter = false, seenTab = false, seenLeft = false, seenRight = false, seenHide = false;
+    const ui::TouchKeyboard::Layer layers[] = {
+        ui::TouchKeyboard::Layer::Letters,
+        ui::TouchKeyboard::Layer::Numbers,
+        ui::TouchKeyboard::Layer::Symbols,
+    };
+    for (ui::TouchKeyboard::Layer layer : layers) {
+      const int shiftModes = (layer == ui::TouchKeyboard::Layer::Letters) ? 2 : 1;
+      for (int s = 0; s < shiftModes; ++s) {
+        const auto sh = s ? ui::TouchKeyboard::Shift::Caps : ui::TouchKeyboard::Shift::Off;
+        for (int row = 0; row < 4; ++row) {
+          const int ry = kb.top(c) + 12 + row * (c.isPortrait() ? 69 : 55);
+          for (int rx = 12; rx < c.width(); rx += 16) {
+            ui::TouchKeyboard probe;
+            probe.setLayer(layer);
+            probe.setShift(sh);
+            const ui::OskResult res = probe.hitTest(c, rx, ry);
+            if (res.action == ui::OskAction::Char) {
+              const unsigned char uch = static_cast<unsigned char>(res.ch);
+              if (uch < 128) seenAscii[uch] = true;
+            } else if (res.action == ui::OskAction::Backspace) {
+              seenBs = true;
+            } else if (res.action == ui::OskAction::Enter) {
+              seenEnter = true;
+            } else if (res.action == ui::OskAction::Tab) {
+              seenTab = true;
+            } else if (res.action == ui::OskAction::Left) {
+              seenLeft = true;
+            } else if (res.action == ui::OskAction::Right) {
+              seenRight = true;
+            } else if (res.action == ui::OskAction::Hide) {
+              seenHide = true;
+            }
+          }
+        }
+      }
+    }
+    for (int ch = 0x20; ch <= 0x7E; ++ch) {
+      if (!seenAscii[ch]) std::printf("Missing ASCII 0x%02X (%c) in orientation %d\n", ch, ch, o);
+      CHECK(seenAscii[ch]);
+    }
+    CHECK(seenBs && seenEnter && seenTab && seenLeft && seenRight && seenHide);
+  }
+
+  // Interactive Shift & Caps state machine + layer toggle in Portrait.
+  c.setOrientation(Orientation::Portrait);
+  ui::TouchKeyboard kb;
+  const int row2Y = kb.top(c) + 1 + 6 + 2 * (63 + 6) + 30;
+  const int row0Y = kb.top(c) + 1 + 6 + 30;
+  const int row3Y = kb.top(c) + 1 + 6 + 3 * (63 + 6) + 30;
+  // Unshifted 'q'
+  CHECK(kb.hitTest(c, 24, row0Y).ch == 'q');
+  // Tap Shift -> Once
+  CHECK(kb.hitTest(c, 24, row2Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.shift() == ui::TouchKeyboard::Shift::Once);
+  CHECK(kb.hitTest(c, 24, row0Y).ch == 'Q');
+  CHECK(kb.shift() == ui::TouchKeyboard::Shift::Off);
+  CHECK(kb.hitTest(c, 24, row0Y).ch == 'q');
+  // Tap Shift twice -> Caps
+  CHECK(kb.hitTest(c, 24, row2Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.hitTest(c, 24, row2Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.shift() == ui::TouchKeyboard::Shift::Caps);
+  CHECK(kb.hitTest(c, 24, row0Y).ch == 'Q');
+  CHECK(kb.shift() == ui::TouchKeyboard::Shift::Caps);
+  // Tap Shift again -> Off
+  CHECK(kb.hitTest(c, 24, row2Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.shift() == ui::TouchKeyboard::Shift::Off);
+  // Tap 123 -> Numbers -> #+= -> Symbols -> ABC -> Letters
+  CHECK(kb.hitTest(c, 30, row3Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.layer() == ui::TouchKeyboard::Layer::Numbers);
+  CHECK(kb.hitTest(c, 24, row0Y).ch == '1');
+  CHECK(kb.hitTest(c, 24, row2Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.layer() == ui::TouchKeyboard::Layer::Symbols);
+  CHECK(kb.hitTest(c, 24, row0Y).ch == '[');
+  CHECK(kb.hitTest(c, 30, row3Y).action == ui::OskAction::StateChanged);
+  CHECK(kb.layer() == ui::TouchKeyboard::Layer::Letters);
+  // Tap Hide -> Hide
+  CHECK(kb.hitTest(c, c.width() - 24, row3Y).action == ui::OskAction::Hide);
+}
+
 int main() {
   testUtf8();
   testFonts();
@@ -1698,6 +1833,7 @@ int main() {
   for (uint32_t seed = 1; seed <= 4; ++seed) testLiveEditorFuzz(true, seed);
   for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();
+  testTouchKeyboard();
   testHidKeyboard();
   testUtil();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -38,8 +38,24 @@ constexpr uint32_t kPairTimeoutMs = 45000;
 
 const char* const kSizeNames[] = {"XS", "S", "M", "L", "XL"};
 
-bool isUp(const KeyEvent& e) { return e.key == Key::Up || e.key == Key::BtnUp || e.key == Key::BtnLeft; }
-bool isDown(const KeyEvent& e) { return e.key == Key::Down || e.key == Key::BtnDown || e.key == Key::BtnRight; }
+bool swapFrontUpDown() {
+  const auto o = hw::canvas().orientation();
+  return o == xcore::Orientation::Landscape || o == xcore::Orientation::PortraitFlipped;
+}
+
+bool swapSideUpDown() {
+  const auto o = hw::canvas().orientation();
+  return o == xcore::Orientation::PortraitFlipped || o == xcore::Orientation::LandscapeFlipped;
+}
+
+bool isUp(const KeyEvent& e) {
+  return e.key == Key::Up || e.key == (swapSideUpDown() ? Key::BtnDown : Key::BtnUp) ||
+         e.key == (swapFrontUpDown() ? Key::BtnRight : Key::BtnLeft);
+}
+bool isDown(const KeyEvent& e) {
+  return e.key == Key::Down || e.key == (swapSideUpDown() ? Key::BtnUp : Key::BtnDown) ||
+         e.key == (swapFrontUpDown() ? Key::BtnLeft : Key::BtnRight);
+}
 bool isSelect(const KeyEvent& e) {
   return e.key == Key::Enter || e.key == Key::BtnConfirm || e.key == Key::BtnConfirmLong;
 }
@@ -114,7 +130,7 @@ void App::run() {
 
 // --- Event pump --------------------------------------------------------------------
 
-bool App::nextEvent(KeyEvent& ev, uint32_t waitMs) {
+bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
   const uint32_t start = millis();
   for (;;) {
     const uint32_t pollStart = millis();
@@ -124,6 +140,18 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs) {
     }
     if (keyboard::pop(ev)) {
       lastInputMs_ = millis();
+      return true;
+    }
+    hw::TouchEvent tev;
+    if (hw::pollTouch(tev)) {
+      lastInputMs_ = millis();
+      if (touchOut) {
+        *touchOut = tev;
+        ev = KeyEvent{};
+        return true;
+      }
+      ev = KeyEvent{};
+      ev.key = tev.longPress ? Key::BtnConfirmLong : Key::BtnConfirm;
       return true;
     }
     if (hw::pollButton(ev) || console::poll(ev)) {
@@ -153,7 +181,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs) {
 
 // --- Shared drawing ------------------------------------------------------------------
 
-void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page) {
+void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page, bool kbButton, bool kbActive) {
   char notices[64];
   int n = 0;
   notices[0] = '\0';
@@ -162,10 +190,10 @@ void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page) {
   };
   if (saveFailed_) add("NOT SAVED");
   if (keyboard::capsLock()) add("CAPS");
-  if (!keyboard::connected()) add("No keyboard");
+  if (!keyboard::connected() && !kbActive) add("No keyboard");
   char battery[8];
   snprintf(battery, sizeof(battery), "%d%%", hw::batteryPercent());
-  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices, page);
+  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices, page, kbButton, kbActive);
 }
 
 void App::progress(const char* title, const char* body, hw::Refresh mode) {
@@ -182,7 +210,7 @@ void App::message(const char* title, const char* body) {
   drawStatus("XType");
   ui::drawMessage(c, title, body);
   ui::drawHintBar(c, "Press any key to continue");
-  hw::show(hw::Refresh::Page);
+  hw::show(hw::Refresh::Clean);
   KeyEvent ev;
   for (;;) {
     // A key still held from before (auto-repeat) must not dismiss the message.
@@ -192,20 +220,22 @@ void App::message(const char* title, const char* body) {
 
 void App::drawControls(const char* back, const char* ok, bool upDown, const char* note) {
   xcore::Canvas& c = hw::canvas();
-  const char* const labels[4] = {back, ok, upDown ? "Up" : "", upDown ? "Down" : ""};
-  if (ui::drawButtonBar(c, labels)) {
-    if (note && *note) {
-      const xcore::Font& f = ui::smallFont();
-      c.drawTextEllipsis(f, ui::kMargin, c.height() - ui::hintBarHeight() - f.lineHeight - 4 + f.ascent, note,
-                         c.width() - 2 * ui::kMargin);
-    }
-    return;
+  const bool swap = swapFrontUpDown();
+  const ui::ButtonIcon icons[4] = {
+      (back && *back) ? ui::ButtonIcon::Back : ui::ButtonIcon::None,
+      (ok && *ok) ? ui::ButtonIcon::Confirm : ui::ButtonIcon::None,
+      upDown ? (swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up) : ui::ButtonIcon::None,
+      upDown ? (swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down) : ui::ButtonIcon::None,
+  };
+  ui::drawButtonBar(c, icons);
+  if (note && *note) {
+    const xcore::Font& f = ui::smallFont();
+    const ui::TextArea area = ui::controlArea(c);
+    const int y = c.orientation() == xcore::Orientation::Portrait
+                      ? c.height() - ui::hintBarHeight() - f.lineHeight - 4 + f.ascent
+                      : c.height() - ui::hintBarHeight() + 6 + f.ascent;
+    c.drawTextEllipsis(f, area.x, y, note, area.width);
   }
-  // The front buttons are not under the screen in this orientation: say it in words.
-  char text[160];
-  snprintf(text, sizeof(text), "%s%s%sOK: %s   Back: %s", note && *note ? note : "", note && *note ? "   " : "",
-           upDown ? "Up/Down: move   " : "", ok, back);
-  ui::drawHintBar(c, text);
 }
 
 int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const std::function<bool(ui::Menu&)>& onIdle) {
@@ -248,22 +278,125 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
 
 bool App::textEntry(const char* title, const char* prompt, ui::TextField& field, const char* okLabel) {
   xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
+  bool oskOpen = touch && !keyboard::connected();
+  ui::TouchKeyboard osk;
   bool dirty = true;
   hw::Refresh mode = hw::Refresh::Page;
+  ui::TextEntryLayout layout;
+
+  struct TouchBtn {
+    int x = 0, y = 0, w = 0, h = 0;
+    const char* label = nullptr;
+    bool primary = false;
+  };
+  auto buildButtons = [&](TouchBtn btns[3]) -> int {
+    if (!touch) return 0;
+    constexpr int kBtnH = 38;
+    constexpr int kGap = 10;
+    const ui::TextArea area = ui::controlArea(c);
+    if (oskOpen && layout.actionsY + kBtnH + 6 > osk.top(c)) return 0;
+    const int count = oskOpen ? 2 : 3;
+    const int bw = (area.width - (count - 1) * kGap) / count;
+    int bx = area.x;
+    btns[0] = {bx, layout.actionsY, bw, kBtnH, "Cancel", false};
+    bx += bw + kGap;
+    btns[1] = {bx, layout.actionsY, bw, kBtnH, okLabel, true};
+    if (!oskOpen) {
+      bx += bw + kGap;
+      btns[2] = {bx, layout.actionsY, area.width - (bx - area.x), kBtnH, "Keyboard", false};
+    }
+    return count;
+  };
+
   for (;;) {
     if (dirty) {
       c.clear();
-      drawStatus("XType");
-      ui::drawTextEntry(c, title, prompt, field, nullptr);
-      drawControls("Cancel", okLabel, false, nullptr);
+      drawStatus("XType", ui::ViewIcon::None, nullptr, touch, oskOpen);
+      layout = ui::drawTextEntry(c, title, prompt, field, nullptr);
+      if (touch) {
+        TouchBtn btns[3];
+        const int btnCount = buildButtons(btns);
+        const xcore::Font& f = ui::uiFont();
+        for (int i = 0; i < btnCount; ++i) {
+          const TouchBtn& b = btns[i];
+          if (b.primary) {
+            c.fillRect(b.x, b.y, b.w, b.h, true);
+          } else {
+            c.drawRect(b.x, b.y, b.w, b.h, true);
+          }
+          const int tw = f.textWidth(b.label);
+          const int tx = b.x + (b.w - tw) / 2;
+          const int ty = b.y + b.h / 2 + (f.ascent - f.descent) / 2;
+          c.drawText(f, tx, ty, b.label, !b.primary);
+        }
+        if (oskOpen) osk.draw(c);
+      } else {
+        drawControls("Cancel", okLabel, false, nullptr);
+      }
       hw::show(mode);
       mode = hw::Refresh::Fast;
       dirty = false;
     }
     KeyEvent ev;
+    hw::TouchEvent tev;
     uint32_t wait = 100;
-    while (nextEvent(ev, wait)) {
+    while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;
+      if (ev.key == Key::None && touch) {
+        int tx = 0, ty = 0;
+        c.mapTouch(tev.nx, tev.ny, tx, ty);
+        if (ui::hitTestKeyboardToggle(c, tx, ty)) {
+          oskOpen = !oskOpen;
+          mode = hw::Refresh::Page;
+          dirty = true;
+          continue;
+        }
+        if (oskOpen && ty >= osk.top(c)) {
+          const ui::OskResult res = osk.hitTest(c, tx, ty);
+          if (res.action == ui::OskAction::Char) {
+            dirty = field.insert(res.ch) || dirty;
+          } else if (res.action == ui::OskAction::Backspace) {
+            dirty = field.backspace() || dirty;
+          } else if (res.action == ui::OskAction::Enter) {
+            return true;
+          } else if (res.action == ui::OskAction::Tab) {
+            dirty = field.insert(' ') || dirty;
+          } else if (res.action == ui::OskAction::Hide) {
+            oskOpen = false;
+            mode = hw::Refresh::Page;
+            dirty = true;
+          } else if (res.action == ui::OskAction::StateChanged) {
+            mode = hw::Refresh::Page;
+            dirty = true;
+          }
+          continue;
+        }
+        TouchBtn btns[3];
+        const int btnCount = buildButtons(btns);
+        int hit = -1;
+        for (int i = 0; i < btnCount; ++i) {
+          if (tx >= btns[i].x && tx < btns[i].x + btns[i].w && ty >= btns[i].y && ty < btns[i].y + btns[i].h) {
+            hit = i;
+            break;
+          }
+        }
+        if (hit == 0) return false;
+        if (hit == 1) return true;
+        if (hit == 2) {
+          oskOpen = true;
+          mode = hw::Refresh::Page;
+          dirty = true;
+          continue;
+        }
+        if (!oskOpen && tx >= layout.boxX && tx < layout.boxX + layout.boxW && ty >= layout.boxY &&
+            ty < layout.boxY + layout.boxH) {
+          oskOpen = true;
+          mode = hw::Refresh::Page;
+          dirty = true;
+        }
+        continue;
+      }
       if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
         dirty = field.insert(ev.ch) || dirty;
       } else if (ev.key == Key::Backspace) {
@@ -284,11 +417,17 @@ void App::applyLayout() {
   c.setOrientation(settings_.orientation);
   xcore::setFontFamily(settings_.fontFamily);
   const xcore::Font& font = xcore::face(xcore::Face::Regular, settings_.fontSize);
-  const ui::TextArea area = ui::textArea(c);
+  ui::TextArea area = ui::textArea(c);
+  if (hw::hasTouch() && oskVisible_) {
+    const int avail = osk_.top(c) - area.y - 4;
+    area.height = avail > font.lineHeight ? avail : font.lineHeight;
+  }
   if (settings_.rendered) {
     editor_.setLiveLayout(settings_.fontSize, area.width, area.height);
   } else {
-    editor_.setLayout(&font, area.width, ui::editorRows(c, font));
+    const int lineH = font.lineHeight + font.px / 8;
+    const int rows = area.height / lineH;
+    editor_.setLayout(&font, area.width, rows < 1 ? 1 : rows);
   }
 }
 
@@ -419,18 +558,83 @@ void App::editNote() {
   bool wasFailed = saveFailed_;
   bool fullWarned = false;
   bool forceClean = false;
+  const bool touch = hw::hasTouch();
   for (;;) {
     bool leave = false;
     bool toggleView = false;
     bool settings = false;
     KeyEvent ev;
+    hw::TouchEvent tev;
     uint32_t wait = 40;
     // Apply everything that is pending before drawing: one refresh then covers
     // a whole burst of typing.
-    while (!leave && !toggleView && !settings && nextEvent(ev, wait)) {
+    while (!leave && !toggleView && !settings && nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;
       bool edited = false;
       bool full = false;
+      if (ev.key == Key::None && touch) {
+        int tx = 0, ty = 0;
+        c.mapTouch(tev.nx, tev.ny, tx, ty);
+        if (ui::hitTestKeyboardToggle(c, tx, ty)) {
+          oskVisible_ = !oskVisible_;
+          applyLayout();
+          forcePage = true;
+          dirty = true;
+        } else if (oskVisible_ && ty >= osk_.top(c)) {
+          const ui::OskResult res = osk_.hitTest(c, tx, ty);
+          switch (res.action) {
+            case ui::OskAction::Char:
+              edited = editor_.insert(&res.ch, 1);
+              full = !edited;
+              break;
+            case ui::OskAction::Enter:
+              edited = editor_.insert("\n", 1);
+              full = !edited;
+              break;
+            case ui::OskAction::Backspace:
+              edited = editor_.backspace();
+              break;
+            case ui::OskAction::Tab:
+              edited = editor_.insert("    ", 4);
+              full = !edited;
+              break;
+            case ui::OskAction::Left:
+              editor_.left();
+              break;
+            case ui::OskAction::Right:
+              editor_.right();
+              break;
+            case ui::OskAction::Hide:
+              oskVisible_ = false;
+              applyLayout();
+              forcePage = true;
+              break;
+            case ui::OskAction::StateChanged:
+              forcePage = true;
+              break;
+            case ui::OskAction::None:
+              break;
+          }
+          if (edited) lastEditMs_ = millis();
+          if (full && !fullWarned) {
+            fullWarned = true;
+            saveNow();
+            char body[160];
+            snprintf(body, sizeof(body),
+                     "This note has reached the size the device can hold in memory (%u KB so far). "
+                     "Start a new note to keep writing.",
+                     static_cast<unsigned>(buf_.size() / 1024));
+            message("Note is full", body);
+            forcePage = true;
+          }
+          dirty = true;
+        } else if (tev.longPress) {
+          settings = true;
+        } else if (!oskVisible_) {
+          toggleView = true;
+        }
+        continue;
+      }
       const bool word = ev.ctrl || ev.alt;
       switch (ev.key) {
         case Key::Char:
@@ -490,14 +694,22 @@ void App::editNote() {
           ev.ctrl ? editor_.docEnd() : editor_.lineEnd();
           break;
         case Key::PageUp:
-        case Key::BtnUp:
-        case Key::BtnLeft:
           editor_.pageUp();
           break;
+        case Key::BtnUp:
+          swapSideUpDown() ? editor_.pageDown() : editor_.pageUp();
+          break;
+        case Key::BtnLeft:
+          swapFrontUpDown() ? editor_.pageDown() : editor_.pageUp();
+          break;
         case Key::PageDown:
-        case Key::BtnDown:
-        case Key::BtnRight:
           editor_.pageDown();
+          break;
+        case Key::BtnDown:
+          swapSideUpDown() ? editor_.pageUp() : editor_.pageDown();
+          break;
+        case Key::BtnRight:
+          swapFrontUpDown() ? editor_.pageUp() : editor_.pageDown();
           break;
         case Key::Escape:
         case Key::BtnBack:
@@ -572,7 +784,9 @@ void App::editNote() {
       char page[24];
       const int halfPage = editor_.halfPage();
       snprintf(page, sizeof(page), "Page %d%s", halfPage / 2 + 1, halfPage % 2 ? "-1/2" : "");
-      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown, page);
+      if (touch && oskVisible_) osk_.draw(c);
+      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown, page, touch,
+                 touch && oskVisible_);
       hw::show(forceClean ? hw::Refresh::Clean : forcePage || scrolled ? hw::Refresh::Page : hw::Refresh::Fast);
       forcePage = false;
       forceClean = false;
@@ -638,7 +852,7 @@ void App::mainMenu() {
       menu.add(name, {}, true, detail);
     }
     add(AllNotes, "All notes");
-    add(FontSettings, "Font settings", ">");
+    add(FontSettings, "Settings", ">");
     const size_t btIndex = entries.size();
     add(Bluetooth, "Keyboard", bluetoothStatus());
     const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
@@ -718,7 +932,7 @@ void App::fontSettingsMenu() {
   int selected = Typeface;
   for (;;) {
     ui::Menu menu;
-    menu.title = "Font settings";
+    menu.title = "Settings";
     menu.add("Font", xcore::fontFamilyName(settings_.fontFamily));
     menu.add("Font size", kSizeNames[settings_.fontSize]);
     menu.add("Orientation", xcore::orientationName(settings_.orientation));
@@ -803,9 +1017,8 @@ void App::markdownHelp() {
   }
   xcore::Canvas& c = hw::canvas();
   xcore::MarkdownView view(text);
-  const ui::TextArea area = ui::textArea(c);
-  // Leave room for the button labels along the bottom.
-  view.setLayout(1, area.width, area.height - ui::hintBarHeight() - 8);
+  const ui::TextArea area = ui::controlArea(c);
+  view.setLayout(1, area.width, area.height);
   view.open(0);
   bool dirty = true;
   for (;;) {
@@ -846,9 +1059,23 @@ void App::noteSettings() {
     } else {
       menu.add("Last synced", "Not synced");
     }
+    const int syncIndex = static_cast<int>(menu.items.size());
+    menu.add("Save / Sync", drive::signedIn() ? "" : "Not signed in");
+    int oskIndex = -1;
+    if (hw::hasTouch()) {
+      oskIndex = static_cast<int>(menu.items.size());
+      menu.add("On-screen keyboard", oskVisible_ ? "Shown" : "Hidden");
+    }
     const int i = runMenu(menu, "Select", storage::clockValid() ? nullptr : "The clock is set during a sync.");
     if (i < 0) return;
-    if (i == 0) renameNote();
+    if (i == 0) {
+      renameNote();
+    } else if (i == syncIndex) {
+      syncNow();
+    } else if (i == oskIndex) {
+      oskVisible_ = !oskVisible_;
+      return;
+    }
   }
 }
 
@@ -1205,14 +1432,32 @@ void App::syncNow() {
 
   drive::Result result;
   if (failure.empty()) {
-    progress("Google Drive", "Setting the clock...");
-    bool freshTime = false;
-    const bool haveTime = net::syncClock(storage::timezone().c_str(), storage::clockValid(), 15000, backPressed, &freshTime);
-    if (freshTime) storage::clockSynced();
-    if (!haveTime) {
+    bool haveTime = false;
+    bool cancelled = false;
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      if (attempt == 1) {
+        progress("Google Drive", "Starting the handshake...");
+      } else {
+        char body[64];
+        snprintf(body, sizeof(body), "Starting the handshake... (attempt %d of 3)", attempt);
+        progress("Google Drive", body);
+      }
+      bool freshTime = false;
+      haveTime = net::syncClock(storage::timezone().c_str(), storage::clockValid(), 15000, backPressed, &freshTime,
+                                &cancelled);
+      if (freshTime) storage::clockSynced();
+      if (haveTime) break;
+      if (cancelled) {
+        failure = "Sync cancelled.";
+        break;
+      }
+      if (!net::connected()) break;
+      if (attempt < 3) delay(500);
+    }
+    if (!haveTime && failure.empty()) {
       failure = "Could not get the time from the internet, which secure connections need. Check that the network has "
                 "internet access.";
-    } else {
+    } else if (haveTime) {
       result = drive::sync(*this);
       logHeap("sync: done");
       Serial.printf("[stack] loop task minimum free during sync: %u bytes\n",

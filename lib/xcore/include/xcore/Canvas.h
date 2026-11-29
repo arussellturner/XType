@@ -36,6 +36,8 @@ class Canvas {
   bool isPortrait() const { return orientation_ == Orientation::Portrait || orientation_ == Orientation::PortraitFlipped; }
   int width() const { return isPortrait() ? kPanelH : kPanelW; }
   int height() const { return isPortrait() ? kPanelW : kPanelH; }
+  // Maps normalized native-panel coordinates [0, 1] into logical canvas pixels.
+  void mapTouch(float nx, float ny, int& x, int& y) const;
 
   void clear(bool black = false);
   void pixel(int x, int y, bool black = true);

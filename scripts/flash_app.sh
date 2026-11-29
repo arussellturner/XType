@@ -82,7 +82,7 @@ else:
 if size > found[1]:
     sys.exit(f"REFUSING to flash: image is {size} bytes, the app slot holds {found[1]}.")
 print(f"Layout OK ({what}): writing {size} bytes at 0x{found[0]:x}.")
-open(sys.argv[3], "w").write(f"0x{found[0]:x} {1 if dual else 0}")
+open(sys.argv[3], "w").write(f"0x{found[0]:x} {1 if dual else 0}\n")
 PYEOF
 read -r APP_OFFSET DUAL < "$OFFSET_FILE"
 

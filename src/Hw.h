@@ -42,6 +42,15 @@ void idle();
 // Polls the device buttons; returns true and fills `ev` for one press edge.
 bool pollButton(xcore::KeyEvent& ev);
 
+// Touch support (X4 Pro GT911). When hasTouch() is false, pollTouch() returns false.
+bool hasTouch();
+struct TouchEvent {
+  float nx = 0;
+  float ny = 0;
+  bool longPress = false;
+};
+bool pollTouch(TouchEvent& ev);
+
 // 0..100, cached for a minute at a time.
 int batteryPercent();
 

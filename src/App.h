@@ -13,6 +13,7 @@
 #include "xcore/Editor.h"
 #include "xcore/HidKeyboard.h"
 #include "xcore/TextBuffer.h"
+#include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
 
 class App : private drive::Ui {
@@ -23,9 +24,9 @@ class App : private drive::Ui {
 
  private:
   // --- Event pump --------------------------------------------------------------
-  // Waits up to waitMs for a key or button. Handles the power button and the
-  // idle timer itself (both end in sleep()).
-  bool nextEvent(xcore::KeyEvent& ev, uint32_t waitMs);
+  // Waits up to waitMs for a key or button (or touch event if touchOut is set).
+  // Handles the power button and the idle timer itself (both end in sleep()).
+  bool nextEvent(xcore::KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut = nullptr);
 
   // --- Screens -------------------------------------------------------------------
   void mainMenu();
@@ -55,15 +56,16 @@ class App : private drive::Ui {
               const std::function<bool(xcore::ui::Menu&)>& onIdle = {});
   // Text entry; true on Enter/OK, false on Esc/Back.
   bool textEntry(const char* title, const char* prompt, xcore::ui::TextField& field, const char* okLabel);
-  // Button labels along the bottom: boxes above the physical buttons in portrait,
-  // a line of text in the other orientations.
+  // Button icons along the edge nearest the physical front buttons in all four
+  // orientations, with an optional line of instruction.
   void drawControls(const char* back, const char* ok, bool upDown, const char* note);
   // Shows a message and waits for any key.
   void message(const char* title, const char* body);
-  // Shows a message without waiting (progress during blocking work).
-  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Fast);
+  // Shows a message without waiting (progress during blocking work). Clean-up
+  // refresh by default so the screen does not sit grey while work runs.
+  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Clean);
   void drawStatus(const char* left, xcore::ui::ViewIcon icon = xcore::ui::ViewIcon::None,
-                  const char* page = nullptr);
+                  const char* page = nullptr, bool kbButton = false, bool kbActive = false);
 
   // --- Note handling -------------------------------------------------------------
   bool openNote(const std::string& name, uint32_t cursor);
@@ -90,6 +92,8 @@ class App : private drive::Ui {
   storage::Settings settings_;
   xcore::TextBuffer buf_;
   xcore::Editor editor_;
+  xcore::ui::TouchKeyboard osk_;
+  bool oskVisible_ = false;
 
   std::string noteName_;        // empty: no note open
   bool wantEditor_ = false;     // run() shows the editor rather than the menu
