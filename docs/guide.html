@@ -348,7 +348,7 @@
               <li>16 MB two-slot flash layout</li>
               <li>Switching back and forth on-device</li>
               <li>Persistence across sleep &amp; power-off</li>
-              <li>Shared NVS, Cover Grid &amp; updates</li>
+              <li>Shared NVS, UI themes &amp; updates</li>
               <li>USB recovery back to XType</li>
             </ul>
           </div>
@@ -612,9 +612,11 @@
           by reading it back, and reboots into CrossPoint.
         </li>
         <li>
-          <strong>From CrossPoint to XType</strong>: On CrossPoint's home screen, select <strong>Switch to XType</strong>
-          at the bottom of the menu. CrossPoint displays <em>"Switching to XType..."</em>, writes the next sequence entry
-          into <code>otadata</code> for <code>app0</code>, and restarts back into XType.
+          <strong>From CrossPoint to XType</strong>: Select <strong>Switch to XType</strong> at the bottom of
+          CrossPoint's home menu (or tap the <code>XT</code> tab in <em>Cover Grid</em>, or select
+          <strong>Switch to XType</strong> at the bottom of CrossPoint's top-level <strong>Settings</strong> menu).
+          CrossPoint displays <em>"Switching to XType..."</em>, writes the next sequence entry into <code>otadata</code>
+          for <code>app0</code>, and restarts back into XType.
         </li>
         <li>
           <strong>Stays selected across sleep &amp; power-off</strong>: Because the bootloader checks <code>otadata</code> on
@@ -626,11 +628,11 @@
       <h3>2. Important Things to Know</h3>
       <div class="two-col">
         <div class="callout">
-          <strong>Cover Grid Home Theme</strong><br />
-          CrossPoint's <em>Cover Grid</em> theme uses fixed tab icons and does not show extra menu entries, so
-          <strong>Switch to XType</strong> only appears when CrossPoint is set to a list-style home theme (such as Lyra,
-          Lyra3Covers, or RoundedRaff). If you ever enable Cover Grid, switch back to a list theme in CrossPoint Settings
-          or use USB recovery below.
+          <strong>Works in Every UI Theme</strong><br />
+          Whether you use <em>Classic</em>, <em>Lyra</em>, <em>Lyra 3 Covers</em>, <em>RoundedRaff</em>, or
+          <em>Cover Grid</em> (whose bottom tab bar gets an <code>XT</code> icon), <strong>Switch to XType</strong> is
+          always available both on the Home screen and at the bottom of CrossPoint's top-level <strong>Settings</strong>
+          menu.
         </div>
         <div class="callout">
           <strong>Shared NVS &amp; Bluetooth Bonds</strong><br />

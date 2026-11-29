@@ -67,9 +67,10 @@ with the X4 awake and connected over USB. This puts XType and a patched build
 of CrossPoint Reader (`crosspoint/switch-to-xtype.patch`) in separate app
 slots (`partitions_dual.csv`):
 
-- XType's menu gets **Switch to CrossPoint**; CrossPoint's home screen gets
-  **Switch to XType** (except in CrossPoint's Cover Grid home theme, whose
-  layout has fixed tabs — use a list home theme, or recover over USB).
+- XType's menu gets **Switch to CrossPoint**; CrossPoint gets **Switch to
+  XType** in all five UI themes (on the home menu in Classic, Lyra, Lyra 3
+  Covers, and RoundedRaff, as an `XT` tab in Cover Grid's bottom bar, and at
+  the bottom of CrossPoint's top-level Settings menu).
 - Whichever firmware you chose last keeps starting across sleep and power-off.
 - CrossPoint's in-app OTA and SD-card firmware updates are refused in this
   build so they cannot overwrite XType; rebuild with `crosspoint/build.sh`

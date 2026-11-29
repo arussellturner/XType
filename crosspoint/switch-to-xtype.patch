@@ -1,5 +1,5 @@
 diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
-index 401fa57..f442fdf 100644
+index 401fa575..f442fdfb 100644
 --- a/src/activities/ActivityManager.h
 +++ b/src/activities/ActivityManager.h
 @@ -18,7 +18,16 @@
@@ -21,7 +21,7 @@ index 401fa57..f442fdf 100644
  /**
   * ActivityManager
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 6e7290d..6891903 100644
+index 6e7290d0..76583392 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -25,6 +25,7 @@
@@ -36,8 +36,8 @@ index 6e7290d..6891903 100644
    if (slotItem() != HomeMenuItem::NONE) {
      count++;
    }
-+  // "Switch to XType". The cover grid home has a fixed set of tabs and does not show it.
-+  if (hasOtherApp && !coverGridUi) {
++  // "Switch to XType" (list themes and as an XT tab in Cover Grid).
++  if (hasOtherApp) {
 +    count++;
 +  }
    return count;
@@ -51,6 +51,15 @@ index 6e7290d..6891903 100644
  
    const auto& metrics = UITheme::getInstance().getMetrics();
    if (UITheme::getInstance().hasCoverGridHome()) {
+@@ -255,7 +261,7 @@ void HomeActivity::onEnter() {
+                        slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
+                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
+                                                             : CoverGridHomeUi::SlotTab::NONE,
+-                       hasContinueReading);
++                       hasContinueReading, hasOtherApp);
+   } else if (hasContinueReading &&
+              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+     continueReadingProgress = loadBookProgress(recentBooks.front().path);
 @@ -343,6 +349,9 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
@@ -92,7 +101,7 @@ index 6e7290d..6891903 100644
 +  ESP.restart();
 +}
 diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index 2e18cf5..5d4f309 100644
+index 2e18cf5b..5d4f309f 100644
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
 @@ -19,6 +19,7 @@ class HomeActivity final : public Activity {
@@ -131,7 +140,7 @@ index 2e18cf5..5d4f309 100644
    int getMenuItemCount() const;
    bool storeCoverBuffer();    // Store frame buffer for cover image
 diff --git a/src/activities/settings/SdFirmwareUpdateActivity.cpp b/src/activities/settings/SdFirmwareUpdateActivity.cpp
-index c315930..4de1085 100644
+index c3159303..4de10856 100644
 --- a/src/activities/settings/SdFirmwareUpdateActivity.cpp
 +++ b/src/activities/settings/SdFirmwareUpdateActivity.cpp
 @@ -13,6 +13,7 @@
@@ -155,8 +164,178 @@ index c315930..4de1085 100644
    const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
    if (!dest) {
      LOG_ERR("FW", "no next-update partition available");
+diff --git a/src/activities/settings/SettingsListActivity.cpp b/src/activities/settings/SettingsListActivity.cpp
+index 3d192202..f48e7d61 100644
+--- a/src/activities/settings/SettingsListActivity.cpp
++++ b/src/activities/settings/SettingsListActivity.cpp
+@@ -1,5 +1,6 @@
+ #include "SettingsListActivity.h"
+ 
++#include <Arduino.h>
+ #include <GfxRenderer.h>
+ #include <Logging.h>
+ #include <Memory.h>
+@@ -8,8 +9,10 @@
+ 
+ #include "MappedInputManager.h"
+ #include "SettingsActivity.h"
++#include "activities/ActivityManager.h"
+ #include "components/UITheme.h"
+ #include "components/UiAppHelpers.h"
++#include "network/OtherApp.h"
+ 
+ namespace fui = freeink::ui;
+ 
+@@ -27,6 +30,7 @@ SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputMan
+ 
+ void SettingsListActivity::onEnter() {
+   UiListActivity::onEnter();
++  hasOtherApp_ = other_app::present();
+   rebuildRows();
+ }
+ 
+@@ -54,6 +58,12 @@ void SettingsListActivity::rebuildRows() {
+     item.icon = fui::bitmapFromIcon(*SECTION_ICONS[i]);
+     item.actionValue = static_cast<int16_t>(i);
+   }
++  if (hasOtherApp_) {
++    auto& item = rowItems_[SETTINGS_SECTION_COUNT];
++    item.label = "Switch to XType";
++    item.icon = fui::bitmapFromIcon(icon_file_text_32);
++    item.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT);
++  }
+ }
+ 
+ void SettingsListActivity::buildScreen(UiScreen& screen) {
+@@ -65,7 +75,7 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
+ 
+   fui::ListProps props;
+   props.items = rowItems_.data();
+-  props.count = static_cast<uint16_t>(rowItems_.size());
++  props.count = static_cast<uint16_t>(listCount());
+   props.action = ACTION_ROW;
+   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
+   // Rows are as tall as a label plus a small second line, giving the icons air.
+@@ -82,6 +92,20 @@ void SettingsListActivity::activateIndex(const int index) {
+   // The section screen replaces this one; a lingering flash would gray an
+   // unrelated element on return.
+   app.clearTapFlash();
++  if (hasOtherApp_ && index == static_cast<int>(SETTINGS_SECTION_COUNT)) {
++    {
++      RenderLock lock(*this);
++      GUI.drawPopup(renderer, "Switching to XType...");
++    }
++    if (!other_app::select()) {
++      LOG_ERR("SETTINGS", "could not select the other app");
++      requestUpdate();
++      return;
++    }
++    delay(300);
++    ESP.restart();
++    return;
++  }
+   openSection(static_cast<SettingsSection>(index));
+ }
+ 
+diff --git a/src/activities/settings/SettingsListActivity.h b/src/activities/settings/SettingsListActivity.h
+index 783df931..1db0bc0d 100644
+--- a/src/activities/settings/SettingsListActivity.h
++++ b/src/activities/settings/SettingsListActivity.h
+@@ -11,13 +11,14 @@ class SettingsListActivity final : public UiListActivity {
+   // Section opened on the first loop pass (End = none), e.g. returning to
+   // Network after the Wi-Fi rows' silent restart.
+   SettingsSection pendingSection;
++  bool hasOtherApp_ = false;
+ 
+-  std::array<freeink::ui::ListItem, SETTINGS_SECTION_COUNT> rowItems_{};
++  std::array<freeink::ui::ListItem, SETTINGS_SECTION_COUNT + 1> rowItems_{};
+ 
+   void rebuildRows();
+   void openSection(SettingsSection section);
+ 
+-  int listCount() const override { return static_cast<int>(SETTINGS_SECTION_COUNT); }
++  int listCount() const override { return static_cast<int>(SETTINGS_SECTION_COUNT + (hasOtherApp_ ? 1 : 0)); }
+   void buildScreen(UiScreen& screen) override;
+   void activateIndex(int index) override;
+   void onBackButton() override;
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index a7d89d5a..001dfca6 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -25,15 +25,29 @@ constexpr fui::ActionId SELECT = 1;
+ // inset so the cover columns land on the header chrome's inset line.
+ constexpr int16_t COVER_CELL_INSET = 6;
+ constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
++
++// 32x32 1-bit "XT" badge icon for the dual-boot Switch to XType tab (bit 0 = ink).
++constexpr uint8_t XTypeTabIcon[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x00, 0x00, 0x0F, 0xE0, 0x00, 0x00, 0x07, 0xE7, 0xFF, 0xFF, 0xE7,
++    0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xE6, 0x79, 0x80, 0x67, 0xE7, 0x33, 0x80, 0x67,
++    0xE7, 0x33, 0xF3, 0xE7, 0xE7, 0x87, 0xF3, 0xE7, 0xE7, 0x87, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7,
++    0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0x87, 0xF3, 0xE7, 0xE7, 0x87, 0xF3, 0xE7, 0xE7, 0x33, 0xF3, 0xE7,
++    0xE7, 0x33, 0xF3, 0xE7, 0xE6, 0x79, 0xF3, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7,
++    0xE7, 0xFF, 0xFF, 0xE7, 0xE0, 0x00, 0x00, 0x07, 0xF0, 0x00, 0x00, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
+ }  // namespace
+ 
+ CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
+     : UiAppHost(renderer), coverCache(renderer), renderer(renderer) {}
+ 
+-void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const SlotTab slot, bool continuing) {
++void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const SlotTab slot, bool continuing,
++                            const bool otherApp) {
+   books = &recent;
+   slotTab = slot;
+   hasContinueReading = continuing;
++  hasOtherApp = otherApp;
+   if (!recent.empty()) coverCache.begin();
+   resetUi();
+   app.on(SELECT, &CoverGridHomeUi::onAction, this);
+@@ -283,9 +297,11 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
+ }
+ 
+ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
+-  static constexpr const uint8_t* ICONS[] = {FolderIcon, LibraryIcon, BlocksIcon, TransferIcon, Settings2Icon};
++  static constexpr const uint8_t* ICONS[] = {FolderIcon,   LibraryIcon,   BlocksIcon,
++                                             TransferIcon, Settings2Icon, XTypeTabIcon};
++  const int tabSlots = hasOtherApp ? 6 : 5;
+   int count = 0;
+-  for (int i = 0; i < 5; ++i) {
++  for (int i = 0; i < tabSlots; ++i) {
+     if (i == 2 && slotTab == SlotTab::NONE) continue;
+     auto& tab = tabItems[count];
+     tab.value = books->size() + count;
+diff --git a/src/components/CoverGridHomeUi.h b/src/components/CoverGridHomeUi.h
+index 3b752336..648d4cf2 100644
+--- a/src/components/CoverGridHomeUi.h
++++ b/src/components/CoverGridHomeUi.h
+@@ -22,7 +22,7 @@ class CoverGridHomeUi final : public UiAppHost {
+   enum class SlotTab : uint8_t { NONE, PLUGINS, OPDS };
+ 
+   explicit CoverGridHomeUi(GfxRenderer& renderer);
+-  void begin(const std::vector<RecentBook>& books, SlotTab slotTab, bool hasContinueReading);
++  void begin(const std::vector<RecentBook>& books, SlotTab slotTab, bool hasContinueReading, bool hasOtherApp = false);
+   void refreshCoverPaths();
+   void setSelection(int selection) { selected = selection; }
+   int selectedAction(const MappedInputManager& input);
+@@ -57,11 +57,12 @@ class CoverGridHomeUi final : public UiAppHost {
+   int progress = -1;
+   SlotTab slotTab = SlotTab::NONE;
+   bool hasContinueReading = false;
++  bool hasOtherApp = false;
+   char progressText[12]{};
+   // Component styles and interaction tables stay off the render task's stack.
+   freeink::ui::BookCardProps card;
+   freeink::ui::CoverGridProps grid;
+   freeink::ui::Rect gridBounds{};
+   freeink::ui::TabBarProps tabs;
+-  std::array<freeink::ui::TabItem, 5> tabItems;
++  std::array<freeink::ui::TabItem, 6> tabItems;
+ };
 diff --git a/src/network/FirmwareFlasher.cpp b/src/network/FirmwareFlasher.cpp
-index de52491..dc4c25c 100644
+index de52491e..dc4c25cd 100644
 --- a/src/network/FirmwareFlasher.cpp
 +++ b/src/network/FirmwareFlasher.cpp
 @@ -14,6 +14,7 @@
@@ -180,7 +359,7 @@ index de52491..dc4c25c 100644
    if (!dest) {
      LOG_ERR("FLASH", "no next-update partition");
 diff --git a/src/network/OtaUpdater.cpp b/src/network/OtaUpdater.cpp
-index 1f64b22..75c72ca 100644
+index 1f64b229..75c72cad 100644
 --- a/src/network/OtaUpdater.cpp
 +++ b/src/network/OtaUpdater.cpp
 @@ -17,6 +17,7 @@
@@ -205,7 +384,7 @@ index 1f64b22..75c72ca 100644
      LOG_ERR("OTA", "No OTA partition available");
 diff --git a/src/network/OtherApp.cpp b/src/network/OtherApp.cpp
 new file mode 100644
-index 0000000..a32fb00
+index 00000000..a32fb00b
 --- /dev/null
 +++ b/src/network/OtherApp.cpp
 @@ -0,0 +1,33 @@
@@ -244,7 +423,7 @@ index 0000000..a32fb00
 +}  // namespace other_app
 diff --git a/src/network/OtherApp.h b/src/network/OtherApp.h
 new file mode 100644
-index 0000000..717ef9a
+index 00000000..717ef9a3
 --- /dev/null
 +++ b/src/network/OtherApp.h
 @@ -0,0 +1,21 @@
