@@ -14,13 +14,51 @@ bool isWordByte(char c) {
 }
 }  // namespace
 
+// One visual line of the rendered layout (see "Rendered layout" below).
+struct Editor::VLine {
+  size_t start = 0;  // text bytes [start, end); a block's first line starts where the block does
+  size_t end = 0;
+  bool hard = false;    // ends at the '\n' located at `end`
+  bool last = false;    // final line of the document
+  bool first = false;   // first visual line of its block
+  bool tail = false;    // last visual line of its block
+  bool reveal = false;  // markup shown as typed
+  md::Pos from;         // where its tokens start
+  md::Pos drawEnd;      // end of what is drawn
+  md::Pos after;        // where the block's next line starts
+  md::Block block;
+  const Font* font = nullptr;  // the block's font: line height and cursor size
+  int height = 0;  // px the line takes, `lead` included
+  int lead = 0;    // px of space above the text (before a heading)
+  int indent = 0;  // px from the left edge to the text
+};
+
 void Editor::setLayout(const Font* font, int width, int rows) {
+  live_ = false;
   font_ = font;
   width_ = width;
   rows_ = rows < 1 ? 1 : rows;
   preferredX_ = -1;
-  // Line breaks moved, so the old top may no longer start a line.
-  top_ = lineContaining(top_ > buf_.size() ? buf_.size() : top_).start;
+  snapTop();  // line breaks moved, so the old top may no longer start a line
+}
+
+void Editor::setLiveLayout(int sizeIndex, int width, int height) {
+  live_ = true;
+  parser_.setSize(sizeIndex);
+  font_ = &face(Face::Regular, parser_.size());
+  width_ = width;
+  height_ = height;
+  rows_ = height / lineAdvance() < 1 ? 1 : height / lineAdvance();
+  preferredX_ = -1;
+  snapTop();
+}
+
+void Editor::snapTop() {
+  // The layout can be set after new text is loaded and before reset(), so
+  // neither the top nor the cursor is known to lie inside the text yet.
+  const size_t size = buf_.size();
+  const size_t t = top_ > size ? size : top_;
+  top_ = live_ ? liveLineContaining(t, paraStart(cursor_ > size ? size : cursor_)).start : lineContaining(t).start;
 }
 
 int Editor::lineAdvance() const { return font_->lineHeight + font_->px / 8; }
@@ -36,6 +74,7 @@ void Editor::reset(size_t cursor) {
   }
   top_ = 0;
   preferredX_ = -1;
+  parser_.reset();  // the text is new
   ensureVisible();
 }
 
@@ -175,13 +214,16 @@ size_t Editor::offsetAtX(const Line& line, int x) const {
 
 void Editor::afterEdit() {
   preferredX_ = -1;
+  parser_.fenceEdited();
   // An edit can pull a word up onto the line above the top of the screen, so
   // the stored top may no longer begin a line.
-  top_ = lineContaining(top_ > buf_.size() ? buf_.size() : top_).start;
+  snapTop();
 }
 
 bool Editor::insert(const char* text, size_t len) {
-  if (len == 0 || !buf_.insert(cursor_, text, len)) return false;
+  if (len == 0) return false;
+  parser_.keepFenceBefore(cursor_);
+  if (!buf_.insert(cursor_, text, len)) return false;
   cursor_ += len;
   afterEdit();
   return true;
@@ -190,6 +232,7 @@ bool Editor::insert(const char* text, size_t len) {
 bool Editor::backspace() {
   if (cursor_ == 0) return false;
   const size_t p = prevChar(cursor_);
+  parser_.keepFenceBefore(p);
   buf_.erase(p, cursor_ - p);
   cursor_ = p;
   afterEdit();
@@ -198,6 +241,7 @@ bool Editor::backspace() {
 
 bool Editor::del() {
   if (cursor_ >= buf_.size()) return false;
+  parser_.keepFenceBefore(cursor_);
   buf_.erase(cursor_, nextChar(cursor_) - cursor_);
   afterEdit();
   return true;
@@ -207,6 +251,7 @@ bool Editor::deleteWordBack() {
   if (cursor_ == 0) return false;
   const size_t from = cursor_;
   wordLeft();
+  parser_.keepFenceBefore(cursor_);
   buf_.erase(cursor_, from - cursor_);
   afterEdit();
   return true;
@@ -238,6 +283,10 @@ void Editor::wordRight() {
 }
 
 void Editor::moveVertical(int lines) {
+  if (live_) {
+    liveMoveVertical(lines);
+    return;
+  }
   Line line = lineContaining(cursor_);
   if (preferredX_ < 0) preferredX_ = xOfOffset(line, cursor_);
   bool moved = false;
@@ -252,12 +301,17 @@ void Editor::pageUp() { moveVertical(-(rows_ > 1 ? rows_ - 1 : 1)); }
 void Editor::pageDown() { moveVertical(rows_ > 1 ? rows_ - 1 : 1); }
 
 void Editor::lineStart() {
-  cursor_ = lineContaining(cursor_).start;
+  cursor_ = live_ ? liveLineContaining(cursor_, paraStart(cursor_)).start : lineContaining(cursor_).start;
   preferredX_ = -1;
 }
 
 void Editor::lineEnd() {
-  cursor_ = lastCursorSlot(lineContaining(cursor_));
+  if (live_) {
+    const VLine line = liveLineContaining(cursor_, paraStart(cursor_));
+    cursor_ = line.tail ? line.end : prevChar(line.end);
+  } else {
+    cursor_ = lastCursorSlot(lineContaining(cursor_));
+  }
   preferredX_ = -1;
 }
 
@@ -274,6 +328,7 @@ void Editor::docEnd() {
 // --- View -------------------------------------------------------------------
 
 bool Editor::ensureVisible() {
+  if (live_) return liveEnsureVisible();
   const Line target = lineContaining(cursor_);
   if (target.start >= top_) {
     Line line = lineAt(top_);
@@ -307,6 +362,7 @@ bool Editor::ensureVisible() {
 }
 
 bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
+  if (live_) return liveDraw(canvas, x0, y0, showCursor);
   const bool scrolled = ensureVisible();
   const int advance = lineAdvance();
   Line line = lineAt(top_);
@@ -334,6 +390,247 @@ bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
       canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, font_->lineHeight);
     }
     if (!nextLine(line)) break;
+  }
+  return scrolled;
+}
+
+// --- Rendered layout ------------------------------------------------------------
+//
+// Each source line is one Markdown block, wrapped into visual lines. The block
+// that holds the cursor is laid out "revealed" (its markup shown as typed);
+// every other block hides its markup. Which block that is, is passed around as
+// revealPara, the offset at which it starts.
+//
+// Three things are the same whether a block is revealed or not, so that moving
+// the cursor through the text does not make it jump: an empty line is a full
+// line high, a line of ``` is shown as typed, and a heading keeps its size and
+// the space above it.
+
+void Editor::liveFill(VLine& l) const {
+  const md::Block& b = l.block;
+  const int bodyLine = lineAdvance();
+  const Font& bf = face(b.bold ? Face::Bold : Face::Regular, b.sizeIdx);
+  l.font = &bf;
+  l.lead = (l.first && b.kind == md::Kind::Heading && b.lineStart > 0) ? bodyLine / 2 : 0;
+  l.height = l.lead + bf.lineHeight + bf.px / 8;
+  l.indent = (l.reveal && b.kind != md::Kind::CodeLine) ? 0 : b.indent;
+  if (!l.reveal && (b.kind == md::Kind::Blank || b.kind == md::Kind::Rule)) {
+    // Nothing of the line is drawn as text.
+    l.drawEnd = l.from;
+    l.after = l.from;
+    l.tail = true;
+  } else {
+    l.after = parser_.breakLine(l.from, b, width_ - l.indent, &l.drawEnd, l.reveal);
+    l.tail = l.after.off >= b.contentEnd;
+  }
+  l.start = l.first ? b.lineStart : l.from.off;
+  if (l.tail) {
+    l.end = b.lineEnd;
+    l.hard = b.lineEnd < buf_.size();
+    l.last = !l.hard;
+  } else {
+    l.end = l.after.off;
+    l.hard = false;
+    l.last = false;
+  }
+}
+
+Editor::VLine Editor::liveFirst(size_t para, bool reveal) const {
+  VLine l;
+  l.block = parser_.parseBlock(para, parser_.inFenceAt(para));
+  l.reveal = reveal || l.block.kind == md::Kind::FenceMarker;
+  l.first = true;
+  l.from = parser_.start(l.block, l.reveal);
+  liveFill(l);
+  return l;
+}
+
+bool Editor::liveNextInBlock(VLine& l) const {
+  if (l.tail) return false;
+  l.from = l.after;
+  l.first = false;
+  liveFill(l);
+  return true;
+}
+
+bool Editor::liveNext(VLine& l, size_t revealPara) const {
+  if (liveNextInBlock(l)) return true;
+  if (l.last) return false;
+  const size_t para = l.end + 1;
+  l = liveFirst(para, para == revealPara);
+  return true;
+}
+
+bool Editor::livePrev(VLine& l, size_t revealPara) const {
+  if (!l.first) {
+    // The line of the same block whose successor is this one.
+    const size_t target = l.start;
+    VLine cur = liveFirst(l.block.lineStart, l.reveal);
+    for (;;) {
+      VLine next = cur;
+      if (!liveNextInBlock(next) || next.start >= target) break;
+      cur = next;
+    }
+    l = cur;
+    return true;
+  }
+  if (l.start == 0) return false;
+  const size_t para = paraStart(l.start - 1);
+  VLine cur = liveFirst(para, para == revealPara);
+  while (liveNextInBlock(cur)) {
+  }
+  l = cur;
+  return true;
+}
+
+Editor::VLine Editor::liveLineContaining(size_t offset, size_t revealPara) const {
+  const size_t para = paraStart(offset);
+  VLine l = liveFirst(para, para == revealPara);
+  // A wrap position belongs to the line after it; a block's last line takes
+  // everything that is left, its newline included.
+  while (!l.tail && offset >= l.end) liveNextInBlock(l);
+  return l;
+}
+
+int Editor::liveXOf(const VLine& l, size_t offset) const {
+  int x = l.indent;
+  md::Pos p = l.from;
+  while (p.off < l.drawEnd.off && p.off < offset) {
+    const md::Token t = parser_.nextToken(p, l.block, l.reveal);
+    if (t.eol) break;
+    x += parser_.advanceOf(l.block, t);
+  }
+  return x;
+}
+
+size_t Editor::liveOffsetAtX(const VLine& l, int x) const {
+  const size_t limit = l.tail ? l.end : prevChar(l.end);
+  int cx = l.indent;
+  md::Pos p = l.from;
+  while (p.off < limit) {
+    const size_t at = p.off;
+    const md::Token t = parser_.nextToken(p, l.block, l.reveal);
+    if (t.eol) return limit;
+    const int adv = parser_.advanceOf(l.block, t);
+    if (cx + adv / 2 >= x) return at;  // nearer to the left edge of this character
+    cx += adv;
+  }
+  return limit;
+}
+
+void Editor::liveMoveVertical(int lines) {
+  for (int n = lines < 0 ? -lines : lines; n > 0; --n) {
+    VLine line = liveLineContaining(cursor_, paraStart(cursor_));
+    if (preferredX_ < 0) preferredX_ = liveXOf(line, cursor_);
+    if (lines > 0) {
+      if (!liveNextInBlock(line)) {
+        if (line.last) return;
+        // Into the next block, laid out as it will be with the cursor in it.
+        line = liveFirst(line.end + 1, true);
+      }
+    } else if (!line.first) {
+      livePrev(line, line.block.lineStart);
+    } else {
+      if (line.start == 0) return;
+      line = liveFirst(paraStart(line.start - 1), true);
+      while (liveNextInBlock(line)) {
+      }
+    }
+    cursor_ = liveOffsetAtX(line, preferredX_);
+  }
+}
+
+bool Editor::liveEnsureVisible() {
+  const size_t rp = paraStart(cursor_);
+  const VLine target = liveLineContaining(cursor_, rp);
+  const int bodyLine = lineAdvance();
+  VLine t = target;
+  if (target.start >= top_) {
+    VLine line = liveLineContaining(top_, rp);
+    int y = 0;
+    bool more = true;
+    while (more) {
+      if (y > 0 && y + line.height > height_) break;  // `line` is the first that does not fit
+      if (line.start == target.start) return false;   // already on screen
+      y += line.height;
+      more = liveNext(line, rp);
+    }
+    if (more && line.start == target.start) {
+      // The cursor moved one line past the bottom (typing, or Down): restart
+      // with one line of context above it, so a whole screenful of typing
+      // follows before the next scroll.
+      VLine above = target;
+      if (livePrev(above, rp) && above.height + target.height + bodyLine <= height_) t = above;
+    } else {
+      // A jump (opening a note at its saved position, a new font size, Ctrl+End):
+      // show the text leading up to the cursor, with room below to keep writing.
+      int used = target.height;
+      for (;;) {
+        VLine above = t;
+        if (!livePrev(above, rp) || used + above.height > height_ * 2 / 3) break;
+        used += above.height;
+        t = above;
+      }
+    }
+    top_ = t.start;
+    return true;
+  }
+  // Above the screen: show the cursor line near the bottom, with the lines that
+  // precede it filling the screen.
+  int used = target.height;
+  for (;;) {
+    VLine above = t;
+    if (!livePrev(above, rp) || used + above.height > height_ - 2 * bodyLine) break;
+    used += above.height;
+    t = above;
+  }
+  top_ = t.start;
+  return true;
+}
+
+void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool showCursor) const {
+  const md::Block& b = l.block;
+  const Font& bf = *l.font;
+  const int top = y + l.lead;
+  const int baseline = top + bf.ascent;
+  const int lineH = l.height - l.lead;
+  if (!l.reveal) {
+    if (b.kind == md::Kind::Rule) canvas.fillRect(x0, top + lineH / 2, width_, 2);
+    if (l.first) parser_.drawMarker(canvas, b, x0, baseline);
+    if (b.kind == md::Kind::Quote) canvas.fillRect(x0 + 2, top, 3, lineH);
+  }
+  int x = l.indent;
+  int cursorX = -1;
+  md::Pos p = l.from;
+  while (p.off < l.drawEnd.off) {
+    const size_t at = p.off;
+    const md::Token t = parser_.nextToken(p, b, l.reveal);
+    if (t.eol) break;
+    if (at == cursor_) cursorX = x;
+    x += parser_.drawToken(canvas, b, t, x0 + x, baseline, x0 + width_);
+  }
+  // Only the revealed block can hold the cursor, so the place found above is a
+  // character that was drawn.
+  const bool cursorHere = l.reveal && cursor_ >= l.start && (l.tail ? cursor_ <= l.end : cursor_ < l.end);
+  if (showCursor && cursorHere) {
+    if (cursorX < 0) cursorX = x;  // after the last character
+    // Spaces can hang past the right margin; keep the cursor on screen there.
+    if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
+    canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, bf.lineHeight);
+  }
+}
+
+bool Editor::liveDraw(Canvas& canvas, int x0, int y0, bool showCursor) {
+  snapTop();  // the cursor may have moved to or from the block at the top, re-wrapping it
+  const bool scrolled = liveEnsureVisible();
+  const size_t rp = paraStart(cursor_);
+  VLine line = liveLineContaining(top_, rp);
+  int y = 0;
+  for (;;) {
+    if (y > 0 && y + line.height > height_) break;
+    liveDrawLine(canvas, line, x0, y0 + y, showCursor);
+    y += line.height;
+    if (!liveNext(line, rp)) break;
   }
   return scrolled;
 }

@@ -12,13 +12,12 @@
 #include "Storage.h"
 #include "xcore/Editor.h"
 #include "xcore/HidKeyboard.h"
-#include "xcore/MarkdownView.h"
 #include "xcore/TextBuffer.h"
 #include "xcore/Ui.h"
 
 class App : private drive::Ui {
  public:
-  App() : editor_(buf_), preview_(buf_) {}
+  App() : editor_(buf_) {}
   void begin();
   [[noreturn]] void run();
 
@@ -31,7 +30,6 @@ class App : private drive::Ui {
   // --- Screens -------------------------------------------------------------------
   void mainMenu();
   void editNote();
-  void previewNote();
   void newNote();
   void openNoteMenu();
   void fontSettingsMenu();
@@ -91,7 +89,6 @@ class App : private drive::Ui {
   storage::Settings settings_;
   xcore::TextBuffer buf_;
   xcore::Editor editor_;
-  xcore::MarkdownView preview_;
 
   std::string noteName_;        // empty: no note open
   bool wantEditor_ = false;     // run() shows the editor rather than the menu

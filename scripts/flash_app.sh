@@ -1,19 +1,21 @@
 #!/bin/sh
-# Development shortcut: write dist/XType.bin straight into Launcher's app slot
-# over USB, instead of copying it to the SD card and installing it from Launcher.
+# Development shortcut: write dist/XType.bin over USB into the app slot of a
+# device that already runs XType, instead of installing it from Launcher's SD
+# menu.
 #
-# It only ever writes the app slot. Before writing anything it reads the
-# partition table from the device and refuses to continue unless that table has
-# Launcher-X4's layout (an ota_0 app partition at 0x650000 of at least the image
-# size), so it cannot overwrite Launcher, CrossPoint's data, or a device with a
-# different layout.
+# It only ever writes the app. Before writing anything it reads the partition
+# table from the device and refuses to continue unless it is one of the two
+# layouts XType is installed in:
+#   - Launcher-X4's: Launcher in a "test" partition and an ota_0 app slot at
+#     0x650000, where the app goes;
+#   - XType alone (scripts/flash_standalone.sh): one factory app at 0x10000.
+# So it cannot overwrite Launcher, or a device set up some other way.
 #
 # Usage: scripts/flash_app.sh [serial-port]
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$ROOT/.tools/venv/bin/python"
 BIN="$ROOT/dist/XType.bin"
-APP_OFFSET=0x650000
 
 [ -f "$BIN" ] || { echo "No $BIN. Build first: .tools/venv/bin/pio run" >&2; exit 1; }
 
@@ -27,16 +29,18 @@ ESPTOOL="$PY -m esptool"
 $PY -c "import esptool" 2>/dev/null || ESPTOOL="$PY $HOME/.platformio/packages/tool-esptoolpy/esptool.py"
 
 TABLE="$(mktemp)"
-trap 'rm -f "$TABLE"' EXIT
+OFFSET_FILE="$(mktemp)"
+trap 'rm -f "$TABLE" "$OFFSET_FILE"' EXIT
 echo "Reading the partition table from $PORT ..."
+# shellcheck disable=SC2086
 $ESPTOOL --chip esp32c3 --port "$PORT" read-flash 0x8000 0xC00 "$TABLE" >/dev/null
 
-"$PY" - "$TABLE" "$BIN" "$APP_OFFSET" <<'EOF'
-import struct, sys
-table, image, want_offset = open(sys.argv[1], "rb").read(), sys.argv[2], int(sys.argv[3], 0)
-import os
+"$PY" - "$TABLE" "$BIN" "$OFFSET_FILE" <<'PYEOF'
+import os, struct, sys
+table, image = open(sys.argv[1], "rb").read(), sys.argv[2]
 size = os.path.getsize(image)
-found = None
+ota0 = factory = None
+launcher = False
 for i in range(0, len(table), 32):
     entry = table[i:i + 32]
     if entry[:2] != b"\xAA\x50":
@@ -45,15 +49,24 @@ for i in range(0, len(table), 32):
     label = entry[12:28].rstrip(b"\x00").decode("ascii", "replace")
     print(f"  {label:<10} type={ptype} subtype=0x{subtype:02x} offset=0x{offset:06x} size=0x{length:06x}")
     if ptype == 0 and subtype == 0x10:  # app, ota_0
-        found = (offset, length)
-if not found:
-    sys.exit("REFUSING to flash: no ota_0 app partition in the device's partition table.")
-if found[0] != want_offset:
-    sys.exit(f"REFUSING to flash: ota_0 is at 0x{found[0]:x}, expected 0x{want_offset:x} (not the Launcher-X4 layout).")
+        ota0 = (offset, length)
+    if ptype == 0 and subtype == 0x00:  # app, factory
+        factory = (offset, length)
+    if ptype == 0 and subtype == 0x20:  # app, test: Launcher-X4
+        launcher = True
+if launcher and ota0 and ota0[0] == 0x650000 and not factory:
+    found, what = ota0, "Launcher-X4 layout, slot ota_0"
+elif factory and factory[0] == 0x10000 and not launcher and not ota0:
+    found, what = factory, "XType-only layout"
+else:
+    sys.exit("REFUSING to flash: the device's partition table is neither Launcher-X4's nor XType's own.")
 if size > found[1]:
     sys.exit(f"REFUSING to flash: image is {size} bytes, the app slot holds {found[1]}.")
-print(f"Layout OK: writing {size} bytes to ota_0 at 0x{found[0]:x}.")
-EOF
+print(f"Layout OK ({what}): writing {size} bytes at 0x{found[0]:x}.")
+open(sys.argv[3], "w").write(f"0x{found[0]:x}")
+PYEOF
+APP_OFFSET="$(cat "$OFFSET_FILE")"
 
+# shellcheck disable=SC2086
 $ESPTOOL --chip esp32c3 --port "$PORT" --baud 921600 write-flash "$APP_OFFSET" "$BIN"
-echo "Done. Power-cycle the X4; Launcher starts XType after its splash screen."
+echo "Done. The X4 restarts (under Launcher, XType starts after its splash screen)."

@@ -10,6 +10,7 @@
 #include "Console.h"
 #include "Keyboard.h"
 #include "Net.h"
+#include "xcore/MarkdownView.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/Util.h"
@@ -279,7 +280,11 @@ void App::applyLayout() {
   xcore::setFontFamily(settings_.fontFamily);
   const xcore::Font& font = xcore::face(xcore::Face::Regular, settings_.fontSize);
   const ui::TextArea area = ui::textArea(c);
-  editor_.setLayout(&font, area.width, ui::editorRows(c, font));
+  if (settings_.rendered) {
+    editor_.setLiveLayout(settings_.fontSize, area.width, area.height);
+  } else {
+    editor_.setLayout(&font, area.width, ui::editorRows(c, font));
+  }
 }
 
 bool App::openNote(const std::string& name, uint32_t cursor) {
@@ -319,7 +324,6 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
 }
 
 void App::closeNote() {
-  preview_.close();
   noteName_.clear();
   buf_.release();
   dirtySinceMs_ = 0;
@@ -413,13 +417,13 @@ void App::editNote() {
 
   for (;;) {
     bool leave = false;
-    bool preview = false;
+    bool toggleView = false;
     bool settings = false;
     KeyEvent ev;
     uint32_t wait = 40;
     // Apply everything that is pending before drawing: one refresh then covers
     // a whole burst of typing.
-    while (!leave && !preview && !settings && nextEvent(ev, wait)) {
+    while (!leave && !toggleView && !settings && nextEvent(ev, wait)) {
       wait = 0;
       bool edited = false;
       bool full = false;
@@ -433,8 +437,8 @@ void App::editNote() {
               forceClean = true;  // redraw cleanly, clearing ghosting
             } else if (ev.ch == 'i' && !ev.repeat) {
               settings = true;
-            } else if (ev.ch == 'p') {
-              preview = true;
+            } else if (ev.ch == 'p' && !ev.repeat) {
+              toggleView = true;
             } else if ((ev.ch == '=' || ev.ch == '-') && !ev.repeat) {
               const int next = settings_.fontSize + (ev.ch == '=' ? 1 : -1);
               if (next >= 0 && next < xcore::kNumBodySizes) {
@@ -496,7 +500,7 @@ void App::editNote() {
           if (!ev.repeat) leave = true;
           break;
         case Key::BtnConfirm:
-          preview = true;
+          toggleView = true;
           break;
         case Key::BtnConfirmLong:
           settings = true;
@@ -526,8 +530,11 @@ void App::editNote() {
       rememberPosition();
       return;
     }
-    if (preview) {
-      previewNote();
+    if (toggleView) {
+      // Plain (the marks as typed) or rendered (the marks at work); both are
+      // edited the same way, and the choice is kept.
+      settings_.rendered = !settings_.rendered;
+      storage::saveSettings(settings_);
       applyLayout();
       dirty = true;
       forcePage = true;
@@ -562,40 +569,6 @@ void App::editNote() {
       dirty = false;
     }
   }
-}
-
-void App::previewNote() {
-  xcore::Canvas& c = hw::canvas();
-  const ui::TextArea area = ui::textArea(c);
-  preview_.setLayout(settings_.fontSize, area.width, area.height);
-  preview_.open(editor_.cursor());
-  bool dirty = true;
-  for (;;) {
-    if (dirty) {
-      c.clear();
-      char left[96];
-      snprintf(left, sizeof(left), "%s   page %d", noteName_.c_str(), preview_.page() + 1);
-      drawStatus(left);
-      preview_.draw(c, area.x, area.y);
-      hw::show(hw::Refresh::Page);
-      dirty = false;
-    }
-    KeyEvent ev;
-    if (!nextEvent(ev, 100)) continue;
-    const bool next = isDown(ev) || ev.key == Key::Right || ev.key == Key::PageDown || ev.key == Key::Enter ||
-                      (ev.key == Key::Char && ev.ch == ' ');
-    const bool prev = isUp(ev) || ev.key == Key::Left || ev.key == Key::PageUp || ev.key == Key::Backspace;
-    if (ev.key == Key::BtnConfirm) {
-      break;  // the same button that opened the preview closes it
-    } else if (next) {
-      dirty = preview_.nextPage();
-    } else if (prev) {
-      dirty = preview_.prevPage();
-    } else if (!ev.repeat) {
-      break;  // Esc, Back, Ctrl+P or any other key returns to the editor
-    }
-  }
-  preview_.close();
 }
 
 // --- Menus ---------------------------------------------------------------------------
@@ -661,7 +634,7 @@ void App::mainMenu() {
     const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
     add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid);
     add(Sync, "Sync / Save", drive::signedIn() ? "" : "Not signed in");
-    add(Launcher, "Exit to Launcher");
+    if (hw::launcherPresent()) add(Launcher, "Exit to Launcher");
 
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
       const std::string s = bluetoothStatus();
@@ -774,12 +747,13 @@ void App::markdownHelp() {
   static const char kHelp[] =
       "# Markdown\n"
       "\n"
-      "Type these marks as you write. While editing you see them as typed; the rendered view shows the result.\n"
+      "Type these marks as you write. A note can be shown plain, with the marks as typed, or rendered, with the "
+      "marks at work. You can write in either.\n"
       "\n"
       "## Switching views\n"
       "\n"
-      "In a note, press the **OK** button or `Ctrl+P` to see it rendered. Press it again, or any letter, to go back "
-      "to editing. Hold **OK** for the note's settings.\n"
+      "In a note, press the **OK** button or `Ctrl+P` to switch. In the rendered view, the line you are typing on "
+      "still shows its marks. Hold **OK** for the note's settings.\n"
       "\n"
       "## Marks\n"
       "\n"

@@ -10,6 +10,7 @@
 #include <SPI.h>
 #include <XteinkDetect.h>
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -486,6 +487,14 @@ void restart() {
   ESP.restart();
   for (;;) {
   }
+}
+
+bool launcherPresent() {
+  // Launcher-X4 lives in an app partition of subtype "test"; XType alone is
+  // flashed with a table that has no such partition.
+  static const bool present =
+      esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_TEST, nullptr) != nullptr;
+  return present;
 }
 
 void exitToLauncher() {

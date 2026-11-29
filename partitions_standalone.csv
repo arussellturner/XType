@@ -1,0 +1,12 @@
+# XType as the only firmware on the X4 (no Launcher). Flashed, with the stock
+# bootloader, by scripts/flash_standalone.sh.
+#
+# nvs keeps the offset and size it has under Launcher-X4, so the keyboard
+# pairing, Wi-Fi passwords and Google sign-in survive a move in either
+# direction. There is no OTA data partition: the bootloader always starts the
+# one app.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x4000,
+phy_init, data, phy,     0xF000,  0x1000,
+app,      app,  factory, 0x10000, 0x640000,
+coredump, data, coredump,0xFF0000,0x10000,

@@ -1,5 +1,7 @@
-// Plain-text editing view over a TextBuffer: cursor movement, word wrap and
-// e-paper-friendly scrolling. This is the "markdown view" (the note's source).
+// Editing view over a TextBuffer: cursor movement, word wrap and
+// e-paper-friendly scrolling. It lays the note out in one of two ways: plain
+// (the Markdown source in one font) or rendered (Markdown shown as it reads,
+// while it is typed).
 //
 // Scrolling is page-like on purpose: every scroll is a whole-screen change on
 // e-paper, so when the cursor leaves the screen the view jumps far enough that
@@ -10,6 +12,7 @@
 
 #include "xcore/Canvas.h"
 #include "xcore/Font.h"
+#include "xcore/Markdown.h"
 #include "xcore/TextBuffer.h"
 
 namespace xcore {
@@ -25,10 +28,20 @@ struct Line {
 
 class Editor {
  public:
-  explicit Editor(TextBuffer& buffer) : buf_(buffer) {}
+  explicit Editor(TextBuffer& buffer) : buf_(buffer), parser_(buffer) {}
 
-  // Layout parameters; call before use and whenever font or screen changes.
+  // Layout parameters; call one of these before use and whenever the font or
+  // the screen changes.
+  //
+  // Plain: the text as typed, in one font, `rows` lines to a screen.
   void setLayout(const Font* font, int width, int rows);
+  // Rendered: headings, bold, lists and the rest drawn as they read, in a text
+  // area `height` px tall. The line the cursor is on shows its markup as typed
+  // (styled the way it will read), so the cursor always sits on a character
+  // that is there to see; every other line hides its markup. sizeIndex is the
+  // body size (0 = XS .. 4 = XL).
+  void setLiveLayout(int sizeIndex, int width, int height);
+  bool live() const { return live_; }
   const Font* font() const { return font_; }
   int lineAdvance() const;  // pixels between baselines
   int rows() const { return rows_; }
@@ -67,7 +80,7 @@ class Editor {
 
   size_t wordCount() const;
 
-  // --- Line model (public for tests and for the rendered view) --------------
+  // --- Line model of the plain layout (public for tests) ---------------------
   Line lineAt(size_t lineStart) const;         // lineStart must begin a visual line
   Line lineContaining(size_t offset) const;
   bool nextLine(Line& line) const;
@@ -85,8 +98,27 @@ class Editor {
   void moveVertical(int lines);
   void afterEdit();
   bool ensureVisible();
+  void snapTop();
+
+  // Rendered layout. A VLine is one visual line of it.
+  struct VLine;
+  void liveFill(VLine& line) const;
+  VLine liveFirst(size_t para, bool reveal) const;  // first visual line of the block starting at para
+  bool liveNextInBlock(VLine& line) const;
+  bool liveNext(VLine& line, size_t revealPara) const;
+  bool livePrev(VLine& line, size_t revealPara) const;
+  VLine liveLineContaining(size_t offset, size_t revealPara) const;
+  int liveXOf(const VLine& line, size_t offset) const;
+  size_t liveOffsetAtX(const VLine& line, int x) const;
+  void liveMoveVertical(int lines);
+  bool liveEnsureVisible();
+  void liveDrawLine(Canvas& canvas, const VLine& line, int x0, int y, bool showCursor) const;
+  bool liveDraw(Canvas& canvas, int x0, int y0, bool showCursor);
 
   TextBuffer& buf_;
+  mutable md::Parser parser_;  // remembers closing marks and fences between calls
+  bool live_ = false;
+  int height_ = 0;  // rendered layout: px of text area
   const Font* font_ = nullptr;
   int width_ = 0;
   int rows_ = 1;

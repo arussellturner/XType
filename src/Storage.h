@@ -114,6 +114,8 @@ struct Settings {
   std::vector<std::string> recent;
   // Frames of the quick typing waveform; 0 = the panel's own (slower, crisper) one.
   int fastFrames = kDefaultFastFrames;
+  // Notes are edited rendered (Markdown shown as it reads) rather than as plain text.
+  bool rendered = false;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

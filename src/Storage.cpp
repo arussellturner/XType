@@ -506,6 +506,7 @@ Settings loadSettings() {
   // "quickFrames" replaced an earlier key whose default was the slow waveform.
   const int frames = doc["quickFrames"] | kDefaultFastFrames;
   if (frames >= 0 && frames <= kMaxFastFrames) s.fastFrames = frames;
+  s.rendered = doc["rendered"] | false;
   return s;
 }
 
@@ -518,6 +519,7 @@ bool saveSettings(const Settings& s) {
   JsonArray recent = doc["recent"].to<JsonArray>();
   for (const std::string& name : s.recent) recent.add(name);
   doc["quickFrames"] = s.fastFrames;
+  doc["rendered"] = s.rendered;
   doc["fontFamily"] = s.fontFamily;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);

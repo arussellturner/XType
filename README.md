@@ -1,19 +1,20 @@
 # XType
 
 A bare-bones, distraction-free writing app for the original Xteink X4
-(ESP32-C3, USB-C), installed and started through
-[Launcher-X4](https://github.com/juicecultus/Launcher-X4) alongside CrossPoint.
+(ESP32-C3, USB-C). It can be the only firmware on the device, or be installed
+and started through [Launcher-X4](https://github.com/juicecultus/Launcher-X4)
+alongside CrossPoint.
 
 Pair a Bluetooth LE keyboard, write Markdown, and back the notes up to Google
 Drive over your phone's hotspot.
 
 ## Status
 
-Running on an X4 under Launcher-X4 (`dist/XType.bin`, about 2.7 MB of
-Launcher's 6.4 MB app slot). Checked on the device over its USB console, by
-reading back what the firmware drew: boot through Launcher, new note, typing,
-word wrap, the rendered view, the menus, font and orientation settings,
-renaming a note, autosave and reopening after a reset, **Exit to Launcher**,
+Running on an X4 as its only firmware (`dist/XType.bin`, about 2.7 MB); it ran
+under Launcher-X4 before that. Checked on the device over its USB console, by
+reading back what the firmware drew: starting at power-on and after sleep, new
+note, typing, word wrap, plain and rendered editing, the menus, font and
+orientation settings, renaming a note, autosave and reopening after a reset,
 and an SD-card write/verify self-test. A Bluetooth keyboard has been paired and
 typed on, Wi-Fi joined, the Google sign-in completed, and a sync run: both
 notes on the test device then showed a sync time, and the clock it set survived
@@ -21,8 +22,24 @@ a restart. See [Not yet verified](#not-yet-verified) for what is left.
 
 ## Install
 
-1. Build `dist/XType.bin` (see [Building](#building); the file is not kept in
-   the repository) and copy it to the X4's SD card (any folder).
+Build `dist/XType.bin` first (see [Building](#building); the file is not kept
+in the repository). Then choose one of two ways.
+
+### As the only firmware
+
+```sh
+scripts/flash_standalone.sh --replace-launcher
+```
+
+with the X4 awake and connected over USB. This writes a bootloader, a
+partition table with a single app, and XType; it replaces Launcher-X4 and
+whatever was installed through it. The X4 then starts XType directly at
+power-on and when it wakes. The SD card is not touched, and a keyboard
+pairing, Wi-Fi passwords and Google sign-in made under Launcher are kept.
+
+### Through Launcher-X4
+
+1. Copy `dist/XType.bin` to the X4's SD card (any folder).
 2. Wake the X4 and press **OK** on Launcher's start screen.
 3. In Launcher: **SD**, select `XType.bin`, **Install**. Launcher writes it to
    its app slot and starts it.
@@ -34,9 +51,10 @@ Launcher's SD menu. Notes, settings and the keyboard pairing survive the swap
 and the Google sign-in are in the chip's settings storage, which Launcher's
 installer does not touch: it writes only the app slot).
 
-To get back to Launcher from XType: menu > **Exit to Launcher**, then press
-**OK** when Launcher's start screen appears. If you press nothing, Launcher
-starts XType again after about five seconds.
+Under Launcher, every power-on and wake shows Launcher's start screen for
+about five seconds before XType starts. Pressing **OK** during it opens
+Launcher instead; restarting from Launcher's settings should start XType again
+(not tried). XType's menu then has an **Exit to Launcher** item.
 
 ## Using it
 
@@ -59,7 +77,7 @@ is a line of text.
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
 | Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) |
-| Exit to Launcher | Saves and returns to Launcher |
+| Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 
 The fonts are Literata (serif) and Atkinson Hyperlegible (sans). Orientation
 cycles portrait, landscape and their flipped versions.
@@ -75,7 +93,7 @@ cycles portrait, landscape and their flipped versions.
 | Key | Action |
 | --- | --- |
 | Esc, or the Back button | Menu |
-| Ctrl+P, or the OK button | Toggle between Markdown source and the rendered view |
+| Ctrl+P, or the OK button | Switch between the plain and the rendered view (see below) |
 | Ctrl+I, or hold the OK button | Note settings: rename the note; its word count, last save and last sync |
 | Ctrl+S | Save now (saving is otherwise automatic) |
 | Ctrl+= / Ctrl+- | Larger / smaller text |
@@ -87,11 +105,26 @@ cycles portrait, landscape and their flipped versions.
 
 The Command key on Mac-style keyboards works as Ctrl. Held keys repeat.
 
-In the rendered view: Space, Enter, arrows or the page buttons turn pages; any
-other key returns to the source at the place you left it. Rendered: headings,
-**bold**, *italic*, `code`, ~~strikethrough~~, links, bullet / numbered / task
-lists, block quotes, rules and fenced code. Tables and images are shown as
-their source text.
+### Plain and rendered
+
+A note can be shown, and written in, two ways. The OK button (or Ctrl+P)
+switches between them, and the choice is remembered.
+
+- **Plain**: the text exactly as typed, Markdown marks and all, in one font.
+- **Rendered**: the Markdown at work as you type. `# Title` becomes a heading
+  as soon as the space after the `#` is typed; `**bold**` turns bold when its
+  closing marks are typed.
+
+In the rendered view, the line the cursor is on shows its marks as typed, in
+the style they give, so the cursor is always on a character you can see. Every
+other line hides its marks: moving off a line hides them, moving onto it shows
+them again. Rendered: headings, **bold**, *italic*, `code`, ~~strikethrough~~,
+links, bullet / numbered / task lists, block quotes, rules and fenced code.
+Tables and images are shown as their source text.
+
+Typing costs the same in both views unless a keystroke changes how a line is
+laid out (a line becoming a heading moves everything below it), in which case
+more of the screen is redrawn for that one keystroke.
 
 ### Note settings and times
 
@@ -141,8 +174,8 @@ a message says so, the status bar shows **NOT SAVED**, XType keeps retrying,
 and it will not sleep, switch notes or exit over the unsaved text without
 telling you.
 
-The device sleeps after 10 minutes without input. On waking, Launcher's start
-screen shows for a few seconds and then XType reopens the note at the cursor.
+The device sleeps after 10 minutes without input. On waking, XType reopens the
+note at the cursor.
 
 ## Limits
 
@@ -170,6 +203,11 @@ screen shows for a few seconds and then XType reopens the note at the cursor.
   button for note settings (both were triggered over the USB console only).
 - Installing through Launcher's SD menu (development used USB; the result is the
   same image in the same slot).
+- How rendered editing looks and feels on the panel. Its layout, cursor and
+  scrolling are covered by host tests, and keys sent over the USB console took
+  the same time to appear as in the plain view (including the keystrokes that
+  turned a line into a heading and a word bold); it has not yet been used for
+  real writing.
 - How the Fast and Fastest screen settings look on the panel (contrast,
   ghosting), and how often they need a clean-up refresh. Their waveform was
   written from the controller's documentation and timed on the device, but not
@@ -189,7 +227,8 @@ X4's shared display/SD bus.
 tests/host/run.sh                  # host tests (AddressSanitizer + UBSan)
 tests/host/render.sh out/          # renders sample screens to PNG
 .tools/venv/bin/python tools/fontgen.py   # regenerates the bitmap fonts
-scripts/flash_app.sh               # optional: write the app slot over USB
+scripts/flash_app.sh               # write a new build over USB to a device that runs XType
+scripts/flash_standalone.sh        # make XType the only firmware (replaces Launcher)
 .tools/venv/bin/python tools/x4.py # USB console: logs, screen dumps, test keys
 ```
 
@@ -201,7 +240,8 @@ sets the time zone, `xt time` shows the clock, and `xt lut N` tries a frame
 count for the quick screen updates.
 
 `scripts/flash_app.sh` reads the device's partition table first and refuses to
-write unless it finds Launcher-X4's layout; it only writes the app slot.
+write unless it finds Launcher-X4's layout or XType's own; it only writes the
+app.
 
 The toolchain lives in `.tools/` (a standalone Python with PlatformIO) and
 PlatformIO's packages in `~/.platformio`.

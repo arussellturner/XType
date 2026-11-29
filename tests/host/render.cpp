@@ -123,6 +123,24 @@ int main(int argc, char** argv) {
         save(c, out + "/editor" + famTag + "_" + oc.tag + "_top.pbm");
       }
 
+      // Rendered editing: the cursor at the end, on a heading, and in a list item.
+      if (size != 4) {
+        const std::string text(kSample);
+        const struct {
+          size_t cursor;
+          const char* tag;
+        } spots[] = {{text.size(), "end"}, {5, "heading"}, {text.find("Cut the") + 3, "item"}, {text.find("**six**") + 4, "bold"}};
+        for (const auto& spot : spots) {
+          Editor live(buf);
+          live.setLiveLayout(size, area.width, area.height);
+          live.reset(spot.cursor);
+          c.clear();
+          ui::drawStatusBar(c, "Morning pages", "87%");
+          live.draw(c, area.x, area.y);
+          save(c, out + "/live" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + "_" + spot.tag + ".pbm");
+        }
+      }
+
       MarkdownView md(buf);
       md.setLayout(size, area.width, area.height);
       md.open(0);

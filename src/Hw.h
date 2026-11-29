@@ -51,5 +51,8 @@ uint32_t largestFreeBlock();
 // power-on or a deep-sleep wake and the installed app after any other reset, so
 // this takes a 0.2 s deep sleep rather than a plain restart. Does not return.
 [[noreturn]] void exitToLauncher();
+// Whether Launcher-X4 is installed alongside XType. False when XType is the
+// only firmware on the device (see scripts/flash_standalone.sh).
+bool launcherPresent();
 
 }  // namespace hw

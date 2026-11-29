@@ -13,6 +13,7 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/HidKeyboard.h"
+#include "xcore/Markdown.h"
 #include "xcore/MarkdownView.h"
 #include "xcore/TextBuffer.h"
 #include "xcore/Ui.h"
@@ -676,6 +677,473 @@ static void testMarkdownFuzz(uint32_t seed) {
   }
 }
 
+// --- Rendered editing ----------------------------------------------------------------
+
+static bool bruteInFence(const std::string& s, size_t lineStart) {
+  bool in = false;
+  size_t ls = 0;
+  while (ls < lineStart) {
+    size_t i = ls;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    if (i + 2 < s.size() && (s[i] == '`' || s[i] == '~') && s[i + 1] == s[i] && s[i + 2] == s[i]) in = !in;
+    const size_t nl = s.find('\n', ls);
+    if (nl == std::string::npos) break;
+    ls = nl + 1;
+  }
+  return in;
+}
+
+static std::vector<size_t> lineStarts(const std::string& s) {
+  std::vector<size_t> out{0};
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '\n') out.push_back(i + 1);
+  }
+  return out;
+}
+
+static const char* const kMdPieces[] = {"*",  "**", "_",  "__",  "`",    "```",  "~~", "[",    "]",    "(",   ")",  "\\",
+                                        "#",  "## ", ">", "-",   "- ",   "1. ",  "\n", "\n",   " ",    " ",   "word", "a",
+                                        "é",  "—",  "\t", "---", "[x] ", "[ ] ", "\r", "~~~",  "  ",   "+ ",  "# ", "the "};
+static const size_t kMdPieceCount = sizeof(kMdPieces) / sizeof(kMdPieces[0]);
+
+// The parser's two forms of a line. Revealed must return every byte in order;
+// hidden must return a subset of the same characters in the same styles.
+static void testMarkdownReveal(uint32_t seed) {
+  std::mt19937 rng(seed);
+  TextBuffer buf;
+  CHECK(buf.allocate(5000));
+  md::Parser parser(buf);
+  struct Shown {
+    uint32_t cp;
+    uint8_t style;
+  };
+  for (int round = 0; round < 300; ++round) {
+    std::string doc;
+    const size_t target = rng() % 1500;
+    while (doc.size() < target) {
+      doc += (seed % 2 && rng() % 40 == 0) ? "\xFF" : kMdPieces[rng() % kMdPieceCount];
+    }
+    loadBuf(buf, doc);
+    parser.reset();
+    parser.setSize(static_cast<int>(rng() % 5));
+    const std::vector<size_t> starts = lineStarts(doc);
+
+    // Fence state, asked for in a random order.
+    for (int q = 0; q < 12; ++q) {
+      const size_t ls = starts[rng() % starts.size()];
+      CHECK(parser.inFenceAt(ls) == bruteInFence(doc, ls));
+    }
+
+    for (size_t ls : starts) {
+      const md::Block b = parser.parseBlock(ls, bruteInFence(doc, ls));
+      CHECK(b.lineStart == ls && b.contentStart >= ls && b.contentStart <= b.contentEnd && b.contentEnd <= b.lineEnd);
+
+      std::vector<Shown> at(b.contentEnd - ls + 1, Shown{0, 0});
+      md::Pos p = parser.start(b, true);
+      CHECK(p.off == ls);
+      int guard = 0;
+      for (;;) {
+        const size_t before = p.off;
+        const md::Token t = parser.nextToken(p, b, true);
+        if (t.eol) break;
+        // The token is the character at the place the parser stood: nothing skipped.
+        size_t i = before;
+        const uint32_t cp = utf8Next(doc.data(), b.contentEnd, i);
+        CHECK(t.cp == cp && p.off == i);
+        if (before - ls < at.size()) at[before - ls] = Shown{t.cp, t.style};
+        if (p.off <= before || ++guard > 100000) {
+          CHECK(false);
+          break;
+        }
+      }
+      CHECK(p.off == b.contentEnd);
+
+      const bool allMarkup = b.kind == md::Kind::Rule || b.kind == md::Kind::FenceMarker || b.kind == md::Kind::Blank;
+      if (allMarkup) continue;  // not tokenised when hidden
+      p = parser.start(b, false);
+      CHECK(p.off == b.contentStart);
+      size_t last = b.contentStart;
+      for (;;) {
+        const md::Token t = parser.nextToken(p, b, false);
+        if (t.eol) break;
+        // Find where this character came from: it ends at p.off.
+        bool found = false;
+        for (size_t len = 1; len <= 4 && len <= p.off - ls && !found; ++len) {
+          size_t i = p.off - len;
+          if (i < last) break;
+          if (utf8Next(doc.data(), b.contentEnd, i) != t.cp || i != p.off) continue;
+          const Shown& shown = at[p.off - len - ls];
+          CHECK(shown.cp == t.cp);
+          CHECK((shown.style & ~md::kMark) == t.style);  // styled alike in both forms
+          found = true;
+        }
+        CHECK(found);
+        CHECK(!(t.style & md::kMark));
+        last = p.off;
+      }
+    }
+
+    // Edits made through keepFenceBefore / fenceEdited keep the fence answers right.
+    for (int e = 0; e < 25; ++e) {
+      const size_t at = doc.empty() ? 0 : rng() % (doc.size() + 1);
+      parser.keepFenceBefore(at);
+      if (rng() % 3 == 0 && at < doc.size()) {
+        const size_t n = 1 + rng() % 5;
+        buf.erase(at, n);
+        doc.erase(at, n);
+      } else {
+        const std::string ins = kMdPieces[rng() % kMdPieceCount];
+        if (buf.insert(at, ins.data(), ins.size())) doc.insert(at, ins);
+      }
+      parser.fenceEdited();
+      const std::vector<size_t> now = lineStarts(doc);
+      for (int q = 0; q < 4; ++q) {
+        const size_t ls = now[rng() % now.size()];
+        CHECK(parser.inFenceAt(ls) == bruteInFence(doc, ls));
+      }
+    }
+    CHECK(contents(buf) == doc);
+  }
+}
+
+static int diffBits(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+  int n = 0;
+  for (size_t i = 0; i < a.size(); ++i) n += __builtin_popcount(static_cast<unsigned>(a[i] ^ b[i]));
+  return n;
+}
+
+// Draws the editor and checks what any state must satisfy: the view is settled
+// (a second draw neither scrolls nor changes a pixel) and the cursor is on
+// screen, exactly once.
+static void checkEditorDraw(Editor& ed, Canvas& canvas, std::vector<uint8_t>& fb) {
+  canvas.clear();
+  ed.draw(canvas, 14, 40);
+  const std::vector<uint8_t> first = fb;
+  canvas.clear();
+  CHECK(!ed.draw(canvas, 14, 40));
+  CHECK(fb == first);
+  canvas.clear();
+  ed.draw(canvas, 14, 40, false);
+  const int bits = diffBits(first, fb);
+  if (bits == 0 && std::getenv("XTYPE_TEST_DEBUG")) {
+    std::printf("no cursor: live=%d cursor=%zu top=%zu canvas=%dx%d\n", ed.live(), ed.cursor(), ed.top(), canvas.width(),
+                canvas.height());
+    FILE* f = std::fopen("/tmp/xtype_nocursor.pbm", "wb");
+    if (f) {
+      std::fprintf(f, "P4\n%d %d\n", Canvas::kPanelW, Canvas::kPanelH);
+      std::fwrite(first.data(), 1, first.size(), f);
+      std::fclose(f);
+    }
+  }
+  CHECK(bits > 0);          // the cursor was drawn
+  CHECK(bits <= 2 * 120);   // and is one bar, not two
+}
+
+static void testLiveEditor() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+  canvas.setOrientation(Orientation::Portrait);
+  TextBuffer buf;
+  CHECK(buf.allocate(60000));
+  Editor ed(buf);
+  ed.setLiveLayout(2, 452, 700);
+  ed.reset();
+  CHECK(ed.live());
+  checkEditorDraw(ed, canvas, fb);  // empty note
+
+  // Typing a note key by key, drawing after each, as the device does.
+  const std::string typed = "# Title\n\nSome **bold**, *italic*, `code`, ~~gone~~ and a [link](http://x.y) here.\n"
+                            "- item one\n  - nested\n1. first\n> quoted\n- [ ] todo\n- [x] done\n---\n```\nint x;\n```\n"
+                            "## Second\nlast line";
+  for (char ch : typed) {
+    CHECK(ed.insert(&ch, 1));
+    checkEditorDraw(ed, canvas, fb);
+  }
+  CHECK(contents(buf) == typed);
+
+  // Walking the cursor through every position, both ways.
+  ed.docStart();
+  for (size_t i = 0; i <= typed.size(); ++i) {
+    CHECK(ed.cursor() == i);
+    checkEditorDraw(ed, canvas, fb);
+    ed.right();
+  }
+  // Down from the top reaches the last line, always moving forward; Up returns.
+  ed.docStart();
+  for (int n = 0;; ++n) {
+    const size_t before = ed.cursor();
+    ed.down();
+    checkEditorDraw(ed, canvas, fb);
+    if (ed.cursor() == before) break;
+    CHECK(ed.cursor() > before);
+    if (n > 1000) {
+      CHECK(false);
+      break;
+    }
+  }
+  CHECK(ed.cursor() >= typed.rfind('\n') + 1);
+  for (int n = 0;; ++n) {
+    const size_t before = ed.cursor();
+    ed.up();
+    checkEditorDraw(ed, canvas, fb);
+    if (ed.cursor() == before) break;
+    CHECK(ed.cursor() < before);
+    if (n > 1000) {
+      CHECK(false);
+      break;
+    }
+  }
+  CHECK(ed.cursor() <= typed.find('\n'));
+
+  // Home and End work on the line as shown.
+  ed.docStart();
+  ed.lineEnd();
+  CHECK(ed.cursor() == 7);  // after "# Title"
+  ed.lineStart();
+  CHECK(ed.cursor() == 0);
+
+  // A heading is drawn larger and bolder than the same words as plain text,
+  // whether or not the cursor is on it.
+  auto inkOf = [&](const std::string& text, size_t cursor) {
+    loadBuf(buf, text);
+    ed.reset(cursor);
+    canvas.clear();
+    ed.draw(canvas, 14, 40, false);
+    int black = 0;
+    for (uint8_t byte : fb) black += __builtin_popcount(static_cast<unsigned>(static_cast<uint8_t>(~byte)));
+    return black;
+  };
+  const int plainInk = inkOf("Title\n\nx", 8);
+  const int headingInk = inkOf("# Title\n\nx", 10);
+  const int headingRevealed = inkOf("# Title\n\nx", 3);
+  CHECK(headingInk > plainInk * 3 / 2);
+  CHECK(headingRevealed > headingInk);  // the "# " is shown too
+
+  // Lines the cursor is not on are drawn as the reading view draws them. (No
+  // blank lines or fences here: the editor gives those a full line each.)
+  const std::string same = "# Head\n**bold** and *it* `code` ~~s~~ [l](u) wraps around onto a second line of the screen\n"
+                           "- item one\n  - nested item\n1. first\n> quote\n- [x] done\n- [ ] todo\n---\nplain last line";
+  loadBuf(buf, same);
+  ed.reset(same.size());
+  canvas.clear();
+  ed.draw(canvas, 14, 40, false);
+  const std::vector<uint8_t> live = fb;
+  MarkdownView view(buf);
+  view.setLayout(2, 452, 700);
+  view.open(0);
+  canvas.clear();
+  view.draw(canvas, 14, 40);
+  CHECK(fb == live);
+
+  // Moving the cursor onto a line shows its markup; moving off hides it again.
+  loadBuf(buf, "**bold**\nplain");
+  ed.reset(9);
+  canvas.clear();
+  ed.draw(canvas, 14, 40, false);
+  const std::vector<uint8_t> hidden = fb;
+  ed.up();
+  canvas.clear();
+  ed.draw(canvas, 14, 40, false);
+  CHECK(fb != hidden);
+  ed.down();
+  canvas.clear();
+  ed.draw(canvas, 14, 40, false);
+  CHECK(fb == hidden);
+
+  // Scrolling: typing past the bottom keeps the cursor on screen, and a jump
+  // shows the text that leads up to it.
+  loadBuf(buf, "");
+  ed.reset();
+  for (int i = 0; i < 120; ++i) {
+    const std::string line = (i % 9 == 0 ? "## Section " : "line ") + std::to_string(i) + "\n";
+    CHECK(ed.insert(line.data(), line.size()));
+    if (i % 5 == 0) checkEditorDraw(ed, canvas, fb);
+  }
+  checkEditorDraw(ed, canvas, fb);
+  CHECK(ed.top() > 0);
+  ed.docStart();
+  checkEditorDraw(ed, canvas, fb);
+  CHECK(ed.top() == 0);
+  ed.docEnd();
+  checkEditorDraw(ed, canvas, fb);
+  const size_t jumpTop = ed.top();
+  CHECK(jumpTop > 0 && jumpTop < buf.size());
+  for (int i = 0; i < 40; ++i) {
+    ed.pageUp();
+    checkEditorDraw(ed, canvas, fb);
+  }
+  CHECK(ed.cursor() < 40);
+  for (int i = 0; i < 40; ++i) {
+    ed.pageDown();
+    checkEditorDraw(ed, canvas, fb);
+  }
+  CHECK(ed.cursor() >= buf.size() - 10);
+
+  // Switching between the two layouts keeps the cursor and the text.
+  const size_t keep = ed.cursor();
+  ed.setLayout(&kFont_regular_28, 452, 20);
+  CHECK(!ed.live() && ed.cursor() == keep);
+  checkEditorDraw(ed, canvas, fb);
+  canvas.setOrientation(Orientation::Landscape);
+  ed.setLiveLayout(4, 772, 400);
+  CHECK(ed.live() && ed.cursor() == keep);
+  checkEditorDraw(ed, canvas, fb);
+  canvas.setOrientation(Orientation::Portrait);
+
+  // Speed: a keystroke and its redraw at the end of a full-size note, and in the
+  // worst case of one enormous paragraph.
+  for (int shape = 0; shape < 2; ++shape) {
+    std::string big;
+    while (big.size() < 47000) {
+      big += shape == 0 ? "Some **bold** words and *more* of them in a line that goes on for a while, as prose does.\n"
+                        : "word **b** ";
+      if (shape == 0 && big.size() % 7 == 0) big += "\n## Heading\n\n- item\n";
+    }
+    loadBuf(buf, big);
+    ed.setLiveLayout(0, 452, 740);
+    ed.reset(buf.size());
+    canvas.clear();
+    ed.draw(canvas, 14, 40);
+    const auto t0 = std::chrono::steady_clock::now();
+    const int keys = 20;
+    for (int k = 0; k < keys; ++k) {
+      CHECK(ed.insert("x", 1));
+      canvas.clear();
+      ed.draw(canvas, 14, 40);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / keys;
+    if (std::getenv("XTYPE_TEST_TIMING")) std::printf("rendered editing, shape %d: %.2f ms per key\n", shape, ms);
+    if (ms > 60.0) {
+      std::printf("rendered editing is too slow: %.1f ms per key (shape %d)\n", ms, shape);
+      CHECK(false);
+    }
+  }
+}
+
+static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
+  std::mt19937 rng(seed);
+  TextBuffer buf;
+  CHECK(buf.allocate(3000));
+  Editor ed(buf);
+  const Font* fonts[] = {&kFont_regular_20, &kFont_regular_28, &kFont_regular_39};
+  ed.setLiveLayout(2, 452, 700);
+  ed.reset();
+  std::string model;
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+  canvas.setOrientation(Orientation::Portrait);
+
+  for (int step = 0; step < 5000; ++step) {
+    const size_t before = ed.cursor();
+    const int op = static_cast<int>(rng() % 24);
+    if (op < 9) {
+      std::string ins;
+      const int n = 1 + static_cast<int>(rng() % 6);
+      for (int k = 0; k < n; ++k) {
+        if (!validUtf8 && rng() % 5 == 0) {
+          ins.push_back(static_cast<char>(rng() % 256 ? rng() % 256 : 0x80));
+          if (ins.back() == '\0') ins.back() = '\xFF';
+        } else {
+          ins += kMdPieces[rng() % kMdPieceCount];
+        }
+      }
+      const bool fits = model.size() + ins.size() <= 3000;
+      CHECK(ed.insert(ins.data(), ins.size()) == fits);
+      if (fits) {
+        model.insert(before, ins);
+        CHECK(ed.cursor() == before + ins.size());
+      }
+    } else if (op == 9 || op == 10) {
+      const bool changed = ed.backspace();
+      CHECK(changed == (before > 0));
+      CHECK(ed.cursor() <= before);
+      model.erase(ed.cursor(), before - ed.cursor());
+    } else if (op == 11) {
+      const size_t sizeBefore = buf.size();
+      const bool changed = ed.del();
+      CHECK(changed == (before < sizeBefore));
+      CHECK(ed.cursor() == before);
+      model.erase(before, sizeBefore - buf.size());
+    } else if (op == 12) {
+      ed.deleteWordBack();
+      CHECK(ed.cursor() <= before);
+      model.erase(ed.cursor(), before - ed.cursor());
+    } else if (op == 13) {
+      ed.left();
+    } else if (op == 14) {
+      ed.right();
+    } else if (op == 15) {
+      ed.up();
+      CHECK(ed.cursor() <= before);
+    } else if (op == 16) {
+      ed.down();
+      CHECK(ed.cursor() >= before);
+    } else if (op == 17) {
+      rng() % 2 ? ed.wordLeft() : ed.wordRight();
+    } else if (op == 18) {
+      if (rng() % 2) {
+        ed.lineStart();
+        CHECK(ed.cursor() <= before);
+      } else {
+        ed.lineEnd();
+        CHECK(ed.cursor() >= before);
+      }
+    } else if (op == 19) {
+      rng() % 2 ? ed.pageUp() : ed.pageDown();
+    } else if (op == 20) {
+      if (rng() % 8 == 0) (rng() % 2 ? ed.docStart() : ed.docEnd());
+    } else if (op == 21) {
+      // A new size, orientation or layout mid-edit. The text area stays on the
+      // canvas, so that the cursor can be looked for.
+      const bool portrait = rng() % 2;
+      canvas.setOrientation(portrait ? Orientation::Portrait : Orientation::Landscape);
+      const int width = portrait ? 452 : 772;
+      if (rng() % 4 == 0) {
+        ed.setLayout(fonts[rng() % 3], width, 3 + static_cast<int>(rng() % (portrait ? 10 : 5)));
+      } else {
+        ed.setLiveLayout(static_cast<int>(rng() % 5), width, 150 + static_cast<int>(rng() % (portrait ? 550 : 270)));
+      }
+    } else {
+      canvas.clear();
+      ed.draw(canvas, 14, 40);
+    }
+
+    CHECK(buf.size() == model.size());
+    CHECK(ed.cursor() <= buf.size());
+    if (validUtf8) CHECK(isBoundary(model, ed.cursor()));
+
+    if (step % 23 == 0) {
+      CHECK(contents(buf) == model);
+      checkEditorDraw(ed, canvas, fb);
+    }
+    if (step % 997 == 0 && ed.live()) {
+      // From the top, Down must reach the last line in steps that only go
+      // forward, and Up must come all the way back.
+      const size_t keep = ed.cursor();
+      ed.docStart();
+      for (size_t n = 0; n <= model.size() + 2; ++n) {
+        const size_t at = ed.cursor();
+        ed.down();
+        if (ed.cursor() == at) break;
+        CHECK(ed.cursor() > at);
+      }
+      const size_t lastLine = model.rfind('\n') == std::string::npos ? 0 : model.rfind('\n') + 1;
+      CHECK(ed.cursor() >= lastLine);
+      for (size_t n = 0; n <= model.size() + 2; ++n) {
+        const size_t at = ed.cursor();
+        ed.up();
+        if (ed.cursor() == at) break;
+        CHECK(ed.cursor() < at);
+      }
+      const size_t firstEnd = model.find('\n') == std::string::npos ? model.size() : model.find('\n');
+      CHECK(ed.cursor() <= firstEnd);
+      ed.docStart();
+      while (ed.cursor() < keep) ed.right();
+    }
+  }
+  CHECK(contents(buf) == model);
+}
+
 // ---------------------------------------------------------------------------
 
 static void testCanvasAndUi() {
@@ -1028,6 +1496,10 @@ int main() {
   for (uint32_t seed = 101; seed <= 106; ++seed) testEditorFuzz(false, seed);
   testMarkdown();
   for (uint32_t seed = 1; seed <= 4; ++seed) testMarkdownFuzz(seed);
+  for (uint32_t seed = 1; seed <= 4; ++seed) testMarkdownReveal(seed);
+  testLiveEditor();
+  for (uint32_t seed = 1; seed <= 4; ++seed) testLiveEditorFuzz(true, seed);
+  for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();
   testHidKeyboard();
   testUtil();
