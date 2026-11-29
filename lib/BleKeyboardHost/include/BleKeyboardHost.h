@@ -222,6 +222,20 @@ class BleKeyboardHost {
   // reportId is the characteristic's Report Reference id (0 when it has none).
   using ReportTap = void (*)(uint8_t reportId, const uint8_t* data, size_t len);
   void setReportTap(ReportTap tap);
+  // --- XType addition: is the keyboard still there? ------------------------------
+  // A keyboard says nothing while a key is held, so silence alone does not tell a
+  // held key from a dead link. requestInputReport() asks the connected device to
+  // send back the input report its key reports arrive on (a GATT read) and
+  // returns at once: 1 = asked, 0 = the previous request is still unanswered,
+  // -1 = cannot ask (not connected, or no key report seen yet on this link).
+  // Any reply, a refusal included, shows the link is alive: lastAnswerMs() is
+  // the millis() of the latest one (0 = none on this connection), and
+  // lastAnswerLatencyMs() how long it took. A value read is also handed to the
+  // answer tap, which, like the report tap, runs on the NimBLE host task.
+  int requestInputReport();
+  uint32_t lastAnswerMs() const;
+  uint32_t lastAnswerLatencyMs() const;
+  void setAnswerTap(ReportTap tap);
   // Pop the next raw button edge (see RawButtonEvent). Filled from the same
   // reports as popKey(), in a ring of its own, so an app that never calls it sees
   // no change. A press only goes in with room left for its release; when the

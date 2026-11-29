@@ -36,7 +36,39 @@ bool contains(const uint8_t keys[6], uint8_t usage) {
   return false;
 }
 
+// Finds the modifier byte and the six key slots of a keyboard report. False for
+// reports of any other shape (media keys, mouse reports, ...).
+bool splitReport(const uint8_t* data, size_t len, uint8_t& mods, const uint8_t*& keys) {
+  if (!data) return false;
+  if (len == 8) {  // [mods][reserved][6 keys]
+    mods = data[0];
+    keys = data + 2;
+  } else if (len == 9) {  // [report id][mods][reserved][6 keys]
+    mods = data[1];
+    keys = data + 3;
+  } else if (len == 7) {  // [mods][6 keys]
+    mods = data[0];
+    keys = data + 1;
+  } else {
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
+
+bool HidKeyboard::reportHasKey(const uint8_t* data, size_t len, uint8_t usage) {
+  uint8_t mods;
+  const uint8_t* keys;
+  return usage != 0 && splitReport(data, len, mods, keys) && contains(keys, usage);
+}
+
+void HidKeyboard::holdRepeat(uint32_t nowMs) {
+  if (!repeatUsage_) return;
+  // Only ever later: a key held off before its first repeat still waits out the delay.
+  const uint32_t next = nowMs + kRepeatIntervalMs;
+  if (static_cast<int32_t>(next - repeatNextMs_) > 0) repeatNextMs_ = next;
+}
 
 void HidKeyboard::reset() {
   std::memset(prev_, 0, sizeof(prev_));
@@ -135,21 +167,9 @@ bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev) const {
 }
 
 void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
-  if (!data) return;
   uint8_t mods;
   const uint8_t* keys;
-  if (len == 8) {  // [mods][reserved][6 keys]
-    mods = data[0];
-    keys = data + 2;
-  } else if (len == 9) {  // [report id][mods][reserved][6 keys]
-    mods = data[1];
-    keys = data + 3;
-  } else if (len == 7) {  // [mods][6 keys]
-    mods = data[0];
-    keys = data + 1;
-  } else {
-    return;  // media keys, mouse reports, ...
-  }
+  if (!splitReport(data, len, mods, keys)) return;
   // Rollover overflow: the keyboard cannot report its real state. Keep ours.
   for (int i = 0; i < 6; ++i) {
     if (isErrorCode(keys[i])) return;

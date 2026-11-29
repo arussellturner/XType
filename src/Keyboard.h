@@ -23,4 +23,16 @@ bool connected();
 const char* connectedName();  // "" when not connected
 bool capsLock();
 
+// Counters for the guard on auto-repeat (see Keyboard.cpp), since the start.
+struct RepeatGuard {
+  uint32_t asked = 0;        // times the keyboard was asked whether it is still there
+  uint32_t heldOff = 0;      // times repeating was stopped because it did not answer
+  uint32_t released = 0;     // times its answer showed a key up whose release never arrived
+  uint32_t answerMs = 0;     // how long its latest answer took
+  bool answersCurrent = false;  // its answers have been seen to show the keys as they are
+};
+RepeatGuard repeatGuard();
+// Asks once now, whether or not a key is held: 1 asked, 0 still waiting, -1 cannot.
+int askNow();
+
 }  // namespace keyboard

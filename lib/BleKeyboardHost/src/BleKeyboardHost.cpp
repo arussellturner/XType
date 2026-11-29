@@ -180,6 +180,14 @@ InputReportChar g_inputChars[kMaxInputReportChars];
 uint8_t g_inputCharCount = 0;
 uint8_t g_notifyReportId = 0;  // report id of the characteristic that just notified
 std::atomic<BleKeyboardHost::ReportTap> g_reportTap{nullptr};  // XType addition, see setReportTap()
+// XType addition, see requestInputReport().
+std::atomic<BleKeyboardHost::ReportTap> g_answerTap{nullptr};
+std::atomic<uint16_t> g_keyReportHandle{0};  // attribute the key reports arrive on; 0 = not seen yet
+std::atomic<uint8_t> g_keyReportId{0};
+std::atomic<bool> g_answerPending{false};
+std::atomic<uint32_t> g_answerAskedMs{0};
+std::atomic<uint32_t> g_lastAnswerMs{0};
+std::atomic<uint32_t> g_lastAnswerLatencyMs{0};
 
 // The part of a report raw edges read: its id and up to 8 payload bytes, with the
 // modifier byte of a keyboard-shaped report cleared (a held Shift is not a button).
@@ -341,6 +349,10 @@ void onHidNotify(NimBLERemoteCharacteristic* chr, uint8_t* data, size_t len, boo
     if (g_inputChars[i].chr == chr) g_notifyReportId = g_inputChars[i].reportId;
   }
   if (const BleKeyboardHost::ReportTap tap = g_reportTap.load()) {  // XType addition
+    if (len >= 7 && len <= 9 && chr) {  // shaped like a keyboard report: the one to ask for again
+      g_keyReportHandle.store(chr->getHandle());
+      g_keyReportId.store(g_notifyReportId);
+    }
     tap(g_notifyReportId, data, len);
     return;
   }
@@ -398,6 +410,13 @@ bool setupHid(NimBLEClient* client) {
       subscribed = true;
       if (g_inputCharCount < kMaxInputReportChars) g_inputChars[g_inputCharCount++] = {c, reportId};
     }
+  }
+
+  // XType addition: until a key report shows which report carries the keys, the
+  // first input report is the one requestInputReport() asks for.
+  if (g_inputCharCount > 0 && g_inputChars[0].chr) {
+    g_keyReportHandle.store(g_inputChars[0].chr->getHandle());
+    g_keyReportId.store(g_inputChars[0].reportId);
   }
 
   if (!subscribed) {  // fallback: boot keyboard input report
@@ -562,6 +581,9 @@ class ScanCB : public NimBLEScanCallbacks {
 
 class ClientCB : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient*, int) override {
+    g_keyReportHandle.store(0);  // XType addition: handles belong to the link that just ended
+    g_answerPending.store(false);
+    g_lastAnswerMs.store(0);
     g_disconnectObserved.store(true);
     self().onLinkDown();
   }
@@ -588,6 +610,45 @@ ClientCB g_clientCb;
 }  // namespace
 
 void BleKeyboardHost::setReportTap(ReportTap tap) { g_reportTap.store(tap); }  // XType addition
+
+// --- XType addition: liveness (see the header) ------------------------------------
+namespace {
+int onInputReportRead(uint16_t, const struct ble_gatt_error* error, struct ble_gatt_attr* attr, void*) {
+  const int status = error ? error->status : BLE_HS_EUNKNOWN;
+  // 0 is a value; 0x100..0x1FF is an ATT error sent by the device. Both are
+  // replies. Anything else (timeout, link gone) is the stack giving up.
+  if (status == 0 || (status >= 0x100 && status < 0x200)) {
+    const uint32_t now = millis();
+    g_lastAnswerLatencyMs.store(now - g_answerAskedMs.load());
+    g_lastAnswerMs.store(now ? now : 1);
+  }
+  if (status == 0 && attr && attr->om) {
+    uint8_t value[16];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(attr->om, value, sizeof(value), &len) == 0) {
+      if (const BleKeyboardHost::ReportTap tap = g_answerTap.load()) tap(g_keyReportId.load(), value, len);
+    }
+  }
+  g_answerPending.store(false);
+  return 0;
+}
+}  // namespace
+
+void BleKeyboardHost::setAnswerTap(ReportTap tap) { g_answerTap.store(tap); }
+uint32_t BleKeyboardHost::lastAnswerMs() const { return g_lastAnswerMs.load(); }
+uint32_t BleKeyboardHost::lastAnswerLatencyMs() const { return g_lastAnswerLatencyMs.load(); }
+
+int BleKeyboardHost::requestInputReport() {
+  const uint16_t handle = g_keyReportHandle.load();
+  if (!begun_ || !connected_ || !g_client || handle == 0) return -1;
+  if (g_answerPending.exchange(true)) return 0;
+  g_answerAskedMs.store(millis());
+  if (ble_gattc_read(g_client->getConnHandle(), handle, onInputReportRead, nullptr) != 0) {
+    g_answerPending.store(false);
+    return -1;
+  }
+  return 1;
+}
 
 // --- Lifecycle ---------------------------------------------------------------
 bool BleKeyboardHost::begin(const char* hostName) {
@@ -1673,6 +1734,10 @@ namespace freeink {
 
 bool BleKeyboardHost::begin(const char*) { return false; }
 void BleKeyboardHost::setReportTap(ReportTap) {}
+void BleKeyboardHost::setAnswerTap(ReportTap) {}
+int BleKeyboardHost::requestInputReport() { return -1; }
+uint32_t BleKeyboardHost::lastAnswerMs() const { return 0; }
+uint32_t BleKeyboardHost::lastAnswerLatencyMs() const { return 0; }
 bool BleKeyboardHost::end(uint32_t) { return true; }
 bool BleKeyboardHost::isStopping() const { return false; }
 void BleKeyboardHost::poll() {}

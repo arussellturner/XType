@@ -105,6 +105,13 @@ cycles portrait, landscape and their flipped versions.
 
 The Command key on Mac-style keyboards works as Ctrl. Held keys repeat.
 
+A keyboard only says when a key goes down and when it comes up; the repeats in
+between are typed by XType. So that a lost "key up" cannot leave a key typing by
+itself (the link stalling, or the keyboard being switched off, with a key
+down), XType asks the keyboard several times a second, while a key repeats,
+whether it is still there, and stops repeating when it has not answered for
+about half a second.
+
 The bar at the top of a note shows, from the right: the battery level, the
 view (the Markdown mark for plain, **Aa** for rendered), and where the cursor
 is in the note, counted in screenfuls: `2 of 7`. In a long note that count is
@@ -212,6 +219,9 @@ note at the cursor.
 
 - Keyboards that ask for a passkey when pairing (one keyboard has been paired,
   used for typing, and reconnected by itself after restarts).
+- The guard on auto-repeat doing its job in a real stall. The test keyboard
+  answers the question it relies on in about 45 ms, and the decoder's part is
+  covered by host tests, but a stalled link could not be produced on demand.
 - Renaming a note that is already on Drive (the next sync should rename the
   Drive file), and a second sync after editing a note. One sync has completed
   on the device; the files it put on Drive were not inspected by the author.
@@ -257,8 +267,9 @@ testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
 for the quick screen updates, `xt epd` reads the display controller's status
-and factory settings, and `xt replay` / `xt replaystat` measure how promptly
-keys reach the app.
+and factory settings, `xt replay` / `xt replaystat` measure how promptly keys
+reach the app, and `xt kb` asks the keyboard whether it is there and shows how
+often auto-repeat has had to be stopped.
 
 Log lines are never waited for: if nothing is reading the USB port they are
 dropped. (Waiting for room in the port's buffer, which is the Arduino default,

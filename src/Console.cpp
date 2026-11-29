@@ -7,6 +7,7 @@
 #include <mbedtls/base64.h>
 
 #include "Hw.h"
+#include "Keyboard.h"
 #include "Storage.h"
 
 namespace console {
@@ -199,6 +200,22 @@ void run(char* line) {
                   static_cast<unsigned>(done ? g_replay.sumLateMs / done : 0),
                   static_cast<unsigned>(g_replay.finishedMs - g_replay.startedMs),
                   static_cast<unsigned>(done > 1 ? (done - 1) * g_replay.gapMs : 0));
+  } else if (strcmp(cmd, "kb") == 0) {
+    // Asks the keyboard for its key report now and says how the guard on
+    // auto-repeat has fared. (It can only be asked after a key has been typed
+    // on this connection, which is how the report to ask for is known.)
+    const uint32_t before = BleHid.lastAnswerMs();
+    const int asked = keyboard::askNow();
+    uint32_t waited = 0;
+    while (asked > 0 && BleHid.lastAnswerMs() == before && waited < 1000) {
+      delay(5);
+      waited += 5;
+    }
+    const keyboard::RepeatGuard g = keyboard::repeatGuard();
+    Serial.printf("OK kb ask=%d answered=%d in=%u ms; guard asked=%u held_off=%u released=%u answers_current=%d\n", asked,
+                  asked > 0 && BleHid.lastAnswerMs() != before ? 1 : 0, static_cast<unsigned>(g.answerMs),
+                  static_cast<unsigned>(g.asked), static_cast<unsigned>(g.heldOff), static_cast<unsigned>(g.released),
+                  g.answersCurrent ? 1 : 0);
   } else if (strcmp(cmd, "epd") == 0) {
     hw::printPanelRegisters();
   } else if (strncmp(cmd, "vcom ", 5) == 0) {

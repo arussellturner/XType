@@ -1369,6 +1369,55 @@ static void testHidKeyboard() {
   const uint8_t A = 0x04, H = 0x0B, S = 0x16, T = 0x17, N1 = 0x1E, BS = 0x2A, CAPS = 0x39, LEFT = 0x50;
   const uint8_t LSHIFT = 0x02, LCTRL = 0x01, RALT = 0x40, LGUI = 0x08;
 
+  // A key whose release never arrives. Unchecked, auto-repeat types on by
+  // itself; held off, it emits nothing, owes nothing for the time held off, and
+  // picks up again when allowed.
+  {
+    HidKeyboard stuck;
+    report(stuck, 1000, 0, {S});
+    CHECK(drain(stuck) == "s" && stuck.repeatingUsage() == S);
+    stuck.tick(1000 + HidKeyboard::kRepeatDelayMs + 2 * HidKeyboard::kRepeatIntervalMs);
+    CHECK(drain(stuck) == "sss");
+    for (uint32_t t = 1700; t < 9000; t += 7) stuck.holdRepeat(t);  // the keyboard has gone quiet
+    CHECK(drain(stuck).empty() && stuck.repeatingUsage() == S);
+    stuck.tick(9000);  // heard from again, key still down: no burst for the seven seconds
+    CHECK(drain(stuck).empty());
+    stuck.tick(9000 + HidKeyboard::kRepeatIntervalMs);
+    CHECK(drain(stuck) == "s");
+    // Held off before the first repeat: the delay is not cut short.
+    HidKeyboard early;
+    report(early, 0, 0, {S});
+    drain(early);
+    early.holdRepeat(10);
+    early.tick(HidKeyboard::kRepeatDelayMs - 1);
+    CHECK(drain(early).empty());
+    early.tick(HidKeyboard::kRepeatDelayMs);
+    CHECK(drain(early) == "s");
+    // Nothing repeating: holding off is a no-op.
+    HidKeyboard idle;
+    idle.holdRepeat(5);
+    idle.tick(100000);
+    CHECK(drain(idle).empty() && idle.repeatingUsage() == 0);
+
+    // What a report shows as down, in each shape feed() takes.
+    const uint8_t r8[8] = {0, 0, S, T, 0, 0, 0, 0};
+    const uint8_t r9[9] = {1, 0, 0, S, 0, 0, 0, 0, 0};
+    const uint8_t r7[7] = {0, T, S, 0, 0, 0, 0};
+    const uint8_t up[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(HidKeyboard::reportHasKey(r8, 8, S) && HidKeyboard::reportHasKey(r8, 8, T) && !HidKeyboard::reportHasKey(r8, 8, A));
+    CHECK(HidKeyboard::reportHasKey(r9, 9, S) && !HidKeyboard::reportHasKey(r9, 9, 1));
+    CHECK(HidKeyboard::reportHasKey(r7, 7, S) && HidKeyboard::reportHasKey(r7, 7, T));
+    CHECK(!HidKeyboard::reportHasKey(up, 8, S) && !HidKeyboard::reportHasKey(up, 8, 0));
+    CHECK(!HidKeyboard::reportHasKey(r8, 3, S) && !HidKeyboard::reportHasKey(nullptr, 8, S));
+    // The keyboard's own word that the key is up, fed as a report, ends the repeat.
+    HidKeyboard told;
+    report(told, 0, 0, {S});
+    drain(told);
+    told.feed(up, sizeof(up), 600);
+    told.tick(5000);
+    CHECK(drain(told).empty() && told.repeatingUsage() == 0);
+  }
+
   HidKeyboard kb;
   // Slow rollover: 't' held 300 ms, then 'h' pressed while 't' is still down.
   // The stock decoder emitted "tth" here.

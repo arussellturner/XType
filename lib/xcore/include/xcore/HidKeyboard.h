@@ -62,6 +62,21 @@ class HidKeyboard {
   // Forgets all held keys and pending events (call when the link drops).
   void reset();
 
+  // Auto-repeat types on the keyboard's behalf for as long as this decoder
+  // believes a key is down, and it only learns otherwise from a report. If the
+  // report of the release never arrives (the link stalls, the keyboard is
+  // switched off), it would type on by itself. So the caller should keep
+  // checking that the keyboard can still be heard from, and while it cannot,
+  // call holdRepeat() instead of tick().
+  //
+  // The key auto-repeat is running for, as a HID usage; 0 when none.
+  uint8_t repeatingUsage() const { return repeatUsage_; }
+  // Emits nothing, and owes no repeats for the time held off; the key is not
+  // forgotten, so repeating resumes with the next tick().
+  void holdRepeat(uint32_t nowMs);
+  // Whether a report (the shapes feed() takes) shows `usage` as down.
+  static bool reportHasKey(const uint8_t* data, size_t len, uint8_t usage);
+
   bool pop(KeyEvent& out);
   bool capsLock() const { return caps_; }
   bool anyKeyHeld() const;
