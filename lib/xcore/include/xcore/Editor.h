@@ -69,7 +69,10 @@ class Editor {
   void down();
   void lineStart();
   void lineEnd();
-  void pageUp();    // half a page: the view moves and the cursor with it
+  // Half a page: the view moves, as far as the note goes, and the cursor moves
+  // with it, keeping its place on the screen. Once the start or the end of the
+  // note is in view, only the cursor moves.
+  void pageUp();
   void pageDown();
   void docStart();
   void docEnd();
@@ -104,6 +107,8 @@ class Editor {
   size_t offsetAtX(const Line& line, int x) const;
   size_t lastCursorSlot(const Line& line) const;
   void moveVertical(int lines);
+  void movePage(int dir);
+  void liveMovePage(int dir);
   void afterEdit();
   bool ensureVisible();
   void snapTop();
@@ -133,8 +138,8 @@ class Editor {
   size_t cursor_ = 0;
   size_t top_ = 0;
   int halfPage_ = 0;       // how many half pages top_ is below the start of the note
-  int wantHalfPage_ = -1;  // set by Page Up/Down: the view to move to if it holds the cursor
   bool realign_ = false;   // top_ may be off the half-page grid (new layout, new text)
+  bool viewMoved_ = false; // Page Up/Down moved the view; the next draw reports it as a scroll
   int preferredX_ = -1;  // remembered column for consecutive up/down moves
 };
 

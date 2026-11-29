@@ -76,7 +76,7 @@ void Editor::reset(size_t cursor) {
   }
   top_ = 0;
   halfPage_ = 0;
-  wantHalfPage_ = -1;
+  viewMoved_ = false;
   realign_ = true;
   preferredX_ = -1;
   parser_.reset();  // the text is new
@@ -305,14 +305,48 @@ void Editor::moveVertical(int lines) {
 
 void Editor::up() { moveVertical(-1); }
 void Editor::down() { moveVertical(1); }
-void Editor::pageUp() {
-  moveVertical(-(rows_ / 2 > 0 ? rows_ / 2 : 1));
-  if (halfPage_ > 0) wantHalfPage_ = halfPage_ - 1;
-}
+void Editor::pageUp() { movePage(-1); }
+void Editor::pageDown() { movePage(1); }
 
-void Editor::pageDown() {
-  moveVertical(rows_ / 2 > 0 ? rows_ / 2 : 1);
-  wantHalfPage_ = halfPage_ + 1;
+void Editor::movePage(int dir) {
+  ensureVisible();  // settle the view the move starts from
+  if (live_) {
+    liveMovePage(dir);
+    return;
+  }
+  const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+  // The cursor's line and the last line, counted from the start of the note.
+  const Line cur = lineContaining(cursor_);
+  if (preferredX_ < 0) preferredX_ = xOfOffset(cur, cursor_);
+  long index = 0;
+  long last = 0;
+  for (Line line = lineAt(0);; ++last) {
+    if (line.start == cur.start) index = last;
+    if (!nextLine(line)) break;
+  }
+  // The view goes no further than the first one that shows the end of the note.
+  const long maxK = last < rows_ ? 0 : (last - rows_ + half) / half;
+  long k = halfPage_ + dir;
+  if (k > maxK) k = maxK;
+  if (k < 0) k = 0;
+  // The cursor moves as far as the view does; where the view cannot move, the
+  // cursor still moves half a page, towards the start or the end of the note.
+  long target = index + (k != halfPage_ ? (k - halfPage_) * half : dir * half);
+  if (target < k * half) target = k * half;
+  if (target > k * half + rows_ - 1) target = k * half + rows_ - 1;
+  if (target > last) target = last;
+  if (target < 0) target = 0;
+  Line line = lineAt(0);
+  Line topLine = line;
+  for (long i = 0; i < target || i < k * half; ++i) {
+    if (!nextLine(line)) break;
+    if (i + 1 == k * half) topLine = line;
+    if (i + 1 == target) cursor_ = offsetAtX(line, preferredX_);
+  }
+  if (target == 0) cursor_ = offsetAtX(lineAt(0), preferredX_);
+  if (topLine.start != top_) viewMoved_ = true;
+  top_ = topLine.start;
+  halfPage_ = static_cast<int>(k);
 }
 
 void Editor::lineStart() {
@@ -345,12 +379,12 @@ void Editor::docEnd() {
 bool Editor::ensureVisible() {
   if (live_) return liveEnsureVisible();
   const Line target = lineContaining(cursor_);
-  const int want = wantHalfPage_;
-  wantHalfPage_ = -1;
-  if (!realign_ && want < 0 && target.start >= top_) {
+  const bool pageMoved = viewMoved_;
+  viewMoved_ = false;
+  if (!realign_ && target.start >= top_) {
     Line line = lineAt(top_);
     for (int row = 0; row < rows_; ++row) {
-      if (line.start == target.start) return false;  // already on screen
+      if (line.start == target.start) return pageMoved;  // already on screen
       if (!nextLine(line)) break;
     }
   }
@@ -364,9 +398,7 @@ bool Editor::ensureVisible() {
     if (!nextLine(line)) break;
   }
   long k;
-  if (want >= 0 && want * half <= index && index < want * half + rows_) {
-    k = want;  // Page Up/Down, and the cursor is on the page asked for
-  } else if (!realign_ && target.start < top_) {
+  if (!realign_ && target.start < top_) {
     k = index / half;  // moved up off the screen: the nearest view above
   } else {
     // Moved down off the screen, or arrived from elsewhere: the first view that
@@ -382,7 +414,7 @@ bool Editor::ensureVisible() {
   const bool moved = line.start != top_;
   top_ = line.start;
   halfPage_ = static_cast<int>(k);
-  return moved;
+  return moved || pageMoved;
 }
 
 bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
@@ -567,14 +599,14 @@ void Editor::liveMoveVertical(int lines) {
 bool Editor::liveEnsureVisible() {
   const size_t rp = paraStart(cursor_);
   const VLine target = liveLineContaining(cursor_, rp);
-  const int want = wantHalfPage_;
-  wantHalfPage_ = -1;
-  if (!realign_ && want < 0 && target.start >= top_) {
+  const bool pageMoved = viewMoved_;
+  viewMoved_ = false;
+  if (!realign_ && target.start >= top_) {
     VLine line = liveLineContaining(top_, rp);
     int y = 0;
     for (;;) {
-      if (y > 0 && y + line.height > height_) break;  // `line` is the first that does not fit
-      if (line.start == target.start) return false;   // already on screen
+      if (y > 0 && y + line.height > height_) break;      // `line` is the first that does not fit
+      if (line.start == target.start) return pageMoved;  // already on screen
       y += line.height;
       if (!liveNext(line, rp)) break;
     }
@@ -602,9 +634,7 @@ bool Editor::liveEnsureVisible() {
     return y <= cursorY && cursorY + target.height <= y + height_;
   };
   long k = -1;
-  if (want >= 0 && holds(want)) {
-    k = want;  // Page Up/Down, and the cursor is on the page asked for
-  } else if (!realign_ && target.start < top_) {
+  if (!realign_ && target.start < top_) {
     k = cursorY / half;  // moved up off the screen: the nearest view above
     if (!holds(k)) k = -1;
   } else {
@@ -624,7 +654,84 @@ bool Editor::liveEnsureVisible() {
   const bool moved = start != top_;
   top_ = start;
   halfPage_ = static_cast<int>(k);
-  return moved;
+  return moved || pageMoved;
+}
+
+void Editor::liveMovePage(int dir) {
+  const size_t rp = paraStart(cursor_);
+  const long half = height_ / 2 > 0 ? height_ / 2 : 1;
+  const VLine cur = liveLineContaining(cursor_, rp);
+  if (preferredX_ < 0) preferredX_ = liveXOf(cur, cursor_);
+  // Where the cursor's line and the last line are, from the start of the note.
+  long cursorY = 0;
+  long lastY = 0;
+  long lastH = 0;
+  {
+    long y = 0;
+    for (VLine line = liveFirst(0, rp == 0);;) {
+      if (line.start == cur.start) cursorY = y;
+      lastY = y;
+      lastH = line.height;
+      y += line.height;
+      if (!liveNext(line, rp)) break;
+    }
+  }
+  // The view for half page k starts with the first line at or below k * half.
+  // Finds it; false if the note ends before it.
+  size_t viewStart = 0;
+  long viewY = 0;
+  auto viewOf = [&](long k) {
+    VLine line = liveFirst(0, rp == 0);
+    long y = 0;
+    while (y < k * half) {
+      const long h = line.height;
+      if (!liveNext(line, rp)) return false;
+      y += h;
+    }
+    viewStart = line.start;
+    viewY = y;
+    return true;
+  };
+  // The view goes no further than the first one that shows the end of the note.
+  long maxK = lastY + lastH <= height_ ? 0 : (lastY + lastH - height_ + half - 1) / half;
+  while (maxK < lastY / half && viewOf(maxK) && lastY + lastH > viewY + height_) ++maxK;
+  long k = halfPage_ + dir;
+  if (k > maxK) k = maxK;
+  if (k < 0) k = 0;
+  long oldY = 0;
+  if (viewOf(halfPage_)) oldY = viewY;
+  if (!viewOf(k)) {  // cannot happen for k <= maxK; leave the view where it is
+    k = halfPage_;
+    if (!viewOf(k)) return;
+  }
+  // The cursor moves as far as the view does; where the view cannot move, the
+  // cursor still moves half a page. It goes to the line in the new view nearest
+  // to that.
+  const long wantY = cursorY + (k != halfPage_ ? viewY - oldY : dir * half);
+  size_t best = cur.start;
+  long bestDistance = -1;
+  {
+    long y = 0;
+    for (VLine line = liveFirst(0, rp == 0);;) {
+      if (y >= viewY && y + line.height <= viewY + height_) {
+        const long distance = y > wantY ? y - wantY : wantY - y;
+        if (bestDistance < 0 || distance < bestDistance) {
+          bestDistance = distance;
+          best = line.start;
+        }
+      }
+      y += line.height;
+      if (y > viewY + height_ || !liveNext(line, rp)) break;
+    }
+  }
+  if (bestDistance >= 0) {
+    // Laid out as it will be with the cursor in it: its marks showing.
+    const VLine line = liveLineContaining(best, paraStart(best));
+    cursor_ = liveOffsetAtX(line, preferredX_);
+  }
+  if (viewStart != top_) viewMoved_ = true;
+  top_ = viewStart;
+  halfPage_ = static_cast<int>(k);
 }
 
 void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool showCursor) const {

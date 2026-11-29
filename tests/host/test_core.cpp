@@ -438,6 +438,26 @@ static void testEditorBasics() {
       CHECK(r >= 0 && r < rows && topLine() == le.halfPage() * half);
     }
     CHECK(le.halfPage() == 0 && le.cursor() < 4);
+    // From the start, every Page Down moves the view exactly half a page, with
+    // the cursor keeping its row, until the end of the note is in view; after
+    // that only the cursor moves, down to the last line.
+    le.docStart();
+    cursorRow();
+    for (int k = 1; k <= endPage; ++k) {
+      le.pageDown();
+      CHECK(cursorRow() == 0 && le.halfPage() == k && topLine() == k * half);
+    }
+    le.pageDown();
+    CHECK(le.halfPage() == endPage && cursorRow() == half);
+    for (int i = 0; i < 4; ++i) le.pageDown();
+    CHECK(le.halfPage() == endPage && le.cursor() == lb.size());
+    // And Page Up all the way back, the same.
+    for (int k = endPage - 1; k >= 0; --k) {
+      le.pageUp();
+      CHECK(cursorRow() == endRow && le.halfPage() == k && topLine() == k * half);
+    }
+    for (int i = 0; i < 4; ++i) le.pageUp();
+    CHECK(le.halfPage() == 0 && le.cursor() < 2);
     // A new layout puts the view back on a boundary of the new half page.
     le.docEnd();
     cursorRow();
@@ -1015,15 +1035,30 @@ static void testLiveEditor() {
       if (ed.cursor() == at) break;
     }
     CHECK(last == atEnd);
-    // Page Up moves the view half a page; enough of them reach the start.
-    ed.pageUp();
-    checkEditorDraw(ed, canvas, fb);
-    CHECK(ed.halfPage() == atEnd - 1);
-    for (int i = 0; i < 40; ++i) {
+    // Page Up moves the view exactly half a page each time, headings on screen
+    // or not, until the start of the note is in view; then only the cursor moves.
+    for (int k = atEnd - 1; k >= 0; --k) {
+      ed.pageUp();
+      checkEditorDraw(ed, canvas, fb);
+      CHECK(ed.halfPage() == k);
+    }
+    CHECK(ed.top() == 0);
+    for (int i = 0; i < 6; ++i) {
       ed.pageUp();
       checkEditorDraw(ed, canvas, fb);
     }
-    CHECK(ed.halfPage() == 0 && ed.top() == 0);
+    CHECK(ed.halfPage() == 0 && ed.cursor() < 20);
+    // Page Down the same, to the end.
+    for (int k = 1; k <= atEnd; ++k) {
+      ed.pageDown();
+      checkEditorDraw(ed, canvas, fb);
+      CHECK(ed.halfPage() == k);
+    }
+    for (int i = 0; i < 6; ++i) {
+      ed.pageDown();
+      checkEditorDraw(ed, canvas, fb);
+    }
+    CHECK(ed.halfPage() == atEnd && ed.cursor() >= buf.size() - 10);
     ed.docEnd();
   }
   ed.docStart();
