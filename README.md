@@ -1,29 +1,62 @@
 # XType
 
 A bare-bones, distraction-free writing app for the original Xteink X4
-(ESP32-C3, USB-C). It can be the only firmware on the device, or be installed
-and started through [Launcher-X4](https://github.com/juicecultus/Launcher-X4)
-alongside CrossPoint.
+(ESP32-C3, USB-C). It can be the only firmware on the device, live side by
+side with [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader),
+or be installed and started through
+[Launcher-X4](https://github.com/juicecultus/Launcher-X4).
 
 Pair a Bluetooth LE keyboard, write Markdown, and back the notes up to Google
 Drive over your phone's hotspot.
 
 ## Status
 
-Running on an X4 as its only firmware (`dist/XType.bin`, about 2.7 MB); it ran
-under Launcher-X4 before that. Checked on the device over its USB console, by
-reading back what the firmware drew: starting at power-on and after sleep, new
-note, typing, word wrap, plain and rendered editing, the menus, font and
-orientation settings, renaming a note, autosave and reopening after a reset,
-and an SD-card write/verify self-test. A Bluetooth keyboard has been paired and
-typed on, Wi-Fi joined, the Google sign-in completed, and a sync run: both
-notes on the test device then showed a sync time, and the clock it set survived
-a restart. See [Not yet verified](#not-yet-verified) for what is left.
+Running on an X4 side by side with patched CrossPoint Reader
+(`dist/XType.bin`, about 2.7 MB in `ota_0`; `dist/CrossPoint-XType.bin`, about
+5.7 MB in `ota_1`); before that it ran standalone and under Launcher-X4. Checked
+on the device over its USB console, by reading back what the firmware drew and
+serial logs: starting at power-on and after sleep, new note, typing, word wrap,
+plain and rendered editing, the menus, font and orientation settings, renaming
+a note, autosave and reopening after a reset, an SD-card write/verify
+self-test, and switching from XType's menu into CrossPoint (with CrossPoint
+reporting `another app is installed in app0` and XType's `nvs` settings
+surviving the migration). A Bluetooth keyboard has been paired and typed on,
+Wi-Fi joined, the Google sign-in completed, and a sync run: both notes on the
+test device then showed a sync time, and the clock it set survived a restart.
+See [Not yet verified](#not-yet-verified) for what is left.
 
 ## Install
 
 Build `dist/XType.bin` first (see [Building](#building); the file is not kept
-in the repository). Then choose one of two ways.
+in the repository). Then choose one of three ways.
+
+### Side by side with CrossPoint
+
+```sh
+crosspoint/build.sh
+scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
+```
+
+with the X4 awake and connected over USB. This puts XType and a patched build
+of CrossPoint Reader (`crosspoint/switch-to-xtype.patch`) in separate app
+slots (`partitions_dual.csv`):
+
+- XType's menu gets **Switch to CrossPoint**; CrossPoint's home screen gets
+  **Switch to XType** (except in CrossPoint's Cover Grid home theme, whose
+  layout has fixed tabs — use a list home theme, or recover over USB).
+- Whichever firmware you chose last keeps starting across sleep and power-off.
+- CrossPoint's in-app OTA and SD-card firmware updates are refused in this
+  build so they cannot overwrite XType; rebuild with `crosspoint/build.sh`
+  and re-flash to update CrossPoint.
+- Both firmwares share the chip's `nvs` storage (including Bluetooth bond
+  records, so a CrossPoint BLE page-turner and XType's keyboard share the
+  paired-device list).
+- To force the X4 back into XType over USB at any time, run
+  `scripts/flash_app.sh --start-xtype` (blanks `otadata` at `0xE000`).
+
+The SD card is not touched, and existing XType or CrossPoint settings in `nvs`
+(keyboard pairing, Wi-Fi passwords, Google sign-in, CrossPoint settings) are
+kept.
 
 ### As the only firmware
 
@@ -78,6 +111,7 @@ is a line of text.
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
 | Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
+| Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
 
 The fonts are Literata (serif) and Atkinson Hyperlegible (sans). Orientation
 cycles portrait, landscape and their flipped versions.
@@ -242,6 +276,11 @@ note at the cursor.
   wrongly, the fourth press in a row wakes the device however short it is.
 - Installing through Launcher's SD menu (development used USB; the result is the
   same image in the same slot).
+- Selecting **Switch to XType** inside CrossPoint's UI to switch back from
+  CrossPoint to XType, sleep/wake in each firmware keeping that firmware
+  selected, and CrossPoint's refusal of in-app OTA/SD firmware updates while
+  XType is in `ota_0` (XType -> CrossPoint switching and CrossPoint detecting
+  `app0` on boot were verified over USB).
 - How rendered editing looks and feels on the panel. Its layout, cursor and
   scrolling are covered by host tests, and keys sent over the USB console took
   the same time to appear as in the plain view (including the keystrokes that
@@ -265,11 +304,14 @@ X4's shared display/SD bus.
 
 ```sh
 .tools/venv/bin/pio run            # builds dist/XType.bin
+crosspoint/build.sh                # clones, patches and builds dist/CrossPoint-XType.bin
 tests/host/run.sh                  # host tests (AddressSanitizer + UBSan)
 tests/host/render.sh out/          # renders sample screens to PNG
 .tools/venv/bin/python tools/fontgen.py   # regenerates the bitmap fonts
-scripts/flash_app.sh               # write a new build over USB to a device that runs XType
+scripts/flash_app.sh [--start-xtype]      # write dist/XType.bin over USB to a device running XType
 scripts/flash_standalone.sh        # make XType the only firmware (replaces Launcher)
+scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
+                                   # install XType and CrossPoint side by side
 .tools/venv/bin/python tools/x4.py # USB console: logs, screen dumps, test keys
 ```
 
@@ -290,8 +332,10 @@ into a computer with no program reading the port. `xt txwait 100` brings that
 back for testing, and `xt replay` types by itself so the port can be closed.)
 
 `scripts/flash_app.sh` reads the device's partition table first and refuses to
-write unless it finds Launcher-X4's layout or XType's own; it only writes the
-app.
+write unless it finds Launcher-X4's layout, XType's own standalone layout, or
+the two-slot XType + CrossPoint layout (`partitions_dual.csv`); it only writes
+the app (unless `--start-xtype` is passed on a dual-boot device, which also
+blanks `otadata` at `0xE000` so the device restarts into XType).
 
 The toolchain lives in `.tools/` (a standalone Python with PlatformIO) and
 PlatformIO's packages in `~/.platformio`.
@@ -304,6 +348,8 @@ PlatformIO's packages in `~/.platformio`.
 | `src` | Device code: hardware, keyboard, storage, Wi-Fi, Drive, screens |
 | `lib/BleKeyboardHost` | FreeInk's BLE HID host with one addition (see its README) |
 | `freeink-sdk` | FreeInk SDK (submodule): display, buttons, SD card, power |
+| `crosspoint` | Reproducible CrossPoint Reader dual-boot patch and isolated build script |
+| `partitions_dual.csv` | Two-slot partition table for XType (`ota_0`) + CrossPoint (`ota_1`) |
 | `tools`, `tests`, `scripts`, `docs` | Font generator, tests, build helpers, guides |
 
 ## Credits and licences
@@ -311,7 +357,9 @@ PlatformIO's packages in `~/.platformio`.
 - [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) for the X4
   display, input, storage and Bluetooth host drivers, and
   [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
-  (MIT) as the reference for bringing the board up.
+  (MIT) as the reference for bringing the board up and for its direct
+  `otadata` slot-switching logic (`src/network/OtaBootSwitch.cpp`, used in
+  `src/Hw.cpp`).
 - Fonts: [Literata](https://github.com/googlefonts/literata),
   [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) and
   [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), all under the

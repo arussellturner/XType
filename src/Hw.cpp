@@ -10,7 +10,9 @@
 #include <SPI.h>
 #include <XteinkDetect.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_rom_crc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -637,6 +639,123 @@ void exitToLauncher() {
   SdMan.shutdown();
   esp_sleep_enable_timer_wakeup(200 * 1000ULL);
   esp_deep_sleep_start();
+  for (;;) {
+  }
+}
+
+// --- Two firmwares on one device -------------------------------------------
+//
+// With the two-slot layout (partitions_dual.csv) the bootloader starts whichever
+// app slot the "otadata" partition names. That partition is two 4 KB sectors,
+// each holding one 32-byte record; the valid record with the higher sequence
+// number wins, and (sequence - 1) % 2 is the slot. Switching means writing a
+// record with the next suitable sequence number into the sector not in use.
+//
+// The record is written directly rather than with esp_ota_set_boot_partition(),
+// whose image check fails on this hardware. The method is the one CrossPoint
+// Reader uses to switch slots (src/network/OtaBootSwitch.cpp, MIT licence).
+
+namespace {
+
+struct BootRecord {
+  uint32_t sequence;
+  uint8_t label[20];
+  uint32_t state;
+  uint32_t crc;
+};
+static_assert(sizeof(BootRecord) == 32, "must match the bootloader's esp_ota_select_entry_t");
+
+constexpr uint32_t kSector = 4096;
+constexpr uint32_t kStateInvalid = 3;
+constexpr uint32_t kStateAborted = 4;
+constexpr uint32_t kStateUndefined = 0xFFFFFFFFu;  // "use it, nothing to verify"
+
+uint32_t bootRecordCrc(uint32_t sequence) {
+  return esp_rom_crc32_le(UINT32_MAX, reinterpret_cast<const uint8_t*>(&sequence), sizeof(sequence));
+}
+
+const esp_partition_t* bootRecords() {
+  const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+  return p && p->size >= 2 * kSector ? p : nullptr;
+}
+
+const esp_partition_t* otherApp() {
+  static const esp_partition_t* const found = []() -> const esp_partition_t* {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    if (!running || !bootRecords()) return nullptr;
+    esp_partition_subtype_t wanted;
+    if (running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0) {
+      wanted = ESP_PARTITION_SUBTYPE_APP_OTA_1;
+    } else if (running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1) {
+      wanted = ESP_PARTITION_SUBTYPE_APP_OTA_0;
+    } else {
+      return nullptr;
+    }
+    const esp_partition_t* other = esp_partition_find_first(ESP_PARTITION_TYPE_APP, wanted, nullptr);
+    if (!other) return nullptr;
+    // An app image starts with the image magic and, after the image header (24
+    // bytes) and the first segment header (8), the app descriptor's magic word.
+    uint8_t head[36] = {};
+    if (esp_partition_read(other, 0, head, sizeof(head)) != ESP_OK) return nullptr;
+    uint32_t descriptorMagic = 0;
+    memcpy(&descriptorMagic, head + 32, sizeof(descriptorMagic));
+    if (head[0] != 0xE9 || descriptorMagic != 0xABCD5432u) return nullptr;
+    return other;
+  }();
+  return found;
+}
+
+}  // namespace
+
+bool otherAppPresent() { return otherApp() != nullptr; }
+
+bool switchToOtherApp() {
+  const esp_partition_t* dest = otherApp();
+  const esp_partition_t* records = bootRecords();
+  if (!dest || !records) return false;
+
+  BootRecord slots[2] = {};
+  if (esp_partition_read(records, 0, &slots[0], sizeof(BootRecord)) != ESP_OK ||
+      esp_partition_read(records, kSector, &slots[1], sizeof(BootRecord)) != ESP_OK) {
+    return false;
+  }
+  int active = -1;
+  uint32_t activeSequence = 0;
+  for (int i = 0; i < 2; ++i) {
+    if (slots[i].sequence == 0xFFFFFFFFu || slots[i].crc != bootRecordCrc(slots[i].sequence)) continue;
+    if (slots[i].state == kStateInvalid || slots[i].state == kStateAborted) continue;
+    if (active < 0 || slots[i].sequence > activeSequence) {
+      active = i;
+      activeSequence = slots[i].sequence;
+    }
+  }
+
+  const uint32_t destIndex = dest->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1 ? 1 : 0;
+  uint32_t sequence = activeSequence + 1;
+  while ((sequence - 1u) % 2u != destIndex) ++sequence;
+
+  BootRecord next = {};
+  next.sequence = sequence;
+  memset(next.label, 0xFF, sizeof(next.label));
+  next.state = kStateUndefined;
+  next.crc = bootRecordCrc(sequence);
+
+  // Into the sector not in use, so the record in force stays intact until the
+  // new one is complete: a power cut in between leaves the device on XType.
+  const uint32_t offset = active == 0 ? kSector : 0;
+  BootRecord check = {};
+  if (esp_partition_erase_range(records, offset, kSector) != ESP_OK ||
+      esp_partition_write(records, offset, &next, sizeof(next)) != ESP_OK ||
+      esp_partition_read(records, offset, &check, sizeof(check)) != ESP_OK ||
+      memcmp(&check, &next, sizeof(next)) != 0) {
+    Serial.println("[boot] could not write the boot record");
+    return false;
+  }
+  Serial.printf("[boot] next start: %s (record %u, sequence %u)\n", dest->label, static_cast<unsigned>(offset / kSector),
+                static_cast<unsigned>(sequence));
+  epdRailsOff();
+  SdMan.shutdown();
+  ESP.restart();
   for (;;) {
   }
 }

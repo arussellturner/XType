@@ -591,7 +591,7 @@ void App::noteRecent(const std::string& name) {
 }
 
 void App::mainMenu() {
-  enum Action { New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Launcher };
+  enum Action { New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Launcher, OtherApp };
   constexpr size_t kRecentShown = 3;
   struct Entry {
     Action action;
@@ -645,6 +645,7 @@ void App::mainMenu() {
     add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid);
     add(Sync, "Sync / Save", drive::signedIn() ? "" : "Not signed in");
     if (hw::launcherPresent()) add(Launcher, "Exit to Launcher");
+    if (hw::otherAppPresent()) add(OtherApp, "Switch to CrossPoint");
 
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
       const std::string s = bluetoothStatus();
@@ -693,6 +694,17 @@ void App::mainMenu() {
         storage::clockCheckpoint();
         for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);
         hw::exitToLauncher();
+      case OtherApp:
+        if (!saveNow()) break;  // never leave over unsaved text
+        rememberPosition();
+        progress("Switching to CrossPoint", "To come back, choose \"Switch to XType\" on CrossPoint's home screen.",
+                 hw::Refresh::Clean);
+        storage::clockCheckpoint();
+        for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);
+        hw::switchToOtherApp();  // returns only if it failed
+        keyboard::begin();
+        message("Could not switch", "The start-up setting could not be written. XType is still the firmware in use.");
+        break;
     }
     if (wantEditor_ && !noteName_.empty()) return;
     wantEditor_ = false;

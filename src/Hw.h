@@ -66,4 +66,13 @@ void confirmWake();
 // only firmware on the device (see scripts/flash_standalone.sh).
 bool launcherPresent();
 
+// Whether a second firmware (CrossPoint) is installed next to XType: the device
+// has the two-slot layout of scripts/flash_dual.sh and the slot XType is not
+// running from holds an app.
+bool otherAppPresent();
+// Makes the other app the one the device starts from now on (until it switches
+// back) and restarts into it. The caller saves everything first. Returns, with
+// false, only if the change could not be written.
+bool switchToOtherApp();
+
 }  // namespace hw

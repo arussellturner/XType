@@ -1,0 +1,271 @@
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index 401fa57..f442fdf 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -18,7 +18,16 @@
+ class Activity;    // forward declaration
+ class RenderLock;  // forward declaration
+ 
+-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
++enum class HomeMenuItem {
++  NONE,
++  FILE_BROWSER,
++  LIBRARY,
++  PLUGINS,
++  OPDS_BROWSER,
++  FILE_TRANSFER,
++  SETTINGS_MENU,
++  SWITCH_APP,  // dual boot: restart into the app in the other slot (XType)
++};
+ 
+ /**
+  * ActivityManager
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 6e7290d..6891903 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -25,6 +25,7 @@
+ #include "RecentBooksStore.h"
+ #include "components/UITheme.h"
+ #include "fontIds.h"
++#include "network/OtherApp.h"
+ #include "util/BookProgress.h"
+ 
+ int HomeActivity::getMenuItemCount() const {
+@@ -35,6 +36,10 @@ int HomeActivity::getMenuItemCount() const {
+   if (slotItem() != HomeMenuItem::NONE) {
+     count++;
+   }
++  // "Switch to XType". The cover grid home has a fixed set of tabs and does not show it.
++  if (hasOtherApp && !coverGridUi) {
++    count++;
++  }
+   return count;
+ }
+ 
+@@ -238,6 +243,7 @@ void HomeActivity::onEnter() {
+   // even when no SD plugins are installed yet so Plugin Hub can be installed
+   // from inside the Plugins screen (or users can sideload plugins manually).
+   hasPlugins = SETTINGS.pluginsEnabled != 0;
++  hasOtherApp = other_app::present();
+ 
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   if (UITheme::getInstance().hasCoverGridHome()) {
+@@ -343,6 +349,9 @@ void HomeActivity::loop() {
+       case HomeMenuItem::SETTINGS_MENU:
+         onSettingsOpen();
+         break;
++      case HomeMenuItem::SWITCH_APP:
++        onSwitchApp();
++        break;
+       default:
+         break;
+     }
+@@ -562,6 +571,11 @@ void HomeActivity::render(RenderLock&&) {
+     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
+   }
+ 
++  if (hasOtherApp) {
++    menuItems.push_back("Switch to XType");
++    menuIcons.push_back(Transfer);
++  }
++
+   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+     // Insert Continue Reading at the top if enabled in theme
+     menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+@@ -605,3 +619,17 @@ void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
+ void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
+ 
+ void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
++
++void HomeActivity::onSwitchApp() {
++  {
++    RenderLock lock(*this);
++    GUI.drawPopup(renderer, "Switching to XType...");
++  }
++  if (!other_app::select()) {
++    LOG_ERR("HOME", "could not select the other app");
++    requestUpdate();
++    return;
++  }
++  delay(300);
++  ESP.restart();
++}
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 2e18cf5..5d4f309 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -19,6 +19,7 @@ class HomeActivity final : public Activity {
+   bool firstRenderDone = false;
+   bool hasOpdsServers = false;
+   bool hasPlugins = false;
++  bool hasOtherApp = false;  // dual boot: the other app slot holds an app (XType)
+   // The home "library" slot (index 2) shows Plugins while the plugin system is
+   // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
+   // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
+@@ -59,6 +60,8 @@ class HomeActivity final : public Activity {
+     if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
+     ++i;
+     if (item == HomeMenuItem::SETTINGS_MENU) return i;
++    ++i;
++    if (item == HomeMenuItem::SWITCH_APP) return i;
+     return 0;
+   }
+ 
+@@ -69,7 +72,8 @@ class HomeActivity final : public Activity {
+     if (idx == i++) return HomeMenuItem::LIBRARY;
+     if (slot != HomeMenuItem::NONE && idx == i++) return slot;
+     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
+-    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
++    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
++    if (idx == i) return HomeMenuItem::SWITCH_APP;  // only reachable when the menu has the entry
+     return HomeMenuItem::NONE;
+   }
+   void onRecentBookSelected(const std::string& path);
+@@ -79,6 +83,7 @@ class HomeActivity final : public Activity {
+   void onFileTransferOpen();
+   void onOpdsBrowserOpen();
+   void onPluginsOpen();
++  void onSwitchApp();
+ 
+   int getMenuItemCount() const;
+   bool storeCoverBuffer();    // Store frame buffer for cover image
+diff --git a/src/activities/settings/SdFirmwareUpdateActivity.cpp b/src/activities/settings/SdFirmwareUpdateActivity.cpp
+index c315930..4de1085 100644
+--- a/src/activities/settings/SdFirmwareUpdateActivity.cpp
++++ b/src/activities/settings/SdFirmwareUpdateActivity.cpp
+@@ -13,6 +13,7 @@
+ #include "components/UITheme.h"
+ #include "fontIds.h"
+ #include "network/FirmwareFlasher.h"
++#include "network/OtherApp.h"
+ 
+ void SdFirmwareUpdateActivity::onEnter() {
+   Activity::onEnter();
+@@ -78,6 +79,12 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
+   // probed via Update.begin(firmwareSize)/Update.abort() to learn the partition
+   // size, which had the side effect of erasing partition state and was wasted
+   // work since we only need the size bound for validation here.
++  if (other_app::present()) {
++    // Dual boot: the only slot an update could go to holds the other app.
++    LOG_ERR("FW", "refused: the update would overwrite the app in the other slot");
++    errorMessage = "Not in this build: it would overwrite XType";
++    return false;
++  }
+   const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+   if (!dest) {
+     LOG_ERR("FW", "no next-update partition available");
+diff --git a/src/network/FirmwareFlasher.cpp b/src/network/FirmwareFlasher.cpp
+index de52491..dc4c25c 100644
+--- a/src/network/FirmwareFlasher.cpp
++++ b/src/network/FirmwareFlasher.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "FirmwareBoardTag.h"
+ #include "OtaBootSwitch.h"
++#include "OtherApp.h"
+ 
+ namespace firmware_flash {
+ 
+@@ -276,6 +277,11 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
+   // Resolve destination first so we can size-check during validation. The full image-integrity
+   // pass below verifies header, segment table, XOR checksum and SHA256 trailer end-to-end before
+   // we touch otadata, so a truncated/corrupted .bin can never become the next boot target.
++  if (other_app::present()) {
++    // Dual boot: the only slot an update could go to holds the other app.
++    LOG_ERR("FLASH", "refused: the update would overwrite the app in the other slot");
++    return Result::NO_PARTITION;
++  }
+   const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+   if (!dest) {
+     LOG_ERR("FLASH", "no next-update partition");
+diff --git a/src/network/OtaUpdater.cpp b/src/network/OtaUpdater.cpp
+index 1f64b22..75c72ca 100644
+--- a/src/network/OtaUpdater.cpp
++++ b/src/network/OtaUpdater.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include "FirmwareBoardTag.h"
+ #include "FirmwareFlasher.h"
++#include "OtherApp.h"
+ 
+ namespace {
+ constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+@@ -146,6 +147,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+   // ourselves and stream the firmware through HttpDownloader, which runs over
+   // wolfSSL when FREEINK_NET_WOLFSSL is set, reusing its redirect handling for the
+   // GitHub -> CDN hop.
++  if (other_app::present()) {
++    // Dual boot: the only slot an update could go to holds the other app.
++    LOG_ERR("OTA", "refused: the update would overwrite the app in the other slot");
++    return INTERNAL_UPDATE_ERROR;
++  }
+   const esp_partition_t* updatePartition = esp_ota_get_next_update_partition(nullptr);
+   if (!updatePartition) {
+     LOG_ERR("OTA", "No OTA partition available");
+diff --git a/src/network/OtherApp.cpp b/src/network/OtherApp.cpp
+new file mode 100644
+index 0000000..a32fb00
+--- /dev/null
++++ b/src/network/OtherApp.cpp
+@@ -0,0 +1,33 @@
++#include "OtherApp.h"
++
++#include <Logging.h>
++#include <esp_ota_ops.h>
++
++#include <cstdint>
++#include <cstring>
++
++#include "OtaBootSwitch.h"
++
++namespace other_app {
++
++const esp_partition_t* partition() {
++  static const esp_partition_t* cached = []() -> const esp_partition_t* {
++    const esp_partition_t* running = esp_ota_get_running_partition();
++    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
++    if (!running || !other || other == running) return nullptr;
++    // An app image starts with the image magic and, after the image header (24
++    // bytes) and the first segment header (8), the app descriptor's magic word.
++    uint8_t head[36] = {};
++    if (esp_partition_read(other, 0, head, sizeof(head)) != ESP_OK) return nullptr;
++    uint32_t descriptorMagic = 0;
++    memcpy(&descriptorMagic, head + 32, sizeof(descriptorMagic));
++    if (head[0] != 0xE9 || descriptorMagic != 0xABCD5432u) return nullptr;
++    LOG_INF("BOOT", "another app is installed in %s", other->label);
++    return other;
++  }();
++  return cached;
++}
++
++bool select() { return ota_boot::switchTo(partition()); }
++
++}  // namespace other_app
+diff --git a/src/network/OtherApp.h b/src/network/OtherApp.h
+new file mode 100644
+index 0000000..717ef9a
+--- /dev/null
++++ b/src/network/OtherApp.h
+@@ -0,0 +1,21 @@
++#pragma once
++
++#include <esp_partition.h>
++
++// Dual boot with XType (https://github.com/arussellturner/XType), which lives in
++// the other app slot: Home gets a "Switch to XType" entry that makes that slot
++// the one the bootloader starts, and restarts.
++//
++// CrossPoint's own firmware updates write to "the other slot" too, so while an
++// app is there they are refused: an update would overwrite XType.
++
++namespace other_app {
++
++// The other app slot, if it holds an app image; otherwise null. Read once per boot.
++const esp_partition_t* partition();
++inline bool present() { return partition() != nullptr; }
++
++// Makes the other app the one the bootloader starts. The caller restarts.
++bool select();
++
++}  // namespace other_app

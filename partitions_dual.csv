@@ -1,0 +1,18 @@
+# XType and CrossPoint Reader side by side, each in its own app slot. Flashed,
+# with the stock bootloader, by scripts/flash_dual.sh.
+#
+# This is CrossPoint's own table, unchanged, so CrossPoint finds everything
+# where it expects it. XType sits in app0, CrossPoint in app1, and "otadata"
+# records which of the two the bootloader starts; each firmware's "Switch to
+# ..." menu item rewrites that record. With otadata blank the device starts
+# app0, XType.
+#
+# nvs starts where it does in XType's other layouts, so the keyboard pairing,
+# Wi-Fi passwords and Google sign-in survive the move. Both firmwares use it.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x640000,
+app1,     app,  ota_1,   0x650000,0x640000,
+spiffs,   data, spiffs,  0xc90000,0x360000,
+coredump, data, coredump,0xFF0000,0x10000,
