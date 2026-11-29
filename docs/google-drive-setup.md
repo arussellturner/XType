@@ -1,10 +1,14 @@
 # Setting up Google Drive backup
 
-XType backs notes up to a folder named **XType** in your Google Drive. Google
-only lets a device with no browser sign in through an OAuth client that you
-register yourself, so there is a one-time setup on a computer (about 10 minutes,
-free). After that, signing in is: choose **Sync / Save** on the X4,
-scan the QR code with your phone, and type the code it shows.
+XType backs notes up to a folder named **XType** in your Google Drive.
+Official firmware builds installed from the Web Flasher
+(<https://xtype.aboutrussell.com/>) already have Google Drive OAuth built in—just
+connect Wi-Fi on the device, choose **Sync / Save**, scan the QR code with your
+phone, and enter the code it shows.
+
+The steps below are only needed if you compile XType from source yourself
+without built-in OAuth credentials or want to override them with your own
+`/XType/config.json` on the SD card.
 
 The app asks for the `drive.file` permission only: it can see and change files
 it created itself, and nothing else in your Drive.

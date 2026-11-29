@@ -10,6 +10,10 @@
 #include "Storage.h"
 #include "xcore/Util.h"
 
+#if __has_include("OAuthDefaults.h")
+#include "OAuthDefaults.h"
+#endif
+
 namespace drive {
 
 namespace {
@@ -46,6 +50,19 @@ struct Session {
 #define XTYPE_DEFAULT_GOOGLE_CLIENT_SECRET ""
 #endif
 
+#if __has_include("OAuthDefaults.h")
+String decodeDefault(const uint8_t* enc, size_t len) {
+  String out;
+  out.reserve(len);
+  for (size_t i = 0; i < len; ++i) {
+    const uint8_t mask = static_cast<uint8_t>(
+        drive_defaults::kMaskBase + i * drive_defaults::kMaskStep);
+    out += static_cast<char>(enc[i] ^ mask);
+  }
+  return out;
+}
+#endif
+
 bool loadConfig(Config& cfg) {
   FsFile f = SdMan.open(storage::kConfigPath, O_RDONLY);
   if (f) {
@@ -65,6 +82,17 @@ bool loadConfig(Config& cfg) {
     cfg.clientId.trim();
     cfg.clientSecret.trim();
   }
+#if __has_include("OAuthDefaults.h")
+  if (cfg.clientId.length() == 0 || cfg.clientSecret.length() == 0) {
+    if (drive_defaults::kClientIdLen > 0 && drive_defaults::kClientSecretLen > 0) {
+      cfg.clientId = decodeDefault(drive_defaults::kClientIdEnc, drive_defaults::kClientIdLen);
+      cfg.clientSecret =
+          decodeDefault(drive_defaults::kClientSecretEnc, drive_defaults::kClientSecretLen);
+      cfg.clientId.trim();
+      cfg.clientSecret.trim();
+    }
+  }
+#endif
   return cfg.clientId.length() > 0 && cfg.clientSecret.length() > 0;
 }
 
