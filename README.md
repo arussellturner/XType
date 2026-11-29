@@ -159,13 +159,16 @@ Fast takes about 250 ms. Button presses made while the screen is updating are
 queued, so you can press ahead of the display.
 
 In Fast and Fastest only the pixels that changed are driven, and only the
-changed region is sent to the panel. New text appears lighter than in Crisp.
-A short settle pass then darkens it and whitens the paper around it: it runs
-when you pause, and after every 24 updates when you do not (a key held down,
-or steady typing), where it adds about 40 ms to that one keystroke. It is
-needed because the panel can only be scanned whole: each update disturbs the
-pixels that are not changing very slightly, and a couple of hundred updates
-without a settle pass leave the whole screen speckled grey.
+changed region is sent to the panel. New text appears lighter than in Crisp;
+when you pause, a short settle pass darkens it.
+
+The panel can only be scanned whole, and each scan disturbs the pixels that are
+not changing very slightly: a couple of hundred updates in a row (a key held
+down) leave the whole screen speckled grey. So every sixteenth update also
+gives the unchanged pixels one frame at the colour they already have. It takes
+no longer than a plain update. The technique is the one in a panel maker's own
+partial waveform (`lut_fast_metalio` in the FreeInk SDK), which does it on
+every update.
 
 Ghosting still builds up faster than in Crisp: a quick press of the power
 button (or Ctrl+L in a note) clears it. The first keystroke after a pause of
@@ -215,10 +218,10 @@ note at the cursor.
   the same time to appear as in the plain view (including the keystrokes that
   turned a line into a heading and a word bold); it has not yet been used for
   real writing.
-- Whether the settle pass every 24 updates is enough to keep the screen from
-  greying during long runs of typing in Fast and Fastest (its owner saw the
-  greying without it; the pass has only been timed, not yet seen), and how
-  often those settings need a clean-up refresh. Their waveform was
+- Whether holding the unchanged pixels every sixteenth update is enough to
+  keep the screen from greying during long runs of typing in Fast and Fastest
+  (its owner saw the greying without it; the change has only been timed, not
+  yet seen), and how often those settings need a clean-up refresh. Their waveform was
   written from the controller's documentation and timed on the device, but not
   judged by eye by the author.
 

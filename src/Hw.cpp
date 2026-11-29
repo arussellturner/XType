@@ -90,15 +90,17 @@ constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
 constexpr uint32_t kEpdSpiHz = 20000000;  // the controller's rated write clock
 constexpr uint32_t kBusyTimeoutMs = 3000;
 constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settle pass
-// Quick updates in a row before a settle pass is run without waiting for a
-// pause. Every update scans the whole panel, and each scan nudges the pixels
-// that are not changing a little towards grey; over a couple of hundred updates
-// with no pause (a key held down) the whole screen turns speckled. A settle
-// pass puts them back, so one is run before that can show.
-constexpr int kSettleEvery = 24;
+// Every update scans the whole panel, and each scan nudges the pixels that are
+// not changing a little towards grey; over a couple of hundred updates with no
+// pause (a key held down) the whole screen turns speckled. So every so many
+// quick updates, one of them also gives the unchanged pixels a single frame at
+// the colour they already have. Panel makers' own partial waveforms do this in
+// every update (see lut_fast_metalio in the SDK); here updates come far more
+// often, so it is done less often to keep the extra drive on the paper small.
+constexpr int kHoldEvery = 16;
 constexpr uint32_t kRailsOffAfterMs = 8000;  // pause before the rails are dropped
 
-enum class Lut : uint8_t { None, Type, Settle };
+enum class Lut : uint8_t { None, Type, TypeHold, Settle };
 
 int g_fastFrames = 0;
 // VCOM register value used by the quick updates; negative leaves the register
@@ -108,7 +110,7 @@ bool g_cleanDone = false;   // a clean-up refresh has run since power-up
 bool g_railsOn = false;     // we powered the panel's rails and have not dropped them
 Lut g_lutLoaded = Lut::None;
 bool g_settlePending = false;
-int g_quickSinceSettle = 0;
+int g_quickSinceHold = 0;
 uint32_t g_lastQuickMs = 0;
 
 void epdWrite(uint8_t command, const uint8_t* data = nullptr, size_t len = 0) {
@@ -144,6 +146,17 @@ void epdLoadLut(Lut which) {
     lut[10] = 0x80;  // black -> white: phase A at the white voltage
     lut[20] = 0x40;  // white -> black: phase A at the black voltage
     lut[50] = static_cast<uint8_t>(g_fastFrames);  // phase A length, frames
+  } else if (which == Lut::TypeHold) {
+    // The same drive for the pixels that change, split into a one-frame phase A
+    // and the rest as phase B; the pixels that do not change are held at their
+    // own colour during phase A. The update is no longer than a plain one.
+    const bool split = g_fastFrames > 1;
+    lut[0] = 0x40;                  // black stays black: phase A at the black voltage
+    lut[10] = split ? 0xA0 : 0x80;  // black -> white: phases A and B
+    lut[20] = split ? 0x50 : 0x40;  // white -> black: phases A and B
+    lut[30] = 0x80;                 // white stays white: phase A at the white voltage
+    lut[50] = 1;
+    lut[51] = static_cast<uint8_t>(split ? g_fastFrames - 1 : 0);
   } else {
     lut[0] = 0x50;   // black stays black: phases A and B at the black voltage
     lut[30] = 0xA0;  // white stays white: phases A and B at the white voltage
@@ -215,9 +228,9 @@ void epdRailsOff() {
   g_railsOn = false;
 }
 
-// Shows the window's new contents with the typing waveform.
-bool epdQuickUpdate(const uint8_t* fb, int col0, int row0, int cols, int rows) {
-  epdLoadLut(Lut::Type);
+// Shows the window's new contents with the typing waveform (Type or TypeHold).
+bool epdQuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int rows) {
+  epdLoadLut(lut);
   epdSetWindow(col0 * 8, row0, cols * 8, rows);
   epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
   const bool ok = epdActivate();
@@ -238,7 +251,7 @@ bool epdQuickUpdate(const uint8_t* fb, int col0, int row0, int cols, int rows) {
 bool epdSettle() {
   epdLoadLut(Lut::Settle);
   g_settlePending = false;
-  g_quickSinceSettle = 0;
+  g_quickSinceHold = 0;
   return epdActivate();
 }
 
@@ -248,7 +261,7 @@ void epdAfterSdkRefresh() {
   g_lutLoaded = Lut::None;
   g_railsOn = false;
   g_settlePending = false;
-  g_quickSinceSettle = 0;
+  g_quickSinceHold = 0;
 }
 
 // Reads a controller register. The controller answers on its data line (our
@@ -454,7 +467,9 @@ void show(Refresh mode) {
   const uint32_t windowBytes = static_cast<uint32_t>(cols) * static_cast<uint32_t>(rows);
   ++g_fastCount;
   if (quick) {
-    if (!epdQuickUpdate(fb, dirty.c0, dirty.r0, cols, rows)) {
+    const bool hold = ++g_quickSinceHold >= kHoldEvery;
+    if (hold) g_quickSinceHold = 0;
+    if (!epdQuickUpdate(hold ? Lut::TypeHold : Lut::Type, fb, dirty.c0, dirty.r0, cols, rows)) {
       // The panel did not answer in time: fall back to a full clean refresh so
       // the screen and the controller's memories are known to agree again.
       Serial.println("[epd] quick update timed out; cleaning");
@@ -464,13 +479,9 @@ void show(Refresh mode) {
       return;
     }
     g_settlePending = true;
-    const uint32_t quickMs = millis() - start;
-    const bool settle = ++g_quickSinceSettle >= kSettleEvery;
-    if (settle) epdSettle();
     g_lastQuickMs = millis();
-    Serial.printf("[epd] quick %u ms (%u bytes)%s\n", static_cast<unsigned>(quickMs),
-                  static_cast<unsigned>(windowBytes), settle ? " + settle" : "");
-    if (settle) Serial.printf("[epd] settle %u ms\n", static_cast<unsigned>(millis() - start - quickMs));
+    Serial.printf("[epd] quick %u ms (%u bytes)%s\n", static_cast<unsigned>(millis() - start),
+                  static_cast<unsigned>(windowBytes), hold ? " hold" : "");
     return;
   }
   // Panel's own waveform, through the SDK; small changes as a window.
