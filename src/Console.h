@@ -10,6 +10,10 @@
 //   xt screen                               dump the framebuffer (base64 between SCREEN and END)
 //   xt sdtest <cycles>                      SD card write/verify self-test
 //   xt lut <frames>                         quick-refresh length for this session (0 = panel default)
+//   xt epd                                  the display controller's status and factory settings
+//   xt replay <keys> <gap ms>               type by itself after 3 s (a letter and Backspace in turn)
+//   xt replaystat                           how late the replayed keys reached the app
+//   xt txwait <ms>                          how long log lines wait for the port (0 = never, the default)
 //
 // Anyone who can reach the USB port can already read and rewrite the whole
 // flash, so the console grants nothing new.

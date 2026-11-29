@@ -98,7 +98,13 @@ constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settl
 // every update (see lut_fast_metalio in the SDK); here updates come far more
 // often, so it is done less often to keep the extra drive on the paper small.
 constexpr int kHoldEvery = 16;
-constexpr uint32_t kRailsOffAfterMs = 8000;  // pause before the rails are dropped
+// Pause before the rails are dropped. While they are up the panel's common
+// electrode is held at its bias, and pixels that nothing is scanning drift
+// towards grey, faster in bright light (what CrossPoint calls sunlight fading,
+// and cures by powering down after every refresh). So they stay up only long
+// enough to cover the gaps in steady typing; the price is about 85 ms on the
+// first keystroke after a longer pause.
+constexpr uint32_t kRailsOffAfterMs = 2000;
 
 enum class Lut : uint8_t { None, Type, TypeHold, Settle };
 
@@ -421,6 +427,13 @@ void buttonTask(void*) {
 
 bool begin() {
   Serial.begin(115200);
+  // Log output must never hold the app up. The default is to wait for room in
+  // the USB serial buffer: with the X4 plugged into a computer that is not
+  // reading the port (charging from a laptop), the buffer fills and every
+  // further log line then blocks for two seconds (20 tries of 100 ms). With no
+  // wait, a line that does not fit is dropped instead. The console switches the
+  // wait back on while it answers a command (Console.cpp).
+  Serial.setTxTimeoutMs(0);
 
   // X4 production batches use different panel controllers; identify this one
   // before SPI takes over the display pins.

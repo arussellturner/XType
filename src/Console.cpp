@@ -27,6 +27,28 @@ KeyEvent g_queue[kQueueLen];
 int g_head = 0;
 int g_tail = 0;
 
+// How long a log line may wait for room in the USB serial buffer. 0 (the
+// default, see hw::begin) never waits. "xt txwait <ms>" changes it, to
+// reproduce what waiting costs when nobody reads the port.
+uint32_t g_logWaitMs = 0;
+// A reply to a command is worth waiting for: whoever sent it is reading.
+constexpr uint32_t kReplyWaitMs = 100;
+
+// "xt replay": types by itself, so the port can be closed while it runs. It
+// alternates a letter and Backspace (leaving the text as it was) and records
+// how late each key was handed to the app, which is how long the app was held
+// up by something else.
+struct Replay {
+  int left = 0;
+  int total = 0;
+  uint32_t gapMs = 0;
+  uint32_t nextMs = 0;
+  uint32_t maxLateMs = 0;
+  uint32_t sumLateMs = 0;
+  uint32_t startedMs = 0;
+  uint32_t finishedMs = 0;
+} g_replay;
+
 bool push(const KeyEvent& ev) {
   const int next = (g_head + 1) % kQueueLen;
   if (next == g_tail) return false;
@@ -155,6 +177,28 @@ void run(char* line) {
   } else if (strncmp(cmd, "lut ", 4) == 0) {
     hw::setFastFrames(atoi(cmd + 4));
     Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strncmp(cmd, "txwait ", 7) == 0) {
+    g_logWaitMs = static_cast<uint32_t>(strtoul(cmd + 7, nullptr, 0));
+    Serial.printf("OK log lines wait up to %u ms for the port (not saved)\n", static_cast<unsigned>(g_logWaitMs));
+  } else if (strncmp(cmd, "replay ", 7) == 0) {
+    int keys = 0;
+    int gap = 0;
+    if (sscanf(cmd + 7, "%d %d", &keys, &gap) != 2 || keys < 2 || keys > 2000 || gap < 20 || gap > 5000) {
+      Serial.println("ERR usage: xt replay <keys 2..2000> <gap ms 20..5000>");
+    } else {
+      g_replay = Replay{};
+      g_replay.left = g_replay.total = keys & ~1;  // pairs, so the text ends as it began
+      g_replay.gapMs = static_cast<uint32_t>(gap);
+      g_replay.nextMs = millis() + 3000;  // time to close the port
+      Serial.printf("OK replay of %d keys starts in 3 s\n", g_replay.total);
+    }
+  } else if (strcmp(cmd, "replaystat") == 0) {
+    const int done = g_replay.total - g_replay.left;
+    Serial.printf("OK replay keys=%d of %d max_late=%u ms mean_late=%u ms took=%u ms (ideal %u ms)\n", done,
+                  g_replay.total, static_cast<unsigned>(g_replay.maxLateMs),
+                  static_cast<unsigned>(done ? g_replay.sumLateMs / done : 0),
+                  static_cast<unsigned>(g_replay.finishedMs - g_replay.startedMs),
+                  static_cast<unsigned>(done > 1 ? (done - 1) * g_replay.gapMs : 0));
   } else if (strcmp(cmd, "epd") == 0) {
     hw::printPanelRegisters();
   } else if (strncmp(cmd, "vcom ", 5) == 0) {
@@ -183,7 +227,10 @@ bool poll(KeyEvent& ev) {
         Serial.println("ERR line too long");
       } else if (g_len > 0) {
         g_line[g_len] = '\0';
+        Serial.setTxTimeoutMs(kReplyWaitMs);
         run(g_line);
+        Serial.flush();
+        Serial.setTxTimeoutMs(g_logWaitMs);
       }
       g_len = 0;
       g_overlong = false;
@@ -193,7 +240,26 @@ bool poll(KeyEvent& ev) {
       g_overlong = true;  // discard the whole line rather than run a truncated command
     }
   }
-  if (g_tail == g_head) return false;
+  if (g_tail == g_head) {
+    if (g_replay.left <= 0) return false;
+    const uint32_t now = millis();
+    if (static_cast<int32_t>(now - g_replay.nextMs) < 0) return false;
+    const uint32_t late = now - g_replay.nextMs;
+    if (g_replay.left == g_replay.total) g_replay.startedMs = now;
+    if (late > g_replay.maxLateMs) g_replay.maxLateMs = late;
+    g_replay.sumLateMs += late;
+    ev = KeyEvent{};
+    if (g_replay.left % 2 == 0) {
+      ev.key = Key::Char;
+      ev.ch = 'x';
+    } else {
+      ev.key = Key::Backspace;
+    }
+    --g_replay.left;
+    g_replay.finishedMs = now;
+    g_replay.nextMs = now + g_replay.gapMs;  // from now, not from when it was due: lateness is not carried over
+    return true;
+  }
   ev = g_queue[g_tail];
   g_tail = (g_tail + 1) % kQueueLen;
   return true;

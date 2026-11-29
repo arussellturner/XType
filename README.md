@@ -171,8 +171,10 @@ partial waveform (`lut_fast_metalio` in the FreeInk SDK), which does it on
 every update.
 
 Ghosting still builds up faster than in Crisp: a quick press of the power
-button (or Ctrl+L in a note) clears it. The first keystroke after a pause of
-more than about 8 seconds takes about 90 ms longer while the panel powers up.
+button (or Ctrl+L in a note) clears it. The panel's power is dropped two
+seconds after the last update, because a powered panel that is not being
+updated fades towards grey, faster in bright light; the first keystroke after
+such a pause takes about 90 ms longer while it powers up again.
 
 ### Saving
 
@@ -249,8 +251,15 @@ testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 `xt key` inject input, `xt screen` dumps the display contents, `xt sdtest N`
 runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
-for the quick screen updates, and `xt epd` reads the display controller's
-status and factory settings.
+for the quick screen updates, `xt epd` reads the display controller's status
+and factory settings, and `xt replay` / `xt replaystat` measure how promptly
+keys reach the app.
+
+Log lines are never waited for: if nothing is reading the USB port they are
+dropped. (Waiting for room in the port's buffer, which is the Arduino default,
+froze the app for two seconds at every log line whenever the X4 was plugged
+into a computer with no program reading the port. `xt txwait 100` brings that
+back for testing, and `xt replay` types by itself so the port can be closed.)
 
 `scripts/flash_app.sh` reads the device's partition table first and refuses to
 write unless it finds Launcher-X4's layout or XType's own; it only writes the
