@@ -400,4 +400,85 @@ void drawQr(Canvas& c, const char* title, const char* body, const char* code, in
   }
 }
 
+namespace {
+// A filled rectangle with quarter-circle corners of radius r.
+void fillRounded(Canvas& c, int x, int y, int w, int h, int r, bool black) {
+  c.fillRect(x, y, w, h, black);
+  for (int dy = 0; dy < r; ++dy) {
+    for (int dx = 0; dx < r; ++dx) {
+      // Outside the circle centred r in from the corner (pixel centres, doubled to stay in integers).
+      const int ex = 2 * (r - dx) - 1;
+      const int ey = 2 * (r - dy) - 1;
+      if (ex * ex + ey * ey <= 4 * r * r) continue;
+      c.pixel(x + dx, y + dy, !black);
+      c.pixel(x + w - 1 - dx, y + dy, !black);
+      c.pixel(x + dx, y + h - 1 - dy, !black);
+      c.pixel(x + w - 1 - dx, y + h - 1 - dy, !black);
+    }
+  }
+}
+
+// Text with extra space between its letters; returns its width. Draws nothing when c is null.
+int drawSpaced(Canvas* c, const Font& f, int x, int baseline, const char* text, int extra, bool black) {
+  const int start = x;
+  for (const char* p = text; *p; ++p) {
+    if (c) c->drawGlyph(f, x, baseline, static_cast<unsigned char>(*p), black);
+    x += f.advance(static_cast<unsigned char>(*p)) + extra;
+  }
+  return x - start - (*text ? extra : 0);
+}
+}  // namespace
+
+void drawSleepScreen(Canvas& c, const char* warning) {
+  const int w = c.width();
+  const int h = c.height();
+  const bool tall = h > w;
+  const bool white = false;  // the `black` argument of the drawing calls
+  c.fillRect(0, 0, w, h);
+  c.drawRect(12, 12, w - 24, h - 24, white);
+  c.drawRect(13, 13, w - 26, h - 26, white);
+
+  // The mark: X, black in a white block, then "Type" and a text cursor.
+  const Font& logo = kFont_logo;
+  const Glyph& gx = logo.glyph('X');
+  const int cap = gx.top;  // height of a capital
+  const int pad = 14;
+  const int block = cap + 2 * pad;
+  const int gap = 10;
+  const int typeW = logo.textWidth("Type");
+  const int cursorGap = 8;
+  const int cursorW = 9;
+  const int x = (w - (block + gap + typeW + cursorGap + cursorW)) / 2;
+  const int base = h * (tall ? 40 : 44) / 100;
+  fillRounded(c, x, base - cap - pad, block, block, 10, white);
+  c.drawGlyph(logo, x + (block - gx.width) / 2 - gx.left, base, 'X', true);
+  c.drawText(logo, x + block + gap, base, "Type", white);
+  c.fillRect(x + block + gap + typeW + cursorGap, base - cap - pad, cursorW, block, white);
+
+  // A page of writing under it, the last line stopped short.
+  static const int kLines[] = {100, 93, 100, 80, 100, 42};
+  const int lines = tall ? 6 : 3;
+  const int lineW = 320;
+  int y = base + pad + (tall ? 64 : 38);
+  for (int i = 0; i < lines; ++i) {
+    const int pct = i == lines - 1 ? 42 : kLines[i];
+    c.fillRect((w - lineW) / 2, y, lineW * pct / 100, 2, white);
+    y += 24;
+  }
+
+  const Font& f = smallFont();
+  static const char kTag[] = "WRITE. NOTHING ELSE.";
+  const int tagW = drawSpaced(nullptr, f, 0, 0, kTag, 6, white);
+  drawSpaced(&c, f, (w - tagW) / 2, y + (tall ? 30 : 14) + f.ascent, kTag, 6, white);
+
+  static const char kHint[] = "Hold the power button to wake";
+  const int hintBase = h - (tall ? 70 : 44) + f.ascent;
+  c.drawText(f, (w - f.textWidth(kHint)) / 2, hintBase, kHint, white);
+  if (warning && *warning) {
+    const Font& bold = face(Face::Bold, 0);
+    const int ww = bold.textWidth(warning);
+    c.drawTextEllipsis(bold, ww < w - 48 ? (w - ww) / 2 : 24, hintBase - f.lineHeight - 8, warning, w - 48, white);
+  }
+}
+
 }  // namespace xcore::ui

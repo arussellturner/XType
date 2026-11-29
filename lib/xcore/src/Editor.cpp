@@ -40,6 +40,7 @@ void Editor::setLayout(const Font* font, int width, int rows) {
   rows_ = rows < 1 ? 1 : rows;
   preferredX_ = -1;
   snapTop();  // line breaks moved, so the old top may no longer start a line
+  realign_ = true;
 }
 
 void Editor::setLiveLayout(int sizeIndex, int width, int height) {
@@ -51,6 +52,7 @@ void Editor::setLiveLayout(int sizeIndex, int width, int height) {
   rows_ = height / lineAdvance() < 1 ? 1 : height / lineAdvance();
   preferredX_ = -1;
   snapTop();
+  realign_ = true;
 }
 
 void Editor::snapTop() {
@@ -73,6 +75,9 @@ void Editor::reset(size_t cursor) {
     --cursor_;
   }
   top_ = 0;
+  halfPage_ = 0;
+  wantHalfPage_ = -1;
+  realign_ = true;
   preferredX_ = -1;
   parser_.reset();  // the text is new
   ensureVisible();
@@ -216,8 +221,11 @@ void Editor::afterEdit() {
   preferredX_ = -1;
   parser_.fenceEdited();
   // An edit can pull a word up onto the line above the top of the screen, so
-  // the stored top may no longer begin a line.
+  // the stored top may no longer begin a line. If so, the lines above the view
+  // are no longer a whole number of half pages either.
+  const size_t before = top_;
   snapTop();
+  if (top_ != before) realign_ = true;
 }
 
 bool Editor::insert(const char* text, size_t len) {
@@ -297,8 +305,15 @@ void Editor::moveVertical(int lines) {
 
 void Editor::up() { moveVertical(-1); }
 void Editor::down() { moveVertical(1); }
-void Editor::pageUp() { moveVertical(-(rows_ > 1 ? rows_ - 1 : 1)); }
-void Editor::pageDown() { moveVertical(rows_ > 1 ? rows_ - 1 : 1); }
+void Editor::pageUp() {
+  moveVertical(-(rows_ / 2 > 0 ? rows_ / 2 : 1));
+  if (halfPage_ > 0) wantHalfPage_ = halfPage_ - 1;
+}
+
+void Editor::pageDown() {
+  moveVertical(rows_ / 2 > 0 ? rows_ / 2 : 1);
+  wantHalfPage_ = halfPage_ + 1;
+}
 
 void Editor::lineStart() {
   cursor_ = live_ ? liveLineContaining(cursor_, paraStart(cursor_)).start : lineContaining(cursor_).start;
@@ -330,35 +345,44 @@ void Editor::docEnd() {
 bool Editor::ensureVisible() {
   if (live_) return liveEnsureVisible();
   const Line target = lineContaining(cursor_);
-  if (target.start >= top_) {
+  const int want = wantHalfPage_;
+  wantHalfPage_ = -1;
+  if (!realign_ && want < 0 && target.start >= top_) {
     Line line = lineAt(top_);
-    bool more = true;
-    for (int row = 0; row < rows_ && more; ++row) {
+    for (int row = 0; row < rows_; ++row) {
       if (line.start == target.start) return false;  // already on screen
-      more = nextLine(line);
+      if (!nextLine(line)) break;
     }
-    Line t = target;
-    if (more && line.start == target.start) {
-      // The cursor moved one line past the bottom (typing, or Down): restart
-      // with one line of context above it, so a whole screenful of typing
-      // follows before the next scroll.
-      if (rows_ > 2) prevLine(t);
-    } else {
-      // A jump (opening a note at its saved position, a new font size, Ctrl+End):
-      // show the text leading up to the cursor, with room below to keep writing.
-      for (int back = rows_ * 2 / 3; back > 0 && prevLine(t); --back) {
-      }
-    }
-    top_ = t.start;
-    return true;
   }
-  // Above the screen: show the cursor line near the bottom, with the lines that
-  // precede it filling the screen.
-  Line t = target;
-  for (int back = rows_ > 2 ? rows_ - 2 : 0; back > 0 && prevLine(t); --back) {
+  // The view has to move. It goes to a half-page boundary, counted in lines from
+  // the start of the note, so this walks the note from its start: fine for the
+  // rare move, too slow to do at every keystroke, which is why the check above
+  // looks no further than the screen.
+  const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+  long index = 0;  // the cursor's line, counted from the start of the note
+  for (Line line = lineAt(0); line.start != target.start; ++index) {
+    if (!nextLine(line)) break;
   }
-  top_ = t.start;
-  return true;
+  long k;
+  if (want >= 0 && want * half <= index && index < want * half + rows_) {
+    k = want;  // Page Up/Down, and the cursor is on the page asked for
+  } else if (!realign_ && target.start < top_) {
+    k = index / half;  // moved up off the screen: the nearest view above
+  } else {
+    // Moved down off the screen, or arrived from elsewhere: the first view that
+    // shows the cursor, which leaves it in the lower half with the text that
+    // leads up to it above.
+    k = index < rows_ ? 0 : (index - rows_ + half) / half;
+  }
+  realign_ = false;
+  Line line = lineAt(0);
+  for (long i = 0; i < k * half; ++i) {
+    if (!nextLine(line)) break;
+  }
+  const bool moved = line.start != top_;
+  top_ = line.start;
+  halfPage_ = static_cast<int>(k);
+  return moved;
 }
 
 bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
@@ -543,49 +567,64 @@ void Editor::liveMoveVertical(int lines) {
 bool Editor::liveEnsureVisible() {
   const size_t rp = paraStart(cursor_);
   const VLine target = liveLineContaining(cursor_, rp);
-  const int bodyLine = lineAdvance();
-  VLine t = target;
-  if (target.start >= top_) {
+  const int want = wantHalfPage_;
+  wantHalfPage_ = -1;
+  if (!realign_ && want < 0 && target.start >= top_) {
     VLine line = liveLineContaining(top_, rp);
     int y = 0;
-    bool more = true;
-    while (more) {
+    for (;;) {
       if (y > 0 && y + line.height > height_) break;  // `line` is the first that does not fit
       if (line.start == target.start) return false;   // already on screen
       y += line.height;
-      more = liveNext(line, rp);
+      if (!liveNext(line, rp)) break;
     }
-    if (more && line.start == target.start) {
-      // The cursor moved one line past the bottom (typing, or Down): restart
-      // with one line of context above it, so a whole screenful of typing
-      // follows before the next scroll.
-      VLine above = target;
-      if (livePrev(above, rp) && above.height + target.height + bodyLine <= height_) t = above;
-    } else {
-      // A jump (opening a note at its saved position, a new font size, Ctrl+End):
-      // show the text leading up to the cursor, with room below to keep writing.
-      int used = target.height;
-      for (;;) {
-        VLine above = t;
-        if (!livePrev(above, rp) || used + above.height > height_ * 2 / 3) break;
-        used += above.height;
-        t = above;
-      }
+  }
+  // The view has to move: as in the plain layout, to a half-page boundary
+  // measured from the start of the note. Here a half page is half the height of
+  // the text area, and the view starts with the first line at or below it.
+  const long half = height_ / 2 > 0 ? height_ / 2 : 1;
+  long cursorY = 0;  // top of the cursor's line, from the start of the note
+  for (VLine line = liveFirst(0, rp == 0); line.start != target.start;) {
+    cursorY += line.height;
+    if (!liveNext(line, rp)) break;
+  }
+  // The view for half page k; false if the cursor's line is not wholly in it.
+  size_t start = 0;
+  auto holds = [&](long k) {
+    VLine line = liveFirst(0, rp == 0);
+    long y = 0;
+    while (y < k * half) {
+      const long h = line.height;
+      if (!liveNext(line, rp)) return false;  // the note ends before half page k begins
+      y += h;
     }
-    top_ = t.start;
-    return true;
+    start = line.start;
+    return y <= cursorY && cursorY + target.height <= y + height_;
+  };
+  long k = -1;
+  if (want >= 0 && holds(want)) {
+    k = want;  // Page Up/Down, and the cursor is on the page asked for
+  } else if (!realign_ && target.start < top_) {
+    k = cursorY / half;  // moved up off the screen: the nearest view above
+    if (!holds(k)) k = -1;
+  } else {
+    // Moved down off the screen, or arrived from elsewhere: the first view that
+    // shows the cursor.
+    const long first = cursorY + target.height <= height_ ? 0 : (cursorY + target.height - height_ + half - 1) / half;
+    for (k = first; k <= cursorY / half && !holds(k); ++k) {
+    }
+    if (k > cursorY / half) k = -1;
   }
-  // Above the screen: show the cursor line near the bottom, with the lines that
-  // precede it filling the screen.
-  int used = target.height;
-  for (;;) {
-    VLine above = t;
-    if (!livePrev(above, rp) || used + above.height > height_ - 2 * bodyLine) break;
-    used += above.height;
-    t = above;
+  realign_ = false;
+  if (k < 0) {
+    // A line taller than the space left for it: start the view at the line itself.
+    k = (cursorY + half / 2) / half;
+    start = target.start;
   }
-  top_ = t.start;
-  return true;
+  const bool moved = start != top_;
+  top_ = start;
+  halfPage_ = static_cast<int>(k);
+  return moved;
 }
 
 void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool showCursor) const {
@@ -633,42 +672,6 @@ bool Editor::liveDraw(Canvas& canvas, int x0, int y0, bool showCursor) {
     if (!liveNext(line, rp)) break;
   }
   return scrolled;
-}
-
-Editor::PageInfo Editor::pageInfo() const {
-  PageInfo info;
-  if (live_) {
-    // Lines differ in height, so a page is a screen's height of them.
-    const long screen = height_ > 0 ? height_ : 1;
-    const size_t rp = paraStart(cursor_);
-    VLine line = liveFirst(0, rp == 0);
-    long y = 0;
-    long cursorBottom = 0;
-    for (;;) {
-      y += line.height;
-      if (cursor_ >= line.start && (line.tail ? cursor_ <= line.end : cursor_ < line.end)) cursorBottom = y;
-      if (!liveNext(line, rp)) break;
-    }
-    info.pages = static_cast<int>((y + screen - 1) / screen);
-    info.page = static_cast<int>((cursorBottom + screen - 1) / screen);
-  } else {
-    Line line = lineAt(0);
-    long count = 0;
-    long cursorLine = 0;
-    for (;;) {
-      if (cursor_ >= line.start && ((line.hard || line.last) ? cursor_ <= line.end : cursor_ < line.end)) {
-        cursorLine = count;
-      }
-      ++count;
-      if (!nextLine(line)) break;
-    }
-    info.pages = static_cast<int>((count + rows_ - 1) / rows_);
-    info.page = static_cast<int>(cursorLine / rows_) + 1;
-  }
-  if (info.pages < 1) info.pages = 1;
-  if (info.page < 1) info.page = 1;
-  if (info.page > info.pages) info.page = info.pages;
-  return info;
 }
 
 size_t Editor::wordCount() const {

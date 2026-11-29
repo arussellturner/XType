@@ -9,7 +9,8 @@ mkdir -p "$OUT" "$DEST"
 
 CXX="${CXX:-clang++}"
 FONT_OBJ="$OUT/fonts.o"
-if [ ! -f "$FONT_OBJ" ]; then
+NEWEST_FONT="$(ls -t "$ROOT"/lib/xcore/src/fonts/*.cpp | head -1)"
+if [ ! -f "$FONT_OBJ" ] || [ "$NEWEST_FONT" -nt "$FONT_OBJ" ]; then
   cat "$ROOT"/lib/xcore/src/fonts/*.cpp > "$OUT/fonts_all.cpp"
   $CXX -std=c++20 -O1 -I"$ROOT/lib/xcore/include" -c "$OUT/fonts_all.cpp" -o "$FONT_OBJ"
 fi

@@ -9,6 +9,7 @@
 #include "Hw.h"
 #include "Keyboard.h"
 #include "Storage.h"
+#include "xcore/Ui.h"
 
 namespace console {
 
@@ -200,6 +201,13 @@ void run(char* line) {
                   static_cast<unsigned>(done ? g_replay.sumLateMs / done : 0),
                   static_cast<unsigned>(g_replay.finishedMs - g_replay.startedMs),
                   static_cast<unsigned>(done > 1 ? (done - 1) * g_replay.gapMs : 0));
+  } else if (strcmp(cmd, "splash") == 0) {
+    // Shows the sleep screen without sleeping, to look at it. The next key
+    // pressed in the app redraws what was there.
+    hw::canvas().clear();
+    xcore::ui::drawSleepScreen(hw::canvas());
+    hw::show(hw::Refresh::Clean);
+    Serial.println("OK sleep screen shown");
   } else if (strcmp(cmd, "kb") == 0) {
     // Asks the keyboard for its key report now and says how the guard on
     // auto-repeat has fared. (It can only be asked after a key has been typed

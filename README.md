@@ -86,7 +86,11 @@ cycles portrait, landscape and their flipped versions.
 
 - **Quick press**, on any screen: redraws the screen with a clean-up refresh,
   clearing ghosting.
-- **Hold** (about 0.7 s): saves and goes to sleep. Press it again to wake.
+- **Hold** (about 0.7 s): saves and goes to sleep, showing the XType mark.
+- **Asleep, hold** (a little under a second): wakes. A short press, or a knock
+  in a bag, does nothing: the device goes straight back to sleep with the
+  screen untouched. (When XType runs under Launcher, Launcher wakes first and
+  a short press is enough.)
 
 ### In a note
 
@@ -101,7 +105,7 @@ cycles portrait, landscape and their flipped versions.
 | Arrows, Home, End, Page Up/Down | Move |
 | Ctrl+Left/Right, Ctrl+Backspace | Move / delete by word (Alt works too) |
 | Ctrl+Home / Ctrl+End | Start / end of the note |
-| Side and Left/Right buttons | Page up / down |
+| Side and Left/Right buttons | Half a page up / down |
 
 The Command key on Mac-style keyboards works as Ctrl. Held keys repeat.
 
@@ -113,9 +117,14 @@ whether it is still there, and stops repeating when it has not answered for
 about half a second.
 
 The bar at the top of a note shows, from the right: the battery level, the
-view (the Markdown mark for plain, **Aa** for rendered), and where the cursor
-is in the note, counted in screenfuls: `2 of 7`. In a long note that count is
-brought up to date when you pause, not at every keystroke.
+view (the Markdown mark for plain, **Aa** for rendered), and the page.
+
+The text moves half a page at a time. When typing runs off the bottom of the
+screen, the lower half of the page moves to the top and you carry on in the
+middle, so the last half page stays in view; the bar then reads `Page 1-1/2`,
+then `Page 2`, `Page 2-1/2`, and so on. Moving up off the top does the same in
+the other direction, and Page Up / Page Down and the page buttons move half a
+page too.
 
 ### Plain and rendered
 
@@ -228,6 +237,9 @@ note at the cursor.
 - How far the clock drifts between syncs.
 - Holding the physical power button to sleep, and holding the physical OK
   button for note settings (both were triggered over the USB console only).
+- Waking by a long press. Nothing but the button can wake the device, so this
+  could not be run from the console at all. In case the button should read
+  wrongly, the fourth press in a row wakes the device however short it is.
 - Installing through Launcher's SD menu (development used USB; the result is the
   same image in the same slot).
 - How rendered editing looks and feels on the panel. Its layout, cursor and

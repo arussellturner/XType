@@ -72,6 +72,7 @@ bool backPressed() {
 // --- Startup ---------------------------------------------------------------------
 
 void App::begin() {
+  hw::confirmWake();  // back to sleep, without returning, unless the power button is being held
   const bool sd = hw::begin();
   lastInputMs_ = millis();
   logHeap("after hw::begin");
@@ -418,14 +419,6 @@ void App::editNote() {
   bool wasFailed = saveFailed_;
   bool fullWarned = false;
   bool forceClean = false;
-  // "2 of 7" in the status bar. Working it out lays the whole note out, so for
-  // a long note it waits for a pause in the typing rather than being redone at
-  // every keystroke; a short one is cheap enough to keep exact.
-  constexpr size_t kPageEagerBytes = 6000;
-  constexpr uint32_t kPageIdleMs = 300;
-  xcore::Editor::PageInfo pageInfo = editor_.pageInfo();
-  bool pageStale = false;
-
   for (;;) {
     bool leave = false;
     bool toggleView = false;
@@ -520,7 +513,6 @@ void App::editNote() {
           break;
       }
       if (edited) lastEditMs_ = millis();
-      pageStale = true;  // the text, the cursor or the layout may have changed
       if (full && !fullWarned) {
         // Tell the user once; typing into a full note is otherwise silently ignored.
         fullWarned = true;
@@ -562,30 +554,25 @@ void App::editNote() {
 
     // Status-bar changes that happen without a keystroke.
     if (keyboard::connected() != wasConnected || keyboard::capsLock() != wasCaps || saveFailed_ != wasFailed) dirty = true;
-    if (toggleView || settings) pageStale = true;
-    if (pageStale && (buf_.size() <= kPageEagerBytes || millis() - lastInputMs_ >= kPageIdleMs)) {
-      pageStale = false;
-      const xcore::Editor::PageInfo now = editor_.pageInfo();
-      if (now.page != pageInfo.page || now.pages != pageInfo.pages) {
-        pageInfo = now;
-        dirty = true;
-      }
-    }
 
     if (dirty) {
       wasConnected = keyboard::connected();
       wasCaps = keyboard::capsLock();
       wasFailed = saveFailed_;
       c.clear();
-      // No word count here: it would change the status bar on every word and
-      // turn each small typing update into a large one. The menu shows it.
-      char page[24];
-      snprintf(page, sizeof(page), "%d of %d", pageInfo.page, pageInfo.pages);
-      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown, page);
       const ui::TextArea area = ui::textArea(c);
       const uint32_t drawStart = millis();
       const bool scrolled = editor_.draw(c, area.x, area.y);
       if (millis() - drawStart > 25) Serial.printf("[edit] draw %u ms\n", static_cast<unsigned>(millis() - drawStart));
+      // The status bar after the text: drawing the text is what settles which
+      // half page the view is on. No word count here: it would change the bar
+      // on every word and turn each small typing update into a large one; the
+      // page number changes only when the whole screen does. The menu shows the
+      // word count.
+      char page[24];
+      const int halfPage = editor_.halfPage();
+      snprintf(page, sizeof(page), "Page %d%s", halfPage / 2 + 1, halfPage % 2 ? "-1/2" : "");
+      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown, page);
       hw::show(forceClean ? hw::Refresh::Clean : forcePage || scrolled ? hw::Refresh::Page : hw::Refresh::Fast);
       forcePage = false;
       forceClean = false;
@@ -1258,23 +1245,7 @@ void App::sleep(bool userRequested) {
   rememberPosition();
   xcore::Canvas& c = hw::canvas();
   c.clear();
-  const xcore::Font& big = xcore::face(xcore::Face::Bold, 4);
-  const xcore::Font& f = ui::uiFont();
-  int y = c.height() / 3;
-  c.drawText(big, (c.width() - big.textWidth("XType")) / 2, y, "XType");
-  y += 30;
-  const char* line = "Asleep. Press the power button to wake.";  // Launcher shows first, then XType resumes
-  c.drawText(f, (c.width() - f.textWidth(line)) / 2, y + f.ascent, line);
-  y += f.lineHeight + 12;
-  if (!noteName_.empty()) {
-    const int w = f.textWidth(noteName_.c_str());
-    c.drawTextEllipsis(f, w < c.width() - 40 ? (c.width() - w) / 2 : 20, y + f.ascent, noteName_.c_str(), c.width() - 40);
-    y += f.lineHeight + 12;
-  }
-  if (!saved) {
-    const char* warn = "WARNING: the last changes could not be saved.";
-    c.drawText(f, (c.width() - f.textWidth(warn)) / 2, y + f.ascent, warn);
-  }
+  ui::drawSleepScreen(c, saved ? nullptr : "The last changes could not be saved.");
   hw::show(hw::Refresh::Clean);
   storage::clockCheckpoint();
   for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);

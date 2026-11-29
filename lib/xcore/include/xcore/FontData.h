@@ -66,6 +66,7 @@ extern const Font kFont_mono_24;
 extern const Font kFont_mono_28;
 extern const Font kFont_mono_33;
 extern const Font kFont_mono_39;
+extern const Font kFont_logo;
 inline constexpr int kNumFamilies = 2;
 inline const char* const kFamilyNames[kNumFamilies] = {"Serif", "Sans"};
 // [family][face][size]; faces in the order of xcore::Face.

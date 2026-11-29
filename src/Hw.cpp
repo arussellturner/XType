@@ -425,6 +425,42 @@ void buttonTask(void*) {
 
 }  // namespace
 
+namespace {
+// Presses refused in a row; kept in the memory that stays powered in deep sleep.
+RTC_DATA_ATTR uint8_t g_wakeRefusals = 0;
+constexpr uint32_t kWakeHoldMs = 500;      // on top of the ~0.3 s the chip takes to get here
+constexpr uint8_t kMaxWakeRefusals = 3;
+}  // namespace
+
+void confirmWake() {
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
+    g_wakeRefusals = 0;  // switched on, restarted or flashed: not a wake by the button
+    return;
+  }
+  const int8_t pin = BoardConfig::ACTIVE.input.power;
+  if (pin < 0) return;
+  // A way out if the button should ever read as let go while it is held: after
+  // three refusals running, the next press wakes the device whatever it reads.
+  if (g_wakeRefusals >= kMaxWakeRefusals) {
+    g_wakeRefusals = 0;
+    return;
+  }
+  const bool activeHigh = BoardConfig::ACTIVE.input.powerActiveHigh;
+  pinMode(pin, activeHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+  const int pressed = activeHigh ? HIGH : LOW;
+  const uint32_t start = millis();
+  int released = 0;
+  while (millis() - start < kWakeHoldMs) {
+    released = digitalRead(pin) == pressed ? 0 : released + 1;
+    if (released >= 3) {  // three readings 5 ms apart: let go, not a contact bouncing
+      ++g_wakeRefusals;
+      freeink::PowerManager::deepSleepUntilPowerButton();
+    }
+    delay(5);
+  }
+  g_wakeRefusals = 0;
+}
+
 bool begin() {
   Serial.begin(115200);
   // Log output must never hold the app up. The default is to wait for room in

@@ -12,6 +12,7 @@
 //   xt lut <frames>                         quick-refresh length for this session (0 = panel default)
 //   xt epd                                  the display controller's status and factory settings
 //   xt kb                                   ask the keyboard for its key report; the auto-repeat guard's counters
+//   xt splash                               show the sleep screen without sleeping
 //   xt replay <keys> <gap ms>               type by itself after 3 s (a letter and Backspace in turn)
 //   xt replaystat                           how late the replayed keys reached the app
 //   xt txwait <ms>                          how long log lines wait for the port (0 = never, the default)

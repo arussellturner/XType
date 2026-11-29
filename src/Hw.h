@@ -48,6 +48,12 @@ int batteryPercent();
 uint32_t freeHeap();
 uint32_t largestFreeBlock();
 
+// Call first thing at start-up, before begin(). Waking from sleep takes a long
+// press: if the power button woke the device and is let go within half a second
+// of the firmware starting, the device goes straight back to sleep, with the
+// sleep screen untouched. Returns only if the device is to start.
+void confirmWake();
+
 // Puts the panel and the chip to sleep until the power button is pressed.
 // The caller draws the sleep screen first. Does not return.
 [[noreturn]] void deepSleep();

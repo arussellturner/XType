@@ -111,13 +111,12 @@ int main(int argc, char** argv) {
       ed.setLayout(&f, area.width, ui::editorRows(c, f));
       ed.reset(buf.size());
       c.clear();
+      ed.draw(c, area.x, area.y);
       {
         char page[24];
-        const Editor::PageInfo pi = ed.pageInfo();
-        std::snprintf(page, sizeof(page), "%d of %d", pi.page, pi.pages);
+        std::snprintf(page, sizeof(page), "Page %d%s", ed.halfPage() / 2 + 1, ed.halfPage() % 2 ? "-1/2" : "");
         ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Markdown, nullptr, page);
       }
-      ed.draw(c, area.x, area.y);
       save(c, out + "/editor" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + ".pbm");
 
       if (size == 2) {
@@ -140,12 +139,11 @@ int main(int argc, char** argv) {
           live.setLiveLayout(size, area.width, area.height);
           live.reset(spot.cursor);
           c.clear();
+          live.draw(c, area.x, area.y);
           char page[24];
-          const Editor::PageInfo pi = live.pageInfo();
-          std::snprintf(page, sizeof(page), "%d of %d", pi.page, pi.pages);
+          std::snprintf(page, sizeof(page), "Page %d%s", live.halfPage() / 2 + 1, live.halfPage() % 2 ? "-1/2" : "");
           ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Rendered,
                             std::string(spot.tag) == "item" ? "CAPS   No keyboard" : nullptr, page);
-          live.draw(c, area.x, area.y);
           save(c, out + "/live" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + "_" + spot.tag + ".pbm");
         }
       }
@@ -164,6 +162,13 @@ int main(int argc, char** argv) {
         ++page;
       } while (md.nextPage() && page < 3);
     }
+
+    c.clear();
+    ui::drawSleepScreen(c);
+    save(c, out + "/sleep" + famTag + "_" + oc.tag + ".pbm");
+    c.clear();
+    ui::drawSleepScreen(c, "The last changes could not be saved.");
+    save(c, out + "/sleep_warning" + famTag + "_" + oc.tag + ".pbm");
 
     ui::Menu menu;
     menu.title = "XType";

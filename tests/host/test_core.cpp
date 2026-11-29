@@ -359,17 +359,6 @@ static void testEditorBasics() {
   CHECK(ed.deleteWordBack());  // removes "here"
   CHECK(contents(buf) == "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph ");
 
-  // Page numbers in the plain layout: five rows to a page here.
-  {
-    int lines = 1;
-    for (Line l = ed.lineAt(0); ed.nextLine(l);) ++lines;
-    ed.docEnd();
-    const Editor::PageInfo atEnd = ed.pageInfo();
-    CHECK(atEnd.pages == (lines + 4) / 5 && atEnd.page == atEnd.pages);
-    ed.docStart();
-    CHECK(ed.pageInfo().page == 1 && ed.pageInfo().pages == atEnd.pages);
-  }
-
   // Text ending in a newline has a final empty line the cursor can sit on.
   ed.docEnd();
   CHECK(ed.insert("\n", 1));
@@ -396,30 +385,66 @@ static void testEditorBasics() {
       }
       return -1;
     };
-    // Typing down the screen: no scroll until the bottom row is passed, then the
-    // cursor lands on row 1 with one line of context above it.
+    // Line of the note the view starts at.
+    auto topLine = [&]() {
+      int n = 0;
+      for (Line line = le.lineAt(0); line.start != le.top(); ++n) {
+        if (!le.nextLine(line)) return -1;
+      }
+      return n;
+    };
+    const int half = rows / 2;  // 4: the view moves four lines at a time
+    // Typing down the screen: no move until the bottom row is passed, then the
+    // view goes down half a page, leaving the cursor in the middle with the last
+    // half page of text above it. Each further half page of typing does it again.
     for (int i = 0; i < rows - 1; ++i) CHECK(le.insert("x\n", 2));
-    CHECK(le.top() == 0 && cursorRow() == rows - 1);
+    CHECK(le.top() == 0 && cursorRow() == rows - 1 && le.halfPage() == 0);
     CHECK(le.insert("x\n", 2));
-    CHECK(cursorRow() == 1);
-    // A jump to a far-away position shows the text leading up to the cursor.
+    CHECK(cursorRow() == rows - half && le.halfPage() == 1 && topLine() == half);
+    for (int i = 0; i < half - 1; ++i) CHECK(le.insert("x\n", 2));
+    CHECK(cursorRow() == rows - 1 && le.halfPage() == 1);
+    CHECK(le.insert("x\n", 2));
+    CHECK(cursorRow() == rows - half && le.halfPage() == 2 && topLine() == 2 * half);
+    // A jump to a far-away position lands on a half-page boundary too, with the
+    // text leading up to the cursor above it.
     for (int i = 0; i < 60; ++i) CHECK(le.insert("line\n", 5));
     le.docStart();
-    CHECK(cursorRow() == 0 && le.top() == 0);
+    CHECK(cursorRow() == 0 && le.top() == 0 && le.halfPage() == 0);
     le.docEnd();
-    CHECK(cursorRow() == rows * 2 / 3);
+    const int endRow = cursorRow();
+    const int endPage = le.halfPage();
+    CHECK(endRow > rows - 1 - half && endRow <= rows - 1 && topLine() == endPage * half);
     // Reopening at a saved cursor does the same.
     le.reset(lb.size());
-    CHECK(cursorRow() == rows * 2 / 3);
+    CHECK(cursorRow() == endRow && le.halfPage() == endPage);
     // Near the start there are not enough lines above: the view starts at the top.
     le.reset(4);
-    CHECK(le.top() == 0 && cursorRow() == 2);
-    // Moving up off the top of the screen shows the preceding screenful.
+    CHECK(le.top() == 0 && cursorRow() == 2 && le.halfPage() == 0);
+    // Moving up off the top of the screen moves the view up half a page.
     le.docEnd();
     cursorRow();
-    for (int i = 0; i < rows; ++i) le.up();
-    const int r = cursorRow();
-    CHECK(r >= 0 && r < rows);
+    for (int i = 0; i < endRow + 1; ++i) le.up();
+    CHECK(cursorRow() == half - 1 && le.halfPage() == endPage - 1 && topLine() == (endPage - 1) * half);
+    // Page Up and Page Down move the view half a page and the cursor with it,
+    // so it keeps its row; at the start of the note Page Up only moves the cursor.
+    le.pageDown();
+    CHECK(cursorRow() == half - 1 && le.halfPage() == endPage);
+    le.pageUp();
+    le.pageUp();
+    CHECK(cursorRow() == half - 1 && le.halfPage() == endPage - 2);
+    for (int i = 0; i < 100; ++i) {
+      le.pageUp();
+      const int r = cursorRow();
+      CHECK(r >= 0 && r < rows && topLine() == le.halfPage() * half);
+    }
+    CHECK(le.halfPage() == 0 && le.cursor() < 4);
+    // A new layout puts the view back on a boundary of the new half page.
+    le.docEnd();
+    cursorRow();
+    le.setLayout(&f, 300, 6);
+    le.draw(canvas, 0, 0);
+    CHECK(topLine() == le.halfPage() * 3);
+    le.setLayout(&f, 300, rows);
   }
 
   // Full buffer: insert is refused and nothing changes.
@@ -972,23 +997,33 @@ static void testLiveEditor() {
   }
   checkEditorDraw(ed, canvas, fb);
   CHECK(ed.top() > 0);
-  // Page numbers: the end of the note is its last page, the start its first,
-  // and walking down never goes back a page.
+  // Half pages in the rendered layout: the start of the note is 0, typing to
+  // the end got well past it, and walking down from the start never goes back.
   {
-    const Editor::PageInfo atEnd = ed.pageInfo();
-    CHECK(atEnd.pages >= 4 && atEnd.page == atEnd.pages);
+    const int atEnd = ed.halfPage();
+    CHECK(atEnd >= 6);
     ed.docStart();
-    CHECK(ed.pageInfo().page == 1 && ed.pageInfo().pages == atEnd.pages);
-    int last = 1;
+    checkEditorDraw(ed, canvas, fb);
+    CHECK(ed.halfPage() == 0 && ed.top() == 0);
+    int last = 0;
     for (int i = 0; i < 400; ++i) {
       const size_t at = ed.cursor();
       ed.down();
-      const Editor::PageInfo pi = ed.pageInfo();
-      CHECK(pi.page >= last && pi.page <= pi.pages && pi.pages == atEnd.pages);
-      last = pi.page;
+      checkEditorDraw(ed, canvas, fb);
+      CHECK(ed.halfPage() >= last && ed.halfPage() <= last + 1);
+      last = ed.halfPage();
       if (ed.cursor() == at) break;
     }
-    CHECK(last == atEnd.pages);
+    CHECK(last == atEnd);
+    // Page Up moves the view half a page; enough of them reach the start.
+    ed.pageUp();
+    checkEditorDraw(ed, canvas, fb);
+    CHECK(ed.halfPage() == atEnd - 1);
+    for (int i = 0; i < 40; ++i) {
+      ed.pageUp();
+      checkEditorDraw(ed, canvas, fb);
+    }
+    CHECK(ed.halfPage() == 0 && ed.top() == 0);
     ed.docEnd();
   }
   ed.docStart();
@@ -1145,21 +1180,21 @@ static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
     if (step % 23 == 0) {
       CHECK(contents(buf) == model);
       checkEditorDraw(ed, canvas, fb);
-      const Editor::PageInfo pi = ed.pageInfo();
-      CHECK(pi.page >= 1 && pi.page <= pi.pages);
-      // The start of the note is page 1 and its end the last page. (In the
-      // rendered layout the count itself can differ by a page with the cursor
-      // elsewhere: the line under the cursor shows its marks and may wrap
-      // differently.)
-      const size_t keepAt = ed.cursor();
-      ed.docStart();
-      const Editor::PageInfo first = ed.pageInfo();
-      ed.docEnd();
-      const Editor::PageInfo end = ed.pageInfo();
-      CHECK(first.page == 1 && end.page == end.pages);
-      if (!ed.live()) CHECK(first.pages == pi.pages && end.pages == pi.pages);
-      ed.docStart();
-      while (ed.cursor() < keepAt) ed.right();
+      // The view sits a whole number of half pages below the start of the note.
+      CHECK(ed.halfPage() >= 0);
+      if (!ed.live()) {
+        long topIndex = 0;
+        for (Line line = ed.lineAt(0); line.start != ed.top(); ++topIndex) {
+          if (!ed.nextLine(line)) {
+            topIndex = -1;
+            break;
+          }
+        }
+        const long half = ed.rows() / 2 > 0 ? ed.rows() / 2 : 1;
+        CHECK(topIndex == ed.halfPage() * half);
+      } else if (ed.top() == 0) {
+        CHECK(ed.halfPage() == 0);
+      }
     }
     if (step % 997 == 0 && ed.live()) {
       // From the top, Down must reach the last line in steps that only go
@@ -1294,6 +1329,16 @@ static void testCanvasAndUi() {
     }
     CHECK(!field.backspace());
     ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "1234 words  BT  100%");
+    // The sleep screen: white on black, in any orientation, with or without a warning.
+    for (const char* warning : {static_cast<const char*>(nullptr), "", "The last changes could not be saved.",
+                                "a warning far too long for the screen, longer than the whole width of the display"}) {
+      c.clear();
+      ui::drawSleepScreen(c, warning);
+      int blackPixels = 0;
+      for (size_t i = 0; i < Canvas::kBufferBytes; ++i) blackPixels += __builtin_popcount(static_cast<uint8_t>(~fb[i]));
+      const int total = Canvas::kPanelW * Canvas::kPanelH;
+      CHECK(blackPixels > total * 80 / 100 && blackPixels < total * 97 / 100);
+    }
     // The view marks and notices sit left of the battery level and never run into
     // the title, however little room is left; the two marks differ.
     for (ui::ViewIcon icon : {ui::ViewIcon::None, ui::ViewIcon::Markdown, ui::ViewIcon::Rendered}) {

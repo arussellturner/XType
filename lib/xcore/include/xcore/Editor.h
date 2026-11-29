@@ -4,8 +4,9 @@
 // while it is typed).
 //
 // Scrolling is page-like on purpose: every scroll is a whole-screen change on
-// e-paper, so when the cursor leaves the screen the view jumps far enough that
-// the next screenful of typing needs no further scrolling.
+// e-paper. When the cursor leaves the screen the view moves by half a page, so
+// half a screenful of typing follows before the next move and the half that
+// stays gives the context.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -68,7 +69,7 @@ class Editor {
   void down();
   void lineStart();
   void lineEnd();
-  void pageUp();
+  void pageUp();    // half a page: the view moves and the cursor with it
   void pageDown();
   void docStart();
   void docEnd();
@@ -80,15 +81,12 @@ class Editor {
 
   size_t wordCount() const;
 
-  // Where the cursor is in the note, counted in screenfuls from its start:
-  // `page` of `pages`, both from 1. It lays the whole note out, so it costs
-  // time in proportion to the note's length: ask when it is needed, not on
-  // every keystroke of a long note.
-  struct PageInfo {
-    int page = 1;
-    int pages = 1;
-  };
-  PageInfo pageInfo() const;
+  // The view moves half a page at a time, and always sits a whole number of
+  // half pages below the start of the note (a page is one screen: `rows` lines
+  // in the plain layout, the height of the text area in the rendered one).
+  // This is that number: 0 at the start, 1 after the first move down, and so
+  // on, so page 1 is 0, page 1 1/2 is 1, page 2 is 2.
+  int halfPage() const { return halfPage_; }
 
   // --- Line model of the plain layout (public for tests) ---------------------
   Line lineAt(size_t lineStart) const;         // lineStart must begin a visual line
@@ -134,6 +132,9 @@ class Editor {
   int rows_ = 1;
   size_t cursor_ = 0;
   size_t top_ = 0;
+  int halfPage_ = 0;       // how many half pages top_ is below the start of the note
+  int wantHalfPage_ = -1;  // set by Page Up/Down: the view to move to if it holds the cursor
+  bool realign_ = false;   // top_ may be off the half-page grid (new layout, new text)
   int preferredX_ = -1;  // remembered column for consecutive up/down moves
 };
 

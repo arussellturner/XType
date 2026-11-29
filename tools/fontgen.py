@@ -42,6 +42,8 @@ FAMILIES = {
 FAMILY_LABELS = {"serif": "Serif", "sans": "Sans"}
 STYLE_ORDER = ["regular", "bold", "italic", "bolditalic"]  # matches xcore::Face
 MONO = ("JetBrainsMono.ttf", 400)
+# The wordmark on the sleep screen: only its own letters, at a size no text uses.
+LOGO = ("AtkinsonHyperlegible-Bold.ttf", 700, 116, "XType")
 
 CODEPOINTS = (
     list(range(0x20, 0x7F))
@@ -72,12 +74,12 @@ def load_face(filename, weight, px):
     return face
 
 
-def render_font(filename, weight, px):
+def render_font(filename, weight, px, codepoints=None):
     face = load_face(filename, weight, px)
     flags = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO
     glyphs = []
     missing = []
-    for cp in CODEPOINTS:
+    for cp in (CODEPOINTS if codepoints is None else codepoints):
         if face.get_char_index(cp) == 0:
             missing.append(cp)
             continue
@@ -192,6 +194,7 @@ def main():
                 fonts[font_name(family, style, px)] = render_font(filename, weight, px)
     for px in BODY_SIZES:
         fonts[f"mono_{px}"] = render_font(MONO[0], MONO[1], round(px * MONO_SCALE))
+    fonts["logo"] = render_font(LOGO[0], LOGO[1], LOGO[2], sorted(set(map(ord, LOGO[3]))))
 
     total = 0
     for name, font in fonts.items():

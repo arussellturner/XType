@@ -105,6 +105,11 @@ void drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextF
 // Centered title with a wrapped body below it.
 void drawMessage(Canvas& c, const char* title, const char* body);
 
+// What the screen shows while the device is asleep: the XType mark in white on
+// black, and how to wake it. `warning` (may be null) is a line the user must
+// not miss, shown above that.
+void drawSleepScreen(Canvas& c, const char* warning = nullptr);
+
 // QR code with wrapped instructions. module(ctx, x, y) reports dark modules of a
 // size x size code. `code` is an optional short string shown large (a user code).
 using QrModuleFn = bool (*)(void* ctx, int x, int y);
