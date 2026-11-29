@@ -15,10 +15,9 @@ reading back what the firmware drew: boot through Launcher, new note, typing,
 word wrap, the rendered view, the menus, font and orientation settings,
 renaming a note, autosave and reopening after a reset, **Exit to Launcher**,
 and an SD-card write/verify self-test. A Bluetooth keyboard has been paired and
-typed on, Wi-Fi joined, and the Google sign-in completed.
-
-Not yet seen working: an upload to Drive, and with it the clock and the
-"saved" and "synced" times. See [Not yet verified](#not-yet-verified).
+typed on, Wi-Fi joined, the Google sign-in completed, and a sync run: both
+notes on the test device then showed a sync time, and the clock it set survived
+a restart. See [Not yet verified](#not-yet-verified) for what is left.
 
 ## Install
 
@@ -54,9 +53,9 @@ is a line of text.
 | Menu item | What it does |
 | --- | --- |
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
-| *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced (or "not synced") |
-| All notes | Lists every note in `/XType/notes`, with the same details |
-| Font settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), and **Markdown**: two pages listing the Markdown symbols and how to switch views |
+| *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
+| All notes | Lists every note in `/XType/notes` |
+| Font settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
 | Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) |
@@ -106,7 +105,7 @@ each sync and carries it across sleep and restarts with the chip's low-power
 timer, which is not precise: expect it to drift, probably by minutes a day
 (not measured). If the clock has never been set, or
 power was lost since, times show as "Time not known" until the next sync and
-the note lists leave them out. Times are in UTC unless a time zone is set: add
+the main menu leaves them out. Times are in UTC unless a time zone is set: add
 `"timezone": "PST8PDT,M3.2.0,M11.1.0"` (a POSIX TZ string) to
 `/XType/config.json`, or send `xt tz <string>` over USB.
 
@@ -163,11 +162,10 @@ screen shows for a few seconds and then XType reopens the note at the cursor.
 
 - Keyboards that ask for a passkey when pairing (one keyboard has been paired,
   used for typing, and reconnected by itself after restarts).
-- Uploading to Drive. Sign-in has been completed from the device; the first
-  upload attempt was turned away by Google because the Drive API was not yet
-  enabled for the project. Creating the folder, uploading, renaming a file on
-  Drive and recording sync times have therefore not run against Drive.
-- The clock and every time shown, which depend on a completed sync.
+- Renaming a note that is already on Drive (the next sync should rename the
+  Drive file), and a second sync after editing a note. One sync has completed
+  on the device; the files it put on Drive were not inspected by the author.
+- How far the clock drifts between syncs.
 - Holding the physical power button to sleep, and holding the physical OK
   button for note settings (both were triggered over the USB console only).
 - Installing through Launcher's SD menu (development used USB; the result is the

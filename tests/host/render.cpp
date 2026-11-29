@@ -141,9 +141,9 @@ int main(int argc, char** argv) {
     ui::Menu menu;
     menu.title = "XType";
     menu.add("New note");
-    menu.add("Morning pages", "112 words", true);
-    menu.add("Chapter seven", "", true);
-    menu.add("A note with quite a long name to elide", "", true);
+    menu.add("Morning pages", "", true, "112 words \xC2\xB7 saved 11/28/26 9:10 PM \xC2\xB7 synced 11/28/26 9:02 PM");
+    menu.add("Chapter seven", "", true, "40 words \xC2\xB7 synced 11/28/26 9:02 PM");
+    menu.add("A note with quite a long name to elide", "", true, "8 words \xC2\xB7 not synced");
     menu.add("All notes");
     menu.add("Font settings", ">");
     menu.add("Keyboard", "Connected");

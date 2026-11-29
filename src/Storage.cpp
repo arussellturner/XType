@@ -297,15 +297,9 @@ std::string formatWhen(uint32_t when, bool compact) {
   static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
   if (compact) {
-    const time_t nowT = ::time(nullptr);
-    struct tm today;
-    localtime_r(&nowT, &today);
-    const bool sameDay = clockValid() && today.tm_year == tm.tm_year && today.tm_yday == tm.tm_yday;
-    if (sameDay) {
-      snprintf(buf, sizeof(buf), "%d:%02d %s", hour12, tm.tm_min, ampm);
-    } else {
-      snprintf(buf, sizeof(buf), "%s %d", kMonths[tm.tm_mon], tm.tm_mday);
-    }
+    // "11/28/26 9:02 PM"
+    snprintf(buf, sizeof(buf), "%02d/%02d/%02d %d:%02d %s", tm.tm_mon + 1, tm.tm_mday, tm.tm_year % 100, hour12,
+             tm.tm_min, ampm);
   } else {
     // Without a configured time zone the time shown is UTC; say so.
     const char* tz = getenv("TZ");

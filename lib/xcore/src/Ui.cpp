@@ -143,6 +143,35 @@ void drawNoteIcon(Canvas& c, int x, int y) {
 }
 }  // namespace
 
+std::vector<std::string> wrapDetail(const Font& font, const std::string& detail, int maxWidth) {
+  static const char kSep[] = " \xC2\xB7 ";
+  constexpr size_t kSepLen = sizeof(kSep) - 1;
+  std::vector<std::string> lines;
+  size_t lineStart = 0;  // where the current line begins
+  size_t lineEnd = std::string::npos;  // end of the last part known to fit on it
+  size_t pos = 0;
+  while (lineStart < detail.size()) {
+    const size_t sep = detail.find(kSep, pos);
+    const size_t partEnd = sep == std::string::npos ? detail.size() : sep;
+    const bool fits = font.textWidth(detail.data() + lineStart, partEnd - lineStart) <= maxWidth;
+    if (!fits && lineEnd != std::string::npos) {
+      // This part does not fit after the ones before it: it starts the next line.
+      lines.emplace_back(detail, lineStart, lineEnd - lineStart);
+      lineStart = lineEnd + kSepLen;
+      lineEnd = std::string::npos;
+      pos = lineStart;
+      continue;
+    }
+    lineEnd = partEnd;  // fits, or is alone on the line and too wide whatever is done
+    if (sep == std::string::npos) {
+      lines.emplace_back(detail, lineStart, lineEnd - lineStart);
+      break;
+    }
+    pos = sep + kSepLen;
+  }
+  return lines;
+}
+
 void Menu::moveUp() {
   if (items.empty()) return;
   selected = selected > 0 ? selected - 1 : static_cast<int>(items.size()) - 1;
@@ -164,7 +193,20 @@ void Menu::draw(Canvas& c) const {
   const int titleH = title.empty() ? 0 : tf.lineHeight + 12;
   const int avail = area.height - titleH;
   const int count = static_cast<int>(items.size());
-  auto heightOf = [&](int i) { return rowH + (items[static_cast<size_t>(i)].detail.empty() ? 0 : detailH); };
+  constexpr int kMarkerW = 6;
+  constexpr int kLabelIndent = 16;
+  auto labelXOf = [&](const MenuItem& it) { return area.x + kLabelIndent + (it.note ? kNoteIconW + 8 : 0); };
+  auto detailOf = [&](const MenuItem& it) {
+    return wrapDetail(df, it.detail, area.x + area.width - labelXOf(it));
+  };
+  // Row heights are needed several times over for paging; work the wrapping out once.
+  std::vector<uint8_t> detailRows(items.size(), 0);
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i].detail.empty()) continue;
+    const size_t n = detailOf(items[i]).size();
+    detailRows[i] = static_cast<uint8_t>(n > 255 ? 255 : n);
+  }
+  auto heightOf = [&](int i) { return rowH + detailRows[static_cast<size_t>(i)] * detailH; };
 
   // Rows differ in height, so pages are found by filling the space top-down. A
   // page always takes at least one row, however tall.
@@ -200,8 +242,6 @@ void Menu::draw(Canvas& c) const {
   // The selected row is marked only by a bar at its left. Moving the selection
   // then changes two small rectangles and no text, which is what a quick
   // e-paper update handles best.
-  constexpr int kMarkerW = 6;
-  constexpr int kLabelIndent = 16;
   int used = 0;
   for (int i = first; i < count; ++i) {
     const MenuItem& it = items[static_cast<size_t>(i)];
@@ -216,14 +256,15 @@ void Menu::draw(Canvas& c) const {
       c.drawText(f, area.x + area.width - valueW, baseline, it.value.c_str());
       valueW += 16;
     }
-    int labelX = area.x + kLabelIndent;
-    if (it.note) {
-      drawNoteIcon(c, labelX, baseline - kNoteIconH);
-      labelX += kNoteIconW + 8;
-    }
+    const int labelX = labelXOf(it);
+    if (it.note) drawNoteIcon(c, area.x + kLabelIndent, baseline - kNoteIconH);
     c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), area.x + area.width - labelX - valueW);
     if (!it.detail.empty()) {
-      c.drawTextEllipsis(df, labelX, y + rowH - kRowPad + 2 + df.ascent, it.detail.c_str(), area.x + area.width - labelX);
+      int detailBase = y + rowH - kRowPad + 2 + df.ascent;
+      for (const std::string& line : detailOf(it)) {
+        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), area.x + area.width - labelX);
+        detailBase += detailH;
+      }
     }
     y += h;
   }

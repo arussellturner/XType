@@ -48,8 +48,15 @@ struct MenuItem {
   std::string label;
   std::string value;  // optional, right-aligned
   bool note = false;  // draw a note icon before the label
-  std::string detail;  // optional second line in the small font; makes the row taller
+  // Optional text under the label in the small font; makes the row taller. Parts
+  // joined by " \xC2\xB7 " move to a further line when they do not fit on one.
+  std::string detail;
 };
+
+// The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
+// as few lines as possible. A part wider than maxWidth stays whole on its own
+// line (the caller elides it).
+std::vector<std::string> wrapDetail(const Font& font, const std::string& detail, int maxWidth);
 
 class Menu {
  public:

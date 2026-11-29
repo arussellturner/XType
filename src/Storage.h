@@ -66,8 +66,7 @@ void clockCheckpoint();
 std::string timezone();
 void applyTimezone();
 bool setTimezone(const std::string& tz);
-// "8:14 PM" for a time today, "Nov 27" otherwise (compact), or
-// "Nov 28, 8:14 PM" (full). Empty for 0.
+// "11/28/26 8:14 PM" (compact) or "Nov 28, 8:14 PM" (full). Empty for 0.
 std::string formatWhen(uint32_t when, bool compact);
 
 // --- Per-note facts for the menus ----------------------------------------------------

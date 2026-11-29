@@ -723,6 +723,44 @@ static void testCanvasAndUi() {
       tall.draw(c);
       tall.moveDown();
     }
+    // A detail too long for one line breaks at its separators, nowhere else.
+    {
+      const Font& df = ui::smallFont();
+      const std::string a = "8888 words", b = "saved 12/28/26 12:58 PM", d = "synced 12/28/26 12:58 PM";
+      const std::string sep = " \xC2\xB7 ";
+      const std::string all = a + sep + b + sep + d;
+      const int wAll = df.textWidth(all.c_str());
+      const int wAB = df.textWidth((a + sep + b).c_str());
+      CHECK(ui::wrapDetail(df, all, wAll) == std::vector<std::string>{all});
+      CHECK((ui::wrapDetail(df, all, wAll - 1) == std::vector<std::string>{a + sep + b, d}));
+      CHECK((ui::wrapDetail(df, all, wAB) == std::vector<std::string>{a + sep + b, d}));
+      CHECK((ui::wrapDetail(df, all, wAB - 1) == std::vector<std::string>{a, b, d}) ||
+            (ui::wrapDetail(df, all, wAB - 1) == std::vector<std::string>{a, b + sep + d}));
+      CHECK((ui::wrapDetail(df, all, 1) == std::vector<std::string>{a, b, d}));  // too narrow: one part a line
+      CHECK((ui::wrapDetail(df, all, 0) == std::vector<std::string>{a, b, d}));
+      CHECK(ui::wrapDetail(df, "", 100).empty());
+      CHECK(ui::wrapDetail(df, "plain", 1) == std::vector<std::string>{"plain"});
+      CHECK((ui::wrapDetail(df, "x" + sep, 1) == std::vector<std::string>{"x"}));  // trailing separator
+      CHECK((ui::wrapDetail(df, sep + "x", 1) == std::vector<std::string>{"", "x"}));
+      // Every width gives back the same parts in order, and no line overflows
+      // unless it is a single part.
+      for (int w = 0; w <= wAll + 4; w += 3) {
+        const std::vector<std::string> lines = ui::wrapDetail(df, all, w);
+        std::string joined;
+        for (size_t i = 0; i < lines.size(); ++i) {
+          joined += (i ? sep : "") + lines[i];
+          CHECK(df.textWidth(lines[i].c_str()) <= w || lines[i].find(sep) == std::string::npos);
+        }
+        CHECK(joined == all);
+      }
+      ui::Menu wrapped;
+      wrapped.title = "Wrapped";
+      for (int i = 0; i < 30; ++i) wrapped.add("Note " + std::to_string(i), "", true, i % 2 ? all : a);
+      for (int i = 0; i < 32; ++i) {
+        wrapped.draw(c);
+        wrapped.moveDown();
+      }
+    }
     ui::Menu emptyMenu;
     emptyMenu.moveDown();
     emptyMenu.moveUp();

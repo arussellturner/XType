@@ -645,7 +645,8 @@ void App::mainMenu() {
       const std::string& name = recent[k];
       storage::NoteInfo info = infos[k];
       if (name == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());  // live, not as last recorded
-      // "312 words · saved 8:14 PM · synced Nov 27"
+      // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
+      // moves parts to a further line when they do not fit on one.
       std::string detail = std::to_string(info.words) + (info.words == 1 ? " word" : " words");
       if (info.savedAt) detail += " \xC2\xB7 saved " + storage::formatWhen(info.savedAt, true);
       detail += info.syncedAt ? " \xC2\xB7 synced " + storage::formatWhen(info.syncedAt, true) : " \xC2\xB7 not synced";
@@ -731,7 +732,7 @@ void App::fontSettingsMenu() {
     // A frame count set by hand in settings.json is shown as what it is.
     const bool custom = storage::kSpeedFrames[speed] != settings_.fastFrames;
     menu.add("Screen updates", custom ? std::to_string(settings_.fastFrames) + " frames" : storage::kSpeedNames[speed]);
-    menu.add("Markdown", ">");
+    menu.add("Markdown ReadMe", ">");
     menu.selected = selected;
 
     const int i = runMenu(menu, "Select");
