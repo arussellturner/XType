@@ -30,6 +30,11 @@ void show(Refresh mode = Refresh::Fast);
 // with lighter blacks and more ghosting until the next clean-up refresh.
 void setFastFrames(int frames);
 int fastFrames();
+// Diagnostics over the USB console: prints the panel controller's status and
+// factory settings; sets the VCOM value the quick updates write (negative:
+// leave the controller's own).
+void printPanelRegisters();
+void setVcom(int value);
 // Call often while waiting for input: runs the settle pass after a pause in
 // quick updates, and powers the panel's rails down after a longer one.
 void idle();

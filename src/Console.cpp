@@ -155,6 +155,11 @@ void run(char* line) {
   } else if (strncmp(cmd, "lut ", 4) == 0) {
     hw::setFastFrames(atoi(cmd + 4));
     Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strcmp(cmd, "epd") == 0) {
+    hw::printPanelRegisters();
+  } else if (strncmp(cmd, "vcom ", 5) == 0) {
+    hw::setVcom(static_cast<int>(strtol(cmd + 5, nullptr, 0)));
+    Serial.println("OK vcom set (not saved)");
   } else if (strncmp(cmd, "sdtest ", 7) == 0) {
     int cycles = atoi(cmd + 7);
     if (cycles < 1) cycles = 1;

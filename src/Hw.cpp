@@ -90,15 +90,25 @@ constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
 constexpr uint32_t kEpdSpiHz = 20000000;  // the controller's rated write clock
 constexpr uint32_t kBusyTimeoutMs = 3000;
 constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settle pass
+// Quick updates in a row before a settle pass is run without waiting for a
+// pause. Every update scans the whole panel, and each scan nudges the pixels
+// that are not changing a little towards grey; over a couple of hundred updates
+// with no pause (a key held down) the whole screen turns speckled. A settle
+// pass puts them back, so one is run before that can show.
+constexpr int kSettleEvery = 24;
 constexpr uint32_t kRailsOffAfterMs = 8000;  // pause before the rails are dropped
 
 enum class Lut : uint8_t { None, Type, Settle };
 
 int g_fastFrames = 0;
+// VCOM register value used by the quick updates; negative leaves the register
+// as the controller has it.
+int g_vcom = 0x30;
 bool g_cleanDone = false;   // a clean-up refresh has run since power-up
 bool g_railsOn = false;     // we powered the panel's rails and have not dropped them
 Lut g_lutLoaded = Lut::None;
 bool g_settlePending = false;
+int g_quickSinceSettle = 0;
 uint32_t g_lastQuickMs = 0;
 
 void epdWrite(uint8_t command, const uint8_t* data = nullptr, size_t len = 0) {
@@ -149,7 +159,7 @@ void epdLoadLut(Lut which) {
   epdWrite(kCmdWriteLut, lut, 105);
   epdWrite(kCmdGateVoltage, &lut[105], 1);
   epdWrite(kCmdSourceVoltage, &lut[106], 3);
-  epdWrite(kCmdVcom, &lut[109], 1);
+  if (g_vcom >= 0) epdWrite1(kCmdVcom, static_cast<uint8_t>(g_vcom));
   g_lutLoaded = which;
 }
 
@@ -223,12 +233,56 @@ bool epdQuickUpdate(const uint8_t* fb, int col0, int row0, int cols, int rows) {
   return ok;
 }
 
+// Nudges every pixel towards the colour it already has: darkens text drawn by
+// the short typing waveform, and whitens paper that scanning has greyed.
+bool epdSettle() {
+  epdLoadLut(Lut::Settle);
+  g_settlePending = false;
+  g_quickSinceSettle = 0;
+  return epdActivate();
+}
+
 // After an SDK refresh the controller has reloaded its own waveform and, for the
 // clean-up sequences, switched its rails off.
 void epdAfterSdkRefresh() {
   g_lutLoaded = Lut::None;
   g_railsOn = false;
   g_settlePending = false;
+  g_quickSinceSettle = 0;
+}
+
+// Reads a controller register. The controller answers on its data line (our
+// MOSI), so the SPI bus is let go of and the bits are clocked by hand.
+void epdRead(uint8_t command, uint8_t* out, size_t len) {
+  SPI.end();
+  pinMode(kEpdSclk, OUTPUT);
+  digitalWrite(kEpdSclk, LOW);
+  pinMode(kEpdMosi, OUTPUT);
+  digitalWrite(kEpdDc, LOW);
+  digitalWrite(kEpdCs, LOW);
+  for (int bit = 7; bit >= 0; --bit) {
+    digitalWrite(kEpdMosi, (command >> bit) & 1);
+    delayMicroseconds(2);
+    digitalWrite(kEpdSclk, HIGH);
+    delayMicroseconds(2);
+    digitalWrite(kEpdSclk, LOW);
+  }
+  digitalWrite(kEpdDc, HIGH);
+  pinMode(kEpdMosi, INPUT_PULLUP);
+  for (size_t i = 0; i < len; ++i) {
+    uint8_t b = 0;
+    for (int bit = 0; bit < 8; ++bit) {
+      delayMicroseconds(2);
+      digitalWrite(kEpdSclk, HIGH);
+      delayMicroseconds(2);
+      b = static_cast<uint8_t>((b << 1) | (digitalRead(kEpdMosi) == HIGH ? 1 : 0));
+      digitalWrite(kEpdSclk, LOW);
+    }
+    out[i] = b;
+  }
+  digitalWrite(kEpdCs, HIGH);
+  pinMode(kEpdMosi, OUTPUT);
+  SPI.begin(kEpdSclk, kSpiMiso, kEpdMosi, kEpdCs);
 }
 
 // Hashes of what the panel currently shows, per panel row and per byte column.
@@ -410,9 +464,13 @@ void show(Refresh mode) {
       return;
     }
     g_settlePending = true;
+    const uint32_t quickMs = millis() - start;
+    const bool settle = ++g_quickSinceSettle >= kSettleEvery;
+    if (settle) epdSettle();
     g_lastQuickMs = millis();
-    Serial.printf("[epd] quick %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
-                  static_cast<unsigned>(windowBytes));
+    Serial.printf("[epd] quick %u ms (%u bytes)%s\n", static_cast<unsigned>(quickMs),
+                  static_cast<unsigned>(windowBytes), settle ? " + settle" : "");
+    if (settle) Serial.printf("[epd] settle %u ms\n", static_cast<unsigned>(millis() - start - quickMs));
     return;
   }
   // Panel's own waveform, through the SDK; small changes as a window.
@@ -432,12 +490,29 @@ void idle() {
   if (!g_railsOn) return;
   const uint32_t since = millis() - g_lastQuickMs;
   if (g_settlePending && since >= kSettleAfterMs) {
-    g_settlePending = false;
-    epdLoadLut(Lut::Settle);
-    epdActivate();
+    epdSettle();
     g_lastQuickMs = millis() - kSettleAfterMs;  // keep the rails-off timer measuring from the last real update
   }
   if (since >= kRailsOffAfterMs) epdRailsOff();
+}
+
+void printPanelRegisters() {
+  // 0x2F status (bits 1..0 are the chip id, 01), 0x2D the factory settings:
+  // VCOM selection, VCOM, five display-mode bytes, four waveform-version bytes.
+  uint8_t status[2] = {};
+  uint8_t otp[12] = {};
+  uint8_t temp[3] = {};
+  epdRead(0x2F, status, sizeof(status));
+  epdRead(0x2D, otp, sizeof(otp));
+  epdRead(0x1B, temp, sizeof(temp));
+  Serial.printf("OK epd status=%02x %02x otp=", status[0], status[1]);
+  for (uint8_t b : otp) Serial.printf("%02x ", b);
+  Serial.printf("temp=%02x %02x %02x vcom_written=%d rails=%d\n", temp[0], temp[1], temp[2], g_vcom, g_railsOn ? 1 : 0);
+}
+
+void setVcom(int value) {
+  g_vcom = value;
+  g_lutLoaded = Lut::None;
 }
 
 void setFastFrames(int frames) {

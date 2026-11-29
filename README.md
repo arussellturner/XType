@@ -159,10 +159,17 @@ Fast takes about 250 ms. Button presses made while the screen is updating are
 queued, so you can press ahead of the display.
 
 In Fast and Fastest only the pixels that changed are driven, and only the
-changed region is sent to the panel. New text appears lighter than in Crisp;
-when you pause, a short settle pass darkens it. Ghosting builds up faster than
-in Crisp: a quick press of the power button (or Ctrl+L in a note) clears it. The first keystroke after
-a pause of more than about 8 seconds takes about 90 ms longer while the panel powers up.
+changed region is sent to the panel. New text appears lighter than in Crisp.
+A short settle pass then darkens it and whitens the paper around it: it runs
+when you pause, and after every 24 updates when you do not (a key held down,
+or steady typing), where it adds about 40 ms to that one keystroke. It is
+needed because the panel can only be scanned whole: each update disturbs the
+pixels that are not changing very slightly, and a couple of hundred updates
+without a settle pass leave the whole screen speckled grey.
+
+Ghosting still builds up faster than in Crisp: a quick press of the power
+button (or Ctrl+L in a note) clears it. The first keystroke after a pause of
+more than about 8 seconds takes about 90 ms longer while the panel powers up.
 
 ### Saving
 
@@ -208,8 +215,10 @@ note at the cursor.
   the same time to appear as in the plain view (including the keystrokes that
   turned a line into a heading and a word bold); it has not yet been used for
   real writing.
-- How the Fast and Fastest screen settings look on the panel (contrast,
-  ghosting), and how often they need a clean-up refresh. Their waveform was
+- Whether the settle pass every 24 updates is enough to keep the screen from
+  greying during long runs of typing in Fast and Fastest (its owner saw the
+  greying without it; the pass has only been timed, not yet seen), and how
+  often those settings need a clean-up refresh. Their waveform was
   written from the controller's documentation and timed on the device, but not
   judged by eye by the author.
 
@@ -236,8 +245,9 @@ The USB console (`src/Console.h`) accepts `xt` commands for provisioning and
 testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 `xt key` inject input, `xt screen` dumps the display contents, `xt sdtest N`
 runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
-sets the time zone, `xt time` shows the clock, and `xt lut N` tries a frame
-count for the quick screen updates.
+sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
+for the quick screen updates, and `xt epd` reads the display controller's
+status and factory settings.
 
 `scripts/flash_app.sh` reads the device's partition table first and refuses to
 write unless it finds Launcher-X4's layout or XType's own; it only writes the
