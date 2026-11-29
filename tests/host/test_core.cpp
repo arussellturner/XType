@@ -1817,6 +1817,30 @@ static void testTouchKeyboard() {
   CHECK(kb.layer() == ui::TouchKeyboard::Layer::Letters);
   // Tap Hide -> Hide
   CHECK(kb.hitTest(c, c.width() - 24, row3Y).action == ui::OskAction::Hide);
+
+  // Touch menu row hit-testing and paging across all 4 orientations.
+  ui::Menu menu;
+  menu.title = "Settings";
+  for (int i = 0; i < 16; ++i) menu.add("Item " + std::to_string(i));
+  for (int o = 0; o < kOrientationCount; ++o) {
+    c.setOrientation(static_cast<Orientation>(o));
+    menu.selected = 0;
+    c.clear();
+    const ui::MenuLayout page0 = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+    CHECK(!page0.rows.empty());
+    CHECK(page0.pages > 1);
+    CHECK(page0.page == 0);
+    CHECK(page0.nextPageIndex == static_cast<int>(page0.rows.size()));
+    CHECK(page0.prevPageIndex >= page0.nextPageIndex);
+    CHECK(page0.hitTestRow(page0.area.x + 20, page0.titleY + 5) == -1);
+    for (const ui::MenuRowHit& r : page0.rows) {
+      CHECK(page0.hitTestRow(page0.area.x + 20, r.y + r.h / 2) == r.index);
+    }
+    menu.selected = page0.nextPageIndex;
+    const ui::MenuLayout page1 = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+    CHECK(page1.page == 1);
+    CHECK(page1.prevPageIndex == 0);
+  }
 }
 
 int main() {

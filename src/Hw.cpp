@@ -15,6 +15,7 @@
 #include <esp_rom_crc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <esp_sleep.h>
 
@@ -45,6 +46,9 @@ constexpr int kFastBeforeClean = 30;
 // The same for quick updates, which are far more frequent (one per keystroke).
 constexpr int kQuickBeforeClean = 250;
 constexpr uint32_t kBatteryCacheMs = 60000;
+constexpr uint32_t kBatteryRetryMs = 2000;
+
+SemaphoreHandle_t g_wireMutex = nullptr;
 
 EInkDisplay g_display(-1, -1, -1, -1, -1, -1);  // begin() uses BoardConfig::ACTIVE.display
 InputManager g_input;
@@ -417,7 +421,9 @@ void buttonTask(void*) {
       {InputManager::BTN_CONFIRM, xcore::Key::BtnConfirm, xcore::Key::BtnConfirmLong, true},
   };
   for (;;) {
+    if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
     g_input.update();
+    if (g_wireMutex) xSemaphoreGive(g_wireMutex);
     for (HoldButton& b : holds) {
       const bool pressed = g_input.isPressed(b.index);
       const bool rawPressed =
@@ -523,7 +529,10 @@ bool begin() {
   const auto& d = BoardConfig::ACTIVE.display;
   SPI.begin(d.sclk, spiMisoPin(), d.mosi, d.cs);
 
+  g_wireMutex = xSemaphoreCreateMutex();
   g_input.begin();
+  // Seed the I2C fuel gauge before the touch polling task starts using Wire.
+  batteryPercent();
   g_buttonQueue = xQueueCreate(kButtonQueueLen, sizeof(uint8_t));
   if (g_input.hasTouch()) g_touchQueue = xQueueCreate(kTouchQueueLen, sizeof(TouchEvent));
   if (g_buttonQueue) xTaskCreate(buttonTask, "buttons", 3072, nullptr, 3, nullptr);
@@ -655,12 +664,20 @@ bool pollTouch(TouchEvent& ev) {
 int batteryPercent() {
   static const BatteryMonitor battery;
   static uint32_t readAt = 0;
-  static int cached = -1;
+  static int cached = 0;
+  static bool hasValid = false;
   const uint32_t now = millis();
-  if (cached < 0 || now - readAt > kBatteryCacheMs) {
-    cached = static_cast<int>(battery.readPercentage());
-    if (cached > 100) cached = 100;
-    readAt = now;
+  const uint32_t maxAge = hasValid ? kBatteryCacheMs : kBatteryRetryMs;
+  if (readAt == 0 || now - readAt > maxAge) {
+    if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
+    uint16_t pct = 0;
+    const bool ok = battery.readPercentageChecked(pct);
+    if (g_wireMutex) xSemaphoreGive(g_wireMutex);
+    readAt = now ? now : 1;
+    if (ok) {
+      cached = static_cast<int>(pct > 100 ? 100 : pct);
+      hasValid = true;
+    }
   }
   return cached;
 }

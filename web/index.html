@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>XType Web Flasher — Xteink X4 &amp; X4 Pro</title>
+    <link rel="icon" href="./logo.png" />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
@@ -19,6 +20,8 @@
         <div class="topbar-meta">
           <span class="pill" id="build-badge">Loading build manifest…</span>
           <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms</a>
           <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">GitHub</a>
         </div>
       </header>
@@ -55,9 +58,10 @@
         <div class="banner banner-warn hidden" id="x4pro-notice">
           <strong>X4 Pro builds are experimental (not yet tested on physical X4 Pro hardware).</strong>
           Before flashing an X4 Pro for the first time, expand <strong>More tools</strong> below and run
-          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware. On X4 Pro, XType maps
-          touch taps to OK, touch long-press to Note Settings, the capacitive Home key to Back, and includes an
-          on-screen touch keyboard with full ASCII/special characters that can be opened or closed in every orientation.
+          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware. On X4 Pro, tap any menu item
+          directly to select it, tap the touchscreen to toggle Plain/Rendered in notes, long-press for Note Settings,
+          tap the capacitive Home key for Back, and use the top-right keyboard icon for the full-ASCII on-screen touch
+          keyboard in any orientation.
         </div>
       </section>
 
@@ -221,9 +225,13 @@
       </details>
 
       <footer class="footer">
-        <span>XType is open-source firmware for Xteink e-paper devices. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
+        <span>XType is open-source Markdown writing firmware for Xteink X4 &amp; X4 Pro with optional one-way Google Drive (<code>drive.file</code>) note backup. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
         <span>
           <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          &nbsp;·&nbsp;
+          <a href="./privacy.html">Privacy Policy</a>
+          &nbsp;·&nbsp;
+          <a href="./terms.html">Terms of Service</a>
           &nbsp;·&nbsp;
           <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">Source on GitHub</a>
         </span>

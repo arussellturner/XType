@@ -220,43 +220,77 @@ void App::message(const char* title, const char* body) {
 
 void App::drawControls(const char* back, const char* ok, bool upDown, const char* note) {
   xcore::Canvas& c = hw::canvas();
-  const bool swap = swapFrontUpDown();
-  const ui::ButtonIcon icons[4] = {
-      (back && *back) ? ui::ButtonIcon::Back : ui::ButtonIcon::None,
-      (ok && *ok) ? ui::ButtonIcon::Confirm : ui::ButtonIcon::None,
-      upDown ? (swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up) : ui::ButtonIcon::None,
-      upDown ? (swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down) : ui::ButtonIcon::None,
-  };
-  ui::drawButtonBar(c, icons);
+  const bool touch = hw::hasTouch();
+  if (!touch) {
+    const bool swap = swapFrontUpDown();
+    const ui::ButtonIcon icons[4] = {
+        (back && *back) ? ui::ButtonIcon::Back : ui::ButtonIcon::None,
+        (ok && *ok) ? ui::ButtonIcon::Confirm : ui::ButtonIcon::None,
+        upDown ? (swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up) : ui::ButtonIcon::None,
+        upDown ? (swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down) : ui::ButtonIcon::None,
+    };
+    ui::drawButtonBar(c, icons);
+  }
   if (note && *note) {
     const xcore::Font& f = ui::smallFont();
-    const ui::TextArea area = ui::controlArea(c);
-    const int y = c.orientation() == xcore::Orientation::Portrait
-                      ? c.height() - ui::hintBarHeight() - f.lineHeight - 4 + f.ascent
-                      : c.height() - ui::hintBarHeight() + 6 + f.ascent;
+    const ui::TextArea area = ui::controlArea(c, !touch);
+    const int y = touch
+                      ? c.height() - f.lineHeight - 8 + f.ascent
+                      : (c.orientation() == xcore::Orientation::Portrait
+                             ? c.height() - ui::hintBarHeight() - f.lineHeight - 4 + f.ascent
+                             : c.height() - ui::hintBarHeight() + 6 + f.ascent);
     c.drawTextEllipsis(f, area.x, y, note, area.width);
   }
 }
 
 int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const std::function<bool(ui::Menu&)>& onIdle) {
   xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
+  const bool showBack = touch && menu.title != "XType";
   bool dirty = true;
   hw::Refresh mode = hw::Refresh::Page;
   uint32_t lastIdle = millis();
+  ui::MenuLayout layout;
   for (;;) {
     if (dirty) {
       c.clear();
       drawStatus("XType");
-      menu.draw(c);
+      layout = menu.draw(c, !touch, showBack);
       drawControls("Back", okLabel, true, note);
       hw::show(mode);
       mode = hw::Refresh::Fast;
       dirty = false;
     }
     KeyEvent ev;
+    hw::TouchEvent tev;
     uint32_t wait = 100;
-    while (nextEvent(ev, wait)) {
+    while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;  // take everything pending, then redraw once
+      if (ev.key == Key::None && touch) {
+        int tx = 0, ty = 0;
+        c.mapTouch(tev.nx, tev.ny, tx, ty);
+        const int hit = layout.hitTestRow(tx, ty);
+        if (hit >= 0) {
+          menu.selected = hit;
+          return hit;
+        }
+        if (layout.titleH > 0 && ty >= layout.titleY - 12 && ty < layout.titleY + layout.titleH + 12) {
+          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 68) {
+            menu.selected = layout.nextPageIndex;
+            mode = hw::Refresh::Page;
+            dirty = true;
+            continue;
+          }
+          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 136) {
+            menu.selected = layout.prevPageIndex;
+            mode = hw::Refresh::Page;
+            dirty = true;
+            continue;
+          }
+          if (showBack && tx < layout.area.x + 150) return -1;
+        }
+        continue;
+      }
       if (isUp(ev)) {
         menu.moveUp();
         dirty = true;
@@ -294,7 +328,7 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
     if (!touch) return 0;
     constexpr int kBtnH = 38;
     constexpr int kGap = 10;
-    const ui::TextArea area = ui::controlArea(c);
+    const ui::TextArea area = ui::controlArea(c, !touch);
     if (oskOpen && layout.actionsY + kBtnH + 6 > osk.top(c)) return 0;
     const int count = oskOpen ? 2 : 3;
     const int bw = (area.width - (count - 1) * kGap) / count;
@@ -313,7 +347,7 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
     if (dirty) {
       c.clear();
       drawStatus("XType", ui::ViewIcon::None, nullptr, touch, oskOpen);
-      layout = ui::drawTextEntry(c, title, prompt, field, nullptr);
+      layout = ui::drawTextEntry(c, title, prompt, field, nullptr, !touch);
       if (touch) {
         TouchBtn btns[3];
         const int btnCount = buildButtons(btns);
@@ -1016,8 +1050,9 @@ void App::markdownHelp() {
     return;
   }
   xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
   xcore::MarkdownView view(text);
-  const ui::TextArea area = ui::controlArea(c);
+  const ui::TextArea area = ui::controlArea(c, !touch);
   view.setLayout(1, area.width, area.height);
   view.open(0);
   bool dirty = true;
@@ -1025,7 +1060,7 @@ void App::markdownHelp() {
     if (dirty) {
       c.clear();
       char left[48];
-      snprintf(left, sizeof(left), "Markdown   page %d", view.page() + 1);
+      snprintf(left, sizeof(left), touch ? "< Markdown   page %d" : "Markdown   page %d", view.page() + 1);
       drawStatus(left);
       view.draw(c, area.x, area.y);
       drawControls("Back", "", true, nullptr);
@@ -1033,7 +1068,19 @@ void App::markdownHelp() {
       dirty = false;
     }
     KeyEvent ev;
-    if (!nextEvent(ev, 100)) continue;
+    hw::TouchEvent tev;
+    if (!nextEvent(ev, 100, touch ? &tev : nullptr)) continue;
+    if (ev.key == Key::None && touch) {
+      int tx = 0, ty = 0;
+      c.mapTouch(tev.nx, tev.ny, tx, ty);
+      if (ty < ui::statusBarHeight() + 16 && tx < 200) return;
+      if (tx >= c.width() / 2) {
+        dirty = view.nextPage();
+      } else {
+        dirty = view.prevPage();
+      }
+      continue;
+    }
     const bool next = isDown(ev) || ev.key == Key::Right || ev.key == Key::PageDown || isSelect(ev) ||
                       (ev.key == Key::Char && ev.ch == ' ');
     const bool prev = isUp(ev) || ev.key == Key::Left || ev.key == Key::PageUp || ev.key == Key::Backspace;

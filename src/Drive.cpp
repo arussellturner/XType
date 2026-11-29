@@ -39,17 +39,32 @@ struct Session {
   Ui* ui = nullptr;
 };
 
+#ifndef XTYPE_DEFAULT_GOOGLE_CLIENT_ID
+#define XTYPE_DEFAULT_GOOGLE_CLIENT_ID ""
+#endif
+#ifndef XTYPE_DEFAULT_GOOGLE_CLIENT_SECRET
+#define XTYPE_DEFAULT_GOOGLE_CLIENT_SECRET ""
+#endif
+
 bool loadConfig(Config& cfg) {
   FsFile f = SdMan.open(storage::kConfigPath, O_RDONLY);
-  if (!f) return false;
-  JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, f);
-  f.close();
-  if (err) return false;
-  cfg.clientId = doc["google_client_id"] | "";
-  cfg.clientSecret = doc["google_client_secret"] | "";
-  cfg.clientId.trim();
-  cfg.clientSecret.trim();
+  if (f) {
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    if (!err) {
+      cfg.clientId = doc["google_client_id"] | "";
+      cfg.clientSecret = doc["google_client_secret"] | "";
+      cfg.clientId.trim();
+      cfg.clientSecret.trim();
+    }
+  }
+  if (cfg.clientId.length() == 0 || cfg.clientSecret.length() == 0) {
+    cfg.clientId = XTYPE_DEFAULT_GOOGLE_CLIENT_ID;
+    cfg.clientSecret = XTYPE_DEFAULT_GOOGLE_CLIENT_SECRET;
+    cfg.clientId.trim();
+    cfg.clientSecret.trim();
+  }
   return cfg.clientId.length() > 0 && cfg.clientSecret.length() > 0;
 }
 

@@ -10,6 +10,7 @@ launch it through
 
 - **[Web Flasher (USB in Chrome / Edge / Brave / Opera)](https://arussellturner.github.io/XType/)** — flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
 - **[Architecture, User Guide & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how it was built, keyboard & button controls, and switching between XType and CrossPoint
+- **[Privacy Policy](https://arussellturner.github.io/XType/privacy.html)** · **[Terms of Service](https://arussellturner.github.io/XType/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
 
 Pair a Bluetooth LE keyboard, write plain or live-rendered Markdown, scroll in
 half-pages, and back notes up to Google Drive over your phone's hotspot.
@@ -123,7 +124,7 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In every orientation, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the X4 Pro (experimental), an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
+In every orientation on the X4, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro, those physical button boxes are hidden, tapping any menu item selects it directly (with `<` / `>` page and back controls in the heading), and an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
 
 | Menu item | What it does |
 | --- | --- |

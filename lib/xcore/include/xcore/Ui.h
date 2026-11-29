@@ -55,8 +55,9 @@ struct TextArea {
   int x, y, width, height;
 };
 TextArea textArea(const Canvas& c);
-// Area between status bar and control button bar (used by menus and help).
-TextArea controlArea(const Canvas& c);
+// Area between status bar and control button bar (or full width/height when
+// `reserveButtonBar` is false on touch-only devices).
+TextArea controlArea(const Canvas& c, bool reserveButtonBar = true);
 // Number of text lines of `font` that fit in the text area.
 int editorRows(const Canvas& c, const Font& font);
 
@@ -74,6 +75,25 @@ struct MenuItem {
 // line (the caller elides it).
 std::vector<std::string> wrapDetail(const Font& font, const std::string& detail, int maxWidth);
 
+struct MenuRowHit {
+  int index = -1;
+  int y = 0;
+  int h = 0;
+};
+
+struct MenuLayout {
+  TextArea area{};
+  int titleY = 0;
+  int titleH = 0;
+  int page = 0;
+  int pages = 1;
+  int prevPageIndex = 0;
+  int nextPageIndex = 0;
+  std::vector<MenuRowHit> rows;
+
+  int hitTestRow(int x, int y) const;
+};
+
 class Menu {
  public:
   std::string title;
@@ -89,9 +109,8 @@ class Menu {
   }
   void moveUp();    // wraps around
   void moveDown();  // wraps around
-  // Draws title and items between the status and hint bars. Lists longer than
-  // the screen are shown a page at a time.
-  void draw(Canvas& c) const;
+  // Draws title and items, returning the drawn row bounds for touch hit-testing.
+  MenuLayout draw(Canvas& c, bool reserveButtonBar = true, bool showBackChevron = false) const;
 };
 
 // Single-line text input (note names, Wi-Fi passwords). ASCII only.
@@ -115,7 +134,7 @@ struct TextEntryLayout {
 
 // "Title / prompt / [field]" screen. Returns geometry for touch controls.
 TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
-                              const char* error);
+                              const char* error, bool reserveButtonBar = true);
 
 // Centered title with a wrapped body below it.
 void drawMessage(Canvas& c, const char* title, const char* body);

@@ -21,8 +21,11 @@ TextArea dialogArea(const Canvas& c) {
 }
 }  // namespace
 
-TextArea controlArea(const Canvas& c) {
+TextArea controlArea(const Canvas& c, bool reserveButtonBar) {
   const int baseTop = statusBarHeight() + 10;
+  if (!reserveButtonBar) {
+    return {kMargin, baseTop, c.width() - 2 * kMargin, c.height() - baseTop - 10};
+  }
   const int bottomPad = hintBarHeight() + 6;
   switch (c.orientation()) {
     case Orientation::Portrait:
@@ -343,8 +346,18 @@ void Menu::moveDown() {
   selected = selected + 1 < static_cast<int>(items.size()) ? selected + 1 : 0;
 }
 
-void Menu::draw(Canvas& c) const {
-  const TextArea area = controlArea(c);
+int MenuLayout::hitTestRow(int x, int y) const {
+  if (x < area.x - kMargin || x >= area.x + area.width + kMargin) return -1;
+  for (const MenuRowHit& r : rows) {
+    if (y >= r.y && y < r.y + r.h) return r.index;
+  }
+  return -1;
+}
+
+MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) const {
+  MenuLayout layout;
+  const TextArea area = controlArea(c, reserveButtonBar);
+  layout.area = area;
   const Font& tf = uiBoldFont();
   const Font& f = uiFont();
   const Font& df = smallFont();
@@ -352,6 +365,8 @@ void Menu::draw(Canvas& c) const {
   const int rowH = f.lineHeight + 2 * kRowPad;
   const int detailH = df.lineHeight + 2;
   const int titleH = title.empty() ? 0 : tf.lineHeight + 12;
+  layout.titleY = y;
+  layout.titleH = titleH;
   const int avail = area.height - titleH;
   const int count = static_cast<int>(items.size());
   constexpr int kMarkerW = 6;
@@ -371,33 +386,41 @@ void Menu::draw(Canvas& c) const {
 
   // Rows differ in height, so pages are found by filling the space top-down. A
   // page always takes at least one row, however tall.
-  int pages = 0;
+  std::vector<int> pageStarts;
   int page = 0;
   int first = 0;  // first row of the page that holds the selection
   for (int i = 0; i < count;) {
     const int start = i;
+    pageStarts.push_back(start);
     int used = 0;
     do {
       used += heightOf(i);
       ++i;
     } while (i < count && used + heightOf(i) <= avail);
     if (selected >= start && selected < i) {
-      page = pages;
+      page = static_cast<int>(pageStarts.size()) - 1;
       first = start;
     }
-    ++pages;
+  }
+  const int pages = pageStarts.empty() ? 1 : static_cast<int>(pageStarts.size());
+  layout.page = page;
+  layout.pages = pages;
+  if (pages > 1) {
+    layout.prevPageIndex = pageStarts[static_cast<size_t>((page + pages - 1) % pages)];
+    layout.nextPageIndex = pageStarts[static_cast<size_t>((page + 1) % pages)];
   }
 
   if (!title.empty()) {
     int reserve = 0;
     if (pages > 1) {
-      char buf[16];
-      snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
+      char buf[24];
+      snprintf(buf, sizeof(buf), reserveButtonBar ? "%d/%d" : "<  %d/%d  >", page + 1, pages);
       const int w = smallFont().textWidth(buf);
       c.drawText(smallFont(), area.x + area.width - w, y + tf.ascent, buf);
       reserve = w + 16;
     }
-    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width - reserve);
+    const std::string heading = showBackChevron ? ("< " + title) : title;
+    c.drawTextEllipsis(tf, area.x, y + tf.ascent, heading.c_str(), area.width - reserve);
     y += titleH;
   }
   // The selected row is marked only by a bar at its left. Moving the selection
@@ -409,6 +432,7 @@ void Menu::draw(Canvas& c) const {
     const int h = heightOf(i);
     if (i > first && used + h > avail) break;
     used += h;
+    layout.rows.push_back({i, y, h});
     if (i == selected) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
     const int baseline = y + kRowPad + f.ascent;
     int valueW = 0;
@@ -429,6 +453,7 @@ void Menu::draw(Canvas& c) const {
     }
     y += h;
   }
+  return layout;
 }
 
 bool TextField::insert(char ch) {
@@ -444,8 +469,8 @@ bool TextField::backspace() {
 }
 
 TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
-                              const char* error) {
-  const TextArea area = controlArea(c);
+                              const char* error, bool reserveButtonBar) {
+  const TextArea area = controlArea(c, reserveButtonBar);
   const Font& tf = uiBoldFont();
   const Font& f = uiFont();
   int y = area.y;
