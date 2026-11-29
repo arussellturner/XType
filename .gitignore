@@ -11,3 +11,5 @@ config.json
 !docs/config.example.json
 # Flash dumps of the device (contain its saved Wi-Fi passwords).
 .backup/
+# Web flasher firmware payloads are built on demand and pushed only to gh-pages.
+web/firmware/

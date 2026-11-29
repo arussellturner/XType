@@ -1,34 +1,60 @@
 # XType
 
-A bare-bones, distraction-free writing app for the original Xteink X4
-(ESP32-C3, USB-C). It can be the only firmware on the device, live side by
-side with [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader),
-or be installed and started through
+A bare-bones, distraction-free Markdown writing firmware for the **Xteink X4**
+(ESP32-C3, verified on hardware) and **Xteink X4 Pro** (ESP32-S3, experimental
+build). Install it in your browser over USB as the sole firmware or side by
+side with
+[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), or
+launch it through
 [Launcher-X4](https://github.com/juicecultus/Launcher-X4).
 
-Pair a Bluetooth LE keyboard, write Markdown, and back the notes up to Google
-Drive over your phone's hotspot.
+- **[Web Flasher (USB in Chrome / Edge / Brave / Opera)](https://arussellturner.github.io/XType/)** — flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
+- **[Architecture, User Guide & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how it was built, keyboard & button controls, and switching between XType and CrossPoint
+
+Pair a Bluetooth LE keyboard, write plain or live-rendered Markdown, scroll in
+half-pages, and back notes up to Google Drive over your phone's hotspot.
 
 ## Status
 
-Running on an X4 side by side with patched CrossPoint Reader
+Running on an Xteink X4 side by side with patched CrossPoint Reader
 (`dist/XType.bin`, about 2.7 MB in `ota_0`; `dist/CrossPoint-XType.bin`, about
 5.7 MB in `ota_1`); before that it ran standalone and under Launcher-X4. Checked
 on the device over its USB console, by reading back what the firmware drew and
-serial logs: starting at power-on and after sleep, new note, typing, word wrap,
-plain and rendered editing, the menus, font and orientation settings, renaming
-a note, autosave and reopening after a reset, an SD-card write/verify
-self-test, and switching from XType's menu into CrossPoint (with CrossPoint
-reporting `another app is installed in app0` and XType's `nvs` settings
-surviving the migration). A Bluetooth keyboard has been paired and typed on,
-Wi-Fi joined, the Google sign-in completed, and a sync run: both notes on the
-test device then showed a sync time, and the clock it set survived a restart.
-See [Not yet verified](#not-yet-verified) for what is left.
+serial logs, and confirmed on hardware by the owner: starting at power-on and
+after sleep, new note, typing, word wrap, plain and rendered editing, the
+menus, font and orientation settings, renaming a note, autosave and reopening
+after a reset, an SD-card write/verify self-test, switching from XType's menu
+into CrossPoint, and switching back from CrossPoint's home screen into XType.
+A Bluetooth keyboard has been paired and typed on, Wi-Fi joined, the Google
+sign-in completed, and a sync run: both notes on the test device then showed a
+sync time, and the clock it set survived a restart.
+
+**Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
+`dist/CrossPoint-XType-x4pro.bin`) compile cleanly and pass manifest checks, but
+have not yet been flashed or tested on physical X4 Pro hardware. See
+[Not yet verified](#not-yet-verified) for what is left.
 
 ## Install
 
-Build `dist/XType.bin` first (see [Building](#building); the file is not kept
-in the repository). Then choose one of three ways.
+### Web Flasher (easiest — Chrome, Edge, Brave or Opera)
+
+Open **[https://arussellturner.github.io/XType/](https://arussellturner.github.io/XType/)**:
+
+1. Choose **Xteink X4** or **Xteink X4 Pro (Experimental)**. *(On X4 Pro, expand
+   **More tools** and download a **16 MB flash backup** first.)*
+2. Choose **Dual Boot: XType + CrossPoint** or **XType Only**.
+3. Plug your device in via USB-C (hold power ~1 s if asleep), click **Connect via
+   USB**, verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout, and
+   click **Flash**.
+
+All firmware binaries are verified with SHA-256 before flashing and checked by
+on-chip MD5 after writing; existing SD card files and NVS settings (Wi-Fi,
+keyboard pairing, Google sign-in, and X4 Pro panel calibration) are preserved.
+
+### From the command line (X4)
+
+Build `dist/XType.bin` first (see [Building](#building); binaries are not kept
+on `main`). Then choose one of three ways.
 
 ### Side by side with CrossPoint
 
@@ -276,11 +302,17 @@ note at the cursor.
   wrongly, the fourth press in a row wakes the device however short it is.
 - Installing through Launcher's SD menu (development used USB; the result is the
   same image in the same slot).
-- Selecting **Switch to XType** inside CrossPoint's UI to switch back from
-  CrossPoint to XType, sleep/wake in each firmware keeping that firmware
-  selected, and CrossPoint's refusal of in-app OTA/SD firmware updates while
-  XType is in `ota_0` (XType -> CrossPoint switching and CrossPoint detecting
-  `app0` on boot were verified over USB).
+- Sleep/wake in each dual-boot firmware keeping that firmware selected, and
+  CrossPoint's refusal of in-app OTA/SD firmware updates while XType is in
+  `ota_0` (both XType -> CrossPoint and CrossPoint -> XType switching have been
+  verified on the X4).
+- All Xteink X4 Pro (`esp32s3`) runtime behavior: `dist/XType-x4pro.bin` and
+  `dist/CrossPoint-XType-x4pro.bin` compile cleanly and match manifest checks,
+  but have not yet been flashed onto physical X4 Pro hardware (native SDMMC,
+  GT911 touch taps/Home key, `EXT1` long-press wake, CW2017 battery gauge, and
+  any non-SSD1677 panel batch fallback).
+- Flashing via the Web Serial browser UI against physical hardware (checked in
+  host `node:test` suites and Chromium UI load against `manifest.json`).
 - How rendered editing looks and feels on the panel. Its layout, cursor and
   scrolling are covered by host tests, and keys sent over the USB console took
   the same time to appear as in the plain view (including the keystrokes that
@@ -303,16 +335,21 @@ X4's shared display/SD bus.
 ## Building
 
 ```sh
-.tools/venv/bin/pio run            # builds dist/XType.bin
-crosspoint/build.sh                # clones, patches and builds dist/CrossPoint-XType.bin
-tests/host/run.sh                  # host tests (AddressSanitizer + UBSan)
-tests/host/render.sh out/          # renders sample screens to PNG
-.tools/venv/bin/python tools/fontgen.py   # regenerates the bitmap fonts
-scripts/flash_app.sh [--start-xtype]      # write dist/XType.bin over USB to a device running XType
-scripts/flash_standalone.sh        # make XType the only firmware (replaces Launcher)
+.tools/venv/bin/pio run                       # builds dist/XType.bin (ESP32-C3 X4)
+.tools/venv/bin/pio run -e x4pro              # builds dist/XType-x4pro.bin (ESP32-S3 X4 Pro, experimental)
+crosspoint/build.sh --target all              # builds dist/CrossPoint-XType.bin and CrossPoint-XType-x4pro.bin
+scripts/build_guide_pdf.sh                    # regenerates docs/XType-Guide.pdf
+scripts/build_web.sh                          # assembles web/firmware/ + manifest.json
+scripts/deploy_web.sh                         # publishes web/ to orphan gh-pages branch
+node --test web/test.mjs                      # Web Flasher unit & manifest checks
+tests/host/run.sh                             # host tests (AddressSanitizer + UBSan)
+tests/host/render.sh out/                     # renders sample screens to PNG
+.tools/venv/bin/python tools/fontgen.py       # regenerates the bitmap fonts
+scripts/flash_app.sh [--start-xtype]          # write dist/XType.bin over USB to an X4 running XType
+scripts/flash_standalone.sh                   # make XType the only X4 firmware (replaces Launcher)
 scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
-                                   # install XType and CrossPoint side by side
-.tools/venv/bin/python tools/x4.py # USB console: logs, screen dumps, test keys
+                                              # install XType and CrossPoint side by side on X4
+.tools/venv/bin/python tools/x4.py            # USB console: logs, screen dumps, test keys
 ```
 
 The USB console (`src/Console.h`) accepts `xt` commands for provisioning and
@@ -349,17 +386,20 @@ PlatformIO's packages in `~/.platformio`.
 | `lib/BleKeyboardHost` | FreeInk's BLE HID host with one addition (see its README) |
 | `freeink-sdk` | FreeInk SDK (submodule): display, buttons, SD card, power |
 | `crosspoint` | Reproducible CrossPoint Reader dual-boot patch and isolated build script |
+| `web` | Browser Web Serial flasher (`index.html`, `app.js`, `partitions.js`, `md5.js`, `test.mjs`) |
 | `partitions_dual.csv` | Two-slot partition table for XType (`ota_0`) + CrossPoint (`ota_1`) |
-| `tools`, `tests`, `scripts`, `docs` | Font generator, tests, build helpers, guides |
+| `tools`, `tests`, `scripts`, `docs` | Font generator, tests, build/deploy helpers, PDF manual (`docs/XType-Guide.pdf`) |
 
 ## Credits and licences
 
-- [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) for the X4
+- [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) for the X4 / X4 Pro
   display, input, storage and Bluetooth host drivers, and
   [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
   (MIT) as the reference for bringing the board up and for its direct
   `otadata` slot-switching logic (`src/network/OtaBootSwitch.cpp`, used in
   `src/Hw.cpp`).
+- [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0) for in-browser
+  Web Serial flashing in `web/`.
 - Fonts: [Literata](https://github.com/googlefonts/literata),
   [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) and
   [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), all under the

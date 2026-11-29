@@ -1,14 +1,25 @@
 #!/bin/sh
 # Clones CrossPoint Reader at the tested commit, applies switch-to-xtype.patch,
-# builds its gh_release image and copies it to dist/CrossPoint-XType.bin.
+# builds its release image(s) and copies them into dist/.
 #
-# Usage: crosspoint/build.sh [checkout-dir]
+# Usage: crosspoint/build.sh [--target x4|x4pro|all] [checkout-dir]
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PATCH="$ROOT/crosspoint/switch-to-xtype.patch"
 REPO="https://github.com/crosspoint-reader/crosspoint-reader.git"
 CROSSPOINT_COMMIT="dd86a5ec12e38ebd4746d4f38f6f4d8f31b67a7b"
+
+TARGET="x4"
+if [ "${1:-}" = "--target" ]; then
+  [ -n "${2:-}" ] || { echo "Missing argument after --target" >&2; exit 1; }
+  TARGET="$2"
+  shift 2
+fi
+case "$TARGET" in
+  x4|x4pro|all) ;;
+  *) echo "Unknown target: $TARGET (expected x4, x4pro or all)" >&2; exit 1 ;;
+esac
 
 CACHE="$ROOT/.cache"
 CP_DIR="${1:-$CACHE/crosspoint-reader}"
@@ -57,17 +68,20 @@ if [ ! -x "$VENV/bin/pio" ]; then
     'esp-coredump>=1.14.0'
 fi
 
-(
-  cd "$CP_DIR"
-  "$VENV/bin/pio" pkg install -e gh_release
-  "$VENV/bin/uv" pip install --python "$PLATFORMIO_CORE_DIR/penv/bin/python" "pioarduino==6.1.19"
-  "$VENV/bin/pio" run -e gh_release
-)
+build_one() {
+  PIO_ENV="$1"
+  OUT_NAME="$2"
+  (
+    cd "$CP_DIR"
+    "$VENV/bin/pio" pkg install -e "$PIO_ENV"
+    "$VENV/bin/uv" pip install --python "$PLATFORMIO_CORE_DIR/penv/bin/python" "pioarduino==6.1.19"
+    "$VENV/bin/pio" run -e "$PIO_ENV"
+  )
 
-SRC="$CP_DIR/.pio/build/gh_release/firmware.bin"
-DST="$ROOT/dist/CrossPoint-XType.bin"
+  SRC="$CP_DIR/.pio/build/$PIO_ENV/firmware.bin"
+  DST="$ROOT/dist/$OUT_NAME"
 
-"$PY" - "$SRC" <<'PYEOF'
+  "$PY" - "$SRC" <<'PYEOF'
 import os, struct, sys
 p = sys.argv[1]
 size = os.path.getsize(p)
@@ -81,5 +95,13 @@ if size > 0x640000:
 print(f"Verified {p}: {size} bytes ({100.0 * size / 0x640000:.1f}% of slot)")
 PYEOF
 
-cp "$SRC" "$DST"
-echo "Wrote $DST"
+  cp "$SRC" "$DST"
+  echo "Wrote $DST"
+}
+
+if [ "$TARGET" = "x4" ] || [ "$TARGET" = "all" ]; then
+  build_one "gh_release" "CrossPoint-XType.bin"
+fi
+if [ "$TARGET" = "x4pro" ] || [ "$TARGET" = "all" ]; then
+  build_one "x4pro-gh_release" "CrossPoint-XType-x4pro.bin"
+fi

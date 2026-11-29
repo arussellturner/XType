@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>XType — Architecture, User Guide &amp; CrossPoint Dual-Boot</title>
+    <style>
+      @page {
+        size: letter;
+        margin: 0.72in 0.72in 0.78in;
+        @bottom-left {
+          content: "XType — Xteink X4 & X4 Pro Writing Firmware";
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 8.5pt;
+          color: #66645d;
+        }
+        @bottom-right {
+          content: "Page " counter(page) " of " counter(pages);
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 8.5pt;
+          color: #66645d;
+        }
+      }
+
+      @page :first {
+        @bottom-left { content: normal; }
+        @bottom-right { content: normal; }
+      }
+
+      :root {
+        --ink: #111111;
+        --muted: #55544d;
+        --paper: #f7f6f1;
+        --rule: #d5d1c6;
+        --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+        --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 10pt;
+        line-height: 1.5;
+      }
+
+      .cover {
+        padding: 0.15in 0 0.18in;
+        border-bottom: 2.5px solid var(--ink);
+        margin-bottom: 14px;
+      }
+
+      .cover-badge {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 8pt;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        padding: 3px 9px;
+        border: 1.2px solid var(--ink);
+        margin-bottom: 10px;
+      }
+
+      .cover h1 {
+        margin: 0 0 6px;
+        font-family: var(--serif);
+        font-size: 28pt;
+        line-height: 1.08;
+        letter-spacing: -0.02em;
+      }
+
+      .cover .lead {
+        margin: 0 0 12px;
+        font-size: 11pt;
+        color: var(--muted);
+        max-width: 6.3in;
+      }
+
+      .cover-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-top: 10px;
+      }
+
+      .cover-box {
+        border: 1px solid var(--rule);
+        border-left: 3.5px solid var(--ink);
+        padding: 8px 10px;
+        background: var(--paper);
+      }
+
+      .cover-box .k {
+        font-family: var(--mono);
+        font-size: 7.5pt;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+
+      .cover-box .v {
+        margin-top: 2px;
+        font-size: 9pt;
+        font-weight: 600;
+      }
+
+      .toc {
+        margin-top: 12px;
+        padding: 11px 14px;
+        border: 1px solid var(--rule);
+        background: #ffffff;
+        break-inside: avoid;
+      }
+
+      .toc h2 {
+        margin: 0 0 8px;
+        font-family: var(--mono);
+        font-size: 8.5pt;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+
+      .toc-cols {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+        font-size: 9.2pt;
+      }
+
+      .toc strong {
+        display: block;
+        font-family: var(--serif);
+        font-size: 10pt;
+        margin-bottom: 4px;
+      }
+
+      .toc ul {
+        margin: 0;
+        padding-left: 15px;
+        color: var(--muted);
+      }
+
+      .toc li + li { margin-top: 2px; }
+
+      .part-break {
+        page-break-before: always;
+        margin-top: 0;
+      }
+
+      .part-label {
+        font-family: var(--mono);
+        font-size: 8.5pt;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+
+      h2.part-title {
+        margin: 0 0 14px;
+        padding-bottom: 8px;
+        border-bottom: 2px solid var(--ink);
+        font-family: var(--serif);
+        font-size: 20pt;
+        line-height: 1.15;
+      }
+
+      h3 {
+        margin: 16px 0 6px;
+        font-family: var(--serif);
+        font-size: 12.5pt;
+        line-height: 1.25;
+        break-after: avoid;
+      }
+
+      p {
+        margin: 0 0 9px;
+      }
+
+      ul, ol {
+        margin: 0 0 10px;
+        padding-left: 20px;
+      }
+
+      li + li {
+        margin-top: 3px;
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 8.8pt;
+        background: #f1efe8;
+        padding: 1px 4px;
+        border-radius: 2px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 10px 0 14px;
+        font-size: 9.2pt;
+        break-inside: avoid;
+      }
+
+      th, td {
+        text-align: left;
+        vertical-align: top;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      th {
+        font-family: var(--mono);
+        font-size: 8pt;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        border-bottom: 1.5px solid var(--ink);
+      }
+
+      .callout {
+        margin: 11px 0 13px;
+        padding: 10px 13px;
+        border: 1px solid var(--rule);
+        border-left: 4px solid var(--ink);
+        background: var(--paper);
+        font-size: 9.3pt;
+        break-inside: avoid;
+      }
+
+      .callout.warn {
+        background: #fcf7e6;
+        border-color: #d6b656;
+        border-left-color: #9f7500;
+      }
+
+      .callout strong {
+        font-weight: 700;
+      }
+
+      .diagram-box {
+        margin: 12px 0 14px;
+        padding: 12px;
+        border: 1px solid var(--rule);
+        background: #ffffff;
+        break-inside: avoid;
+      }
+
+      .diagram-caption {
+        margin-top: 6px;
+        font-family: var(--mono);
+        font-size: 8pt;
+        color: var(--muted);
+      }
+
+      .screens-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+        margin: 12px 0 14px;
+        break-inside: avoid;
+      }
+
+      .screen-card {
+        border: 1px solid var(--rule);
+        padding: 6px;
+        background: #ffffff;
+        text-align: center;
+      }
+
+      .screen-card img {
+        width: 100%;
+        height: auto;
+        border: 1px solid #111111;
+        display: block;
+      }
+
+      .screen-card span {
+        display: block;
+        margin-top: 5px;
+        font-family: var(--mono);
+        font-size: 7.5pt;
+        color: var(--muted);
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        break-inside: avoid;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ================================================================ COVER -->
+    <section class="cover">
+      <div class="cover-badge">Engineering &amp; User Manual</div>
+      <h1>XType</h1>
+      <p class="lead">
+        Distraction-free Markdown writing firmware for the Xteink X4 (and experimental X4 Pro), built from scratch for
+        fast e-paper typing, USB browser flashing, and seamless dual-booting alongside CrossPoint Reader.
+      </p>
+
+      <div class="cover-grid">
+        <div class="cover-box">
+          <div class="k">Hardware Targets</div>
+          <div class="v">Xteink X4 (ESP32-C3, verified)<br />Xteink X4 Pro (ESP32-S3, experimental)</div>
+        </div>
+        <div class="cover-box">
+          <div class="k">Dual-Boot Firmware</div>
+          <div class="v">XType (ota_0) &harr; CrossPoint (ota_1)<br />Web Flasher via Web Serial</div>
+        </div>
+        <div class="cover-box">
+          <div class="k">Host Verification</div>
+          <div class="v">11,137,946 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+        </div>
+      </div>
+
+      <div class="toc">
+        <h2>Inside This Guide</h2>
+        <div class="toc-cols">
+          <div>
+            <strong>Part 1 — How It Was Built</strong>
+            <ul>
+              <li>Hardware constraints &amp; X4 Pro port</li>
+              <li>Portable C++ core vs. firmware HAL</li>
+              <li>Fast SSD1677 typing waveforms</li>
+              <li>Non-blocking serial &amp; BLE key guard</li>
+              <li>Safe SD saves &amp; otadata dual boot</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Part 2 — Using XType</strong>
+            <ul>
+              <li>Flashing over USB in the browser</li>
+              <li>Pairing a Bluetooth LE keyboard</li>
+              <li>Plain &amp; live rendered Markdown</li>
+              <li>Half-page scrolling &amp; shortcuts</li>
+              <li>Fonts, refresh speeds &amp; Drive sync</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Part 3 — Moving to CrossPoint</strong>
+            <ul>
+              <li>16 MB two-slot flash layout</li>
+              <li>Switching back and forth on-device</li>
+              <li>Persistence across sleep &amp; power-off</li>
+              <li>Shared NVS, Cover Grid &amp; updates</li>
+              <li>USB recovery back to XType</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="screens-grid" style="margin-top: 12px;">
+        <div class="screen-card">
+          <img src="{{IMG_MENU}}" alt="XType Main Menu" />
+          <span>Main menu &amp; recents</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_LIVE}}" alt="Rendered Editing" />
+          <span>Live rendered (Aa)</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_PLAIN}}" alt="Plain Markdown Editing" />
+          <span>Plain Markdown &amp; 1/2 page</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_SLEEP}}" alt="XType Sleep Screen" />
+          <span>Deep-sleep splash</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================== PART 1 -->
+    <section class="part-break">
+      <div class="part-label">Part 1</div>
+      <h2 class="part-title">How XType Was Built</h2>
+
+      <p>
+        Writing smoothly on an e-paper reader presents two unusual bottlenecks: normal e-paper updates take ~430 ms per
+        frame, and cheap ESP32 boards without PSRAM leave only ~25–30 KB of usable contiguous heap once BLE and TLS have
+        run. XType was architected around both constraints from day one.
+      </p>
+
+      <div class="diagram-box">
+        <svg viewBox="0 0 700 185" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="ui-sans-serif, system-ui, sans-serif">
+          <rect x="8" y="8" width="684" height="78" fill="#f7f6f1" stroke="#111111" stroke-width="1.5" />
+          <text x="20" y="27" font-size="11" font-weight="700" fill="#111111">lib/xcore — Portable C++20 Core (No Arduino / ESP-IDF dependencies · Host tested with ASan + UBSan)</text>
+          <rect x="20" y="38" width="145" height="36" fill="#ffffff" stroke="#111111" stroke-width="1" />
+          <text x="92" y="54" text-anchor="middle" font-size="10" font-weight="600">TextBuffer</text>
+          <text x="92" y="67" text-anchor="middle" font-size="8.5" fill="#55544d">1 KB chunks · 48 KB cap</text>
+
+          <rect x="178" y="38" width="160" height="36" fill="#ffffff" stroke="#111111" stroke-width="1" />
+          <text x="258" y="54" text-anchor="middle" font-size="10" font-weight="600">Editor &amp; Markdown</text>
+          <text x="258" y="67" text-anchor="middle" font-size="8.5" fill="#55544d">Plain + live layouts · 1/2 pages</text>
+
+          <rect x="351" y="38" width="165" height="36" fill="#ffffff" stroke="#111111" stroke-width="1" />
+          <text x="433" y="54" text-anchor="middle" font-size="10" font-weight="600">Canvas &amp; Bitmap Fonts</text>
+          <text x="433" y="67" text-anchor="middle" font-size="8.5" fill="#55544d">Literata · Atkinson · JetBrains</text>
+
+          <rect x="529" y="38" width="150" height="36" fill="#ffffff" stroke="#111111" stroke-width="1" />
+          <text x="604" y="54" text-anchor="middle" font-size="10" font-weight="600">UI &amp; MarkdownView</text>
+          <text x="604" y="67" text-anchor="middle" font-size="8.5" fill="#55544d">Menus · Status bar · Hints</text>
+
+          <line x1="350" y1="86" x2="350" y2="104" stroke="#111111" stroke-width="1.5" />
+          <polygon points="345,100 355,100 350,107" fill="#111111" />
+
+          <rect x="8" y="107" width="684" height="70" fill="#ffffff" stroke="#111111" stroke-width="1.5" />
+          <text x="20" y="125" font-size="11" font-weight="700" fill="#111111">src/ + FreeInk SDK — Device Layer (ESP32-C3 X4 &amp; ESP32-S3 X4 Pro)</text>
+          <rect x="20" y="135" width="152" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
+          <text x="96" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Hw.cpp (EPD &amp; Power)</text>
+          <text x="96" y="161" text-anchor="middle" font-size="8" fill="#55544d">Quick LUTs · Wake hold · OTA</text>
+
+          <rect x="184" y="135" width="156" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
+          <text x="262" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Keyboard + BleKeyboardHost</text>
+          <text x="262" y="161" text-anchor="middle" font-size="8" fill="#55544d">HID decode · Liveness guard</text>
+
+          <rect x="352" y="135" width="156" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
+          <text x="430" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Storage.cpp + SdFat</text>
+          <text x="430" y="161" text-anchor="middle" font-size="8" fill="#55544d">Temp+verify save · NVS prefs</text>
+
+          <rect x="520" y="135" width="159" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
+          <text x="599" y="150" text-anchor="middle" font-size="9.5" font-weight="600">DriveSync &amp; Console</text>
+          <text x="599" y="161" text-anchor="middle" font-size="8" fill="#55544d">HTTPS Device Flow · xt cmds</text>
+        </svg>
+        <div class="diagram-caption">Figure 1 — Clean separation between the host-tested C++ core (<code>lib/xcore</code>) and ESP32 hardware drivers (<code>src/</code>).</div>
+      </div>
+
+      <h3>1. Portable Core &amp; Host Test Suite</h3>
+      <p>
+        Every editing rule, Markdown parser edge case, word-wrap calculation, glyph rasterizer, and half-page scroll step
+        lives inside <code>lib/xcore</code> with zero Arduino or FreeRTOS headers. This enables running over 11.1 million
+        automated checks under Clang's AddressSanitizer and UndefinedBehaviorSanitizer in seconds via
+        <code>tests/host/run.sh</code>, plus headless PNG screen rendering via <code>tests/host/render.sh</code>.
+      </p>
+
+      <h3>2. Custom Quick Waveforms &amp; Lag Elimination</h3>
+      <ul>
+        <li>
+          <strong>Direct SSD1677 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of a 430 ms whole-screen
+          SDK partial pass plus ~85 ms rail power-cycling, XType hashes framebuffer rows and byte columns to locate the
+          exact dirty rectangle, uploads only that window to both controller memories (BW and RED RAM), and runs a short
+          20 ms/frame custom LUT (<code>Type</code>).
+        </li>
+        <li>
+          <strong>Greying &amp; contrast management</strong>: Voltage rails stay warm for 2 seconds while you keep typing
+          so keystrokes don't pay the 85 ms rail startup cost. Every 16th quick update runs <code>TypeHold</code> to
+          nudge unchanged pixels back to their own color without extra delay, and a 2-frame <code>Settle</code> pass fires
+          350 ms after typing pauses to crisp up strokes. On X4 Pro units with UC8179/UC8279 controllers, XType
+          automatically falls back to the SDK's window/fast refresh.
+        </li>
+        <li>
+          <strong>Zero-wait USB serial logging</strong>: Arduino's USB-CDC <code>Serial</code> blocks up to 2 seconds per
+          log line when plugged into a host that isn't reading the port. Calling <code>Serial.setTxTimeoutMs(0)</code> at
+          boot drops uncollected debug lines immediately, restoring interactive typing latency even while charging from a
+          laptop.
+        </li>
+      </ul>
+
+      <h3>3. Memory Discipline, BleKeyboardHost Guard &amp; Safe Saves</h3>
+      <ul>
+        <li>
+          <strong>1 KB block-based <code>TextBuffer</code></strong>: Notes up to 48 KB (~8,000 words) are stored as small
+          fixed chunks rather than a single contiguous <code>std::string</code>, preventing heap exhaustion after Wi-Fi
+          TLS permanently keeps ~22 KB of internal DRAM fragmented.
+        </li>
+        <li>
+          <strong>Stuck-key auto-repeat protection</strong>: <code>lib/BleKeyboardHost</code> adds an asynchronous
+          <code>requestInputReport()</code> GATT probe fired every 150 ms while a key is held. If the keyboard fails to
+          answer within 450 ms (for instance after a dropped BLE link or lost release notification), key repeat halts
+          automatically instead of printing endless characters.
+        </li>
+        <li>
+          <strong>Verified SD saves</strong>: Every autosave or manual save writes to a temporary file, flushes, reads back
+          and verifies contents before replacing the note, and refuses sleep or firmware switching if a save fails. On the
+          X4's shared SPI bus, SdFat is built with CrossPoint's three cache-safety patches.
+        </li>
+      </ul>
+
+      <h3>4. Xteink X4 Pro Support (Experimental)</h3>
+      <p>
+        Adding the <code>[env:x4pro]</code> ESP32-S3 target in <code>platformio.ini</code> reuses the same
+        <code>lib/xcore</code> UI and derives display pins, 1-bit native SDMMC storage (<code>GPIO41/42/40</code> +
+        <code>GPIO5</code>), <code>BoardConfig::holdPowerRails()</code> (asserting <code>GPIO1</code> for GT911 touch),
+        CW2017 fuel gauge, and <code>ESP_SLEEP_WAKEUP_EXT1</code> wake handling from <code>freeink-sdk</code>. Because
+        XType hasn't yet been run on physical X4 Pro hardware, X4 Pro builds are labeled <em>Experimental</em> in the Web
+        Flasher alongside a 16 MB flash backup tool.
+      </p>
+
+      <!-- =========================================================== PART 2 -->
+      <div class="part-break"></div>
+      <div class="part-label">Part 2</div>
+      <h2 class="part-title">How to Use XType</h2>
+
+      <h3>1. Installing via the Web Flasher (Recommended)</h3>
+      <ol>
+        <li>Open the XType Web Flasher (<code>https://arussellturner.github.io/XType/</code>) in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or <strong>Opera</strong>.</li>
+        <li>Select your device: <strong>Xteink X4</strong> (ESP32-C3) or <strong>Xteink X4 Pro</strong> (ESP32-S3, experimental — run <strong>Download 16 MB Backup</strong> under <em>More tools</em> first).</li>
+        <li>Pick either <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
+        <li>Connect the device over USB-C, wake it (hold power ~1 s if asleep), click <strong>Connect via USB</strong>, verify the detected chip &amp; layout, and click <strong>Flash</strong>. Wait for all regions to verify MD5 checksums and restart.</li>
+      </ol>
+
+      <h3>2. Pairing a Keyboard &amp; Device Buttons</h3>
+      <p>
+        Use the physical buttons to navigate menus before your keyboard is paired (the device only supports <strong>Bluetooth LE</strong> keyboards with US QWERTY layout):
+      </p>
+      <ul>
+        <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake.</li>
+        <li><strong>On Xteink X4</strong>: Front buttons follow the on-screen hints directly above them (<strong>Back</strong>, <strong>OK / Select</strong>, <strong>Up</strong>, <strong>Down</strong>); the side buttons also scroll.</li>
+        <li><strong>On Xteink X4 Pro (experimental)</strong>: Side Left/Right buttons move Up/Down; tap the touchscreen for <strong>OK</strong>, long-press the touchscreen for <strong>Note Settings</strong>, and tap the capacitive <strong>Home</strong> key for <strong>Back</strong>.</li>
+      </ul>
+
+      <h3>3. Writing, Views &amp; Half-Page Scrolling</h3>
+      <ul>
+        <li><strong>Plain vs. Rendered Mode</strong>: Press <code>Ctrl+P</code> (or the <strong>OK</strong> button) at any time inside a note to toggle between raw Markdown (status bar shows <code>[M↓]</code>) and live rendered Markdown (status bar shows <code>Aa</code>).</li>
+        <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, or Left/Right buttons) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
+        <li><strong>Font settings &amp; refresh speeds</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and choose a Screen Speed preset from <em>Fastest</em> (lowest latency) to <em>Crisp</em>. Open <strong>Markdown ReadMe</strong> inside <em>Font settings</em> for an in-app cheat sheet.</li>
+        <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean-up refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched.</li>
+      </ul>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Shortcut / Control</th>
+            <th>Action in a Note</th>
+            <th>Markdown Syntax (Live Rendered)</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Esc</code> / Back button</td><td>Save &amp; open main menu</td><td><code>#</code>, <code>##</code>, <code>### Title</code></td><td>Headings (H1–H3)</td></tr>
+          <tr><td><code>Ctrl+P</code> / OK button</td><td>Toggle Plain (<code>[M↓]</code>) / Rendered (<code>Aa</code>)</td><td><code>**bold**</code> / <code>*italic*</code></td><td>Bold &amp; italic text</td></tr>
+          <tr><td><code>Ctrl+I</code> / Hold OK</td><td>Note settings (rename, word count, timestamps)</td><td><code>`code`</code> / <code>~~strike~~</code></td><td>Monospace / strikethrough</td></tr>
+          <tr><td><code>Ctrl+S</code></td><td>Save immediately (also auto-saves)</td><td><code>- item</code> / <code>1. item</code> / <code>- [x] task</code></td><td>Bullets, numbered &amp; checklists</td></tr>
+          <tr><td><code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Increase / decrease font size</td><td><code>&gt; quote</code> / <code>```code```</code> / <code>---</code></td><td>Block quote, code block, rule</td></tr>
+          <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean-up full refresh (clears ghosting)</td><td><code>Ctrl+Left/Right</code>, <code>Ctrl+Home/End</code></td><td>Word jump &amp; start/end of note</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4. Wi-Fi &amp; Google Drive Sync</h3>
+      <p>
+        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu, then open <strong>Sync / Save</strong>. First-time sign-in
+        shows a Google verification URL, QR code, and short code (OAuth Device Flow) you enter on your phone or laptop.
+        Notes are backed up one-way into the <code>/XType</code> folder on Drive, and each sync updates the device clock and
+        records <code>saved</code> / <code>synced</code> timestamps in local time.
+      </p>
+
+      <!-- =========================================================== PART 3 -->
+      <div class="part-break"></div>
+      <div class="part-label">Part 3</div>
+      <h2 class="part-title">Moving Between XType &amp; CrossPoint</h2>
+
+      <p>
+        Instead of relying on an intermediate launcher that takes turns overwriting a single slot, XType Dual Boot uses a
+        standard two-slot 16 MB ESP32 partition table (<code>partitions_dual.csv</code>) identical to CrossPoint's own
+        layout. Both firmwares live permanently in flash at the same time.
+      </p>
+
+      <div class="diagram-box">
+        <svg viewBox="0 0 700 132" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="ui-sans-serif, system-ui, sans-serif">
+          <rect x="8" y="14" width="60" height="62" fill="#f7f6f1" stroke="#111111" stroke-width="1.2" />
+          <text x="38" y="40" text-anchor="middle" font-size="9" font-weight="700">boot+tbl</text>
+          <text x="38" y="53" text-anchor="middle" font-size="7.5" fill="#55544d">0x000000</text>
+          <text x="38" y="65" text-anchor="middle" font-size="7.5" fill="#55544d">36 KB</text>
+
+          <rect x="70" y="14" width="66" height="62" fill="#f0efe9" stroke="#111111" stroke-width="1.2" />
+          <text x="103" y="40" text-anchor="middle" font-size="9" font-weight="700">nvs</text>
+          <text x="103" y="53" text-anchor="middle" font-size="7.5" fill="#55544d">0x009000</text>
+          <text x="103" y="65" text-anchor="middle" font-size="7.5" fill="#55544d">20 KB shared</text>
+
+          <rect x="138" y="14" width="76" height="62" fill="#fcf7e6" stroke="#9f7500" stroke-width="1.5" />
+          <text x="176" y="38" text-anchor="middle" font-size="9" font-weight="700">otadata</text>
+          <text x="176" y="51" text-anchor="middle" font-size="7.5" fill="#5a4200">0x00E000</text>
+          <text x="176" y="64" text-anchor="middle" font-size="7.5" fill="#5a4200">8 KB boot ptr</text>
+
+          <rect x="216" y="14" width="190" height="62" fill="#111111" stroke="#111111" stroke-width="1.5" />
+          <text x="311" y="39" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">app0 (ota_0): XType</text>
+          <text x="311" y="54" text-anchor="middle" font-size="8.5" fill="#d5d1c6">0x010000 · 6.25 MB slot</text>
+          <text x="311" y="67" text-anchor="middle" font-size="8" fill="#d5d1c6">Menu: "Switch to CrossPoint"</text>
+
+          <rect x="408" y="14" width="190" height="62" fill="#ffffff" stroke="#111111" stroke-width="1.5" />
+          <text x="503" y="39" text-anchor="middle" font-size="11" font-weight="700" fill="#111111">app1 (ota_1): CrossPoint</text>
+          <text x="503" y="54" text-anchor="middle" font-size="8.5" fill="#55544d">0x650000 · 6.25 MB slot</text>
+          <text x="503" y="67" text-anchor="middle" font-size="8" fill="#55544d">Home: "Switch to XType"</text>
+
+          <rect x="600" y="14" width="92" height="62" fill="#f7f6f1" stroke="#111111" stroke-width="1.2" />
+          <text x="646" y="40" text-anchor="middle" font-size="9" font-weight="700">spiffs + core</text>
+          <text x="646" y="53" text-anchor="middle" font-size="7.5" fill="#55544d">0xC90000+</text>
+          <text x="646" y="65" text-anchor="middle" font-size="7.5" fill="#55544d">3.44 MB</text>
+
+          <path d="M 311 78 C 311 102, 190 102, 190 79" fill="none" stroke="#111111" stroke-width="1.3" stroke-dasharray="3,2" />
+          <path d="M 503 78 C 503 114, 162 114, 162 79" fill="none" stroke="#111111" stroke-width="1.3" />
+          <text x="350" y="124" text-anchor="middle" font-size="9" fill="#333">Each firmware writes the alternate 4 KB sector of otadata with the next sequence + CRC32, then restarts.</text>
+        </svg>
+        <div class="diagram-caption">Figure 2 — Shared 16 MB dual-boot flash partition map (<code>partitions_dual.csv</code>). Blank <code>otadata</code> boots <code>app0</code> (XType).</div>
+      </div>
+
+      <h3>1. Switching on the Device</h3>
+      <ul>
+        <li>
+          <strong>From XType to CrossPoint</strong>: Open the main menu (<code>Esc</code> or Back), scroll to the bottom,
+          and select <strong>Switch to CrossPoint</strong>. XType saves your current note, checkpoints the clock, cleanly
+          disconnects the Bluetooth keyboard, updates <code>otadata</code> to point at <code>app1</code>, verifies the write
+          by reading it back, and reboots into CrossPoint.
+        </li>
+        <li>
+          <strong>From CrossPoint to XType</strong>: On CrossPoint's home screen, select <strong>Switch to XType</strong>
+          at the bottom of the menu. CrossPoint displays <em>"Switching to XType..."</em>, writes the next sequence entry
+          into <code>otadata</code> for <code>app0</code>, and restarts back into XType.
+        </li>
+        <li>
+          <strong>Stays selected across sleep &amp; power-off</strong>: Because the bootloader checks <code>otadata</code> on
+          every cold boot and deep-sleep wakeup, whichever app you switched to last remains active until you explicitly
+          switch again.
+        </li>
+      </ul>
+
+      <h3>2. Important Things to Know</h3>
+      <div class="two-col">
+        <div class="callout">
+          <strong>Cover Grid Home Theme</strong><br />
+          CrossPoint's <em>Cover Grid</em> theme uses fixed tab icons and does not show extra menu entries, so
+          <strong>Switch to XType</strong> only appears when CrossPoint is set to a list-style home theme (such as Lyra,
+          Lyra3Covers, or RoundedRaff). If you ever enable Cover Grid, switch back to a list theme in CrossPoint Settings
+          or use USB recovery below.
+        </div>
+        <div class="callout">
+          <strong>Shared NVS &amp; Bluetooth Bonds</strong><br />
+          Both firmwares share the 20 KB <code>nvs</code> settings partition starting at <code>0x9000</code>. Your XType
+          Wi-Fi credentials, Google OAuth token, and CrossPoint settings live side by side, and NimBLE Bluetooth bonding
+          records (XType's keyboard and any CrossPoint BLE page-turner) share the same NVS bond list.
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <strong>Why CrossPoint OTA &amp; SD Firmware Updates Are Blocked</strong><br />
+        Stock CrossPoint's OTA and SD-card firmware updaters always write to <em>"the other OTA partition"</em> — which in
+        this layout is <code>ota_0</code> where XType lives. To keep you from accidentally erasing XType, the patched
+        CrossPoint build refuses both OTA and SD updates with <em>"Not in this build: it would overwrite XType"</em>. To
+        update either firmware, use the Web Flasher or <code>scripts/flash_dual.sh</code> / <code>flash_app.sh</code>.
+      </div>
+
+      <h3>3. Updating or Recovering Over USB</h3>
+      <ul>
+        <li>
+          <strong>Force boot back to XType</strong>: Connect your X4/X4 Pro in the Web Flasher, open <em>More tools</em>,
+          and click <strong>Force boot to XType</strong> — or run <code>scripts/flash_app.sh --start-xtype</code> from the
+          CLI. This blanks <code>otadata</code> (<code>0xE000–0xFFFF</code>) without touching your notes, CrossPoint, or
+          saved NVS settings.
+        </li>
+        <li>
+          <strong>Fast XType-only updates</strong>: Choose <strong>Update XType only</strong> in the Web Flasher (or
+          <code>scripts/flash_app.sh</code>) to update <code>ota_0</code> without rewriting CrossPoint or <code>nvs</code>.
+        </li>
+      </ul>
+    </section>
+  </body>
+</html>

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>XType Web Flasher — Xteink X4 &amp; X4 Pro</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo-mark" aria-hidden="true">XT</div>
+          <div class="title-block">
+            <h1>XType Web Flasher</h1>
+            <p class="subtitle">Install XType alone or dual-booting with CrossPoint Reader over USB.</p>
+          </div>
+        </div>
+        <div class="topbar-meta">
+          <span class="pill" id="build-badge">Loading build manifest…</span>
+          <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </header>
+
+      <div class="banner banner-err hidden" id="serial-unsupported" role="alert">
+        <strong>Web Serial is not available in this browser.</strong>
+        Open this page in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or
+        <strong>Opera</strong> (over HTTPS or localhost) to flash an X4 over USB.
+      </div>
+
+      <div class="banner banner-err hidden" id="manifest-error" role="alert"></div>
+
+      <section class="section" aria-labelledby="step-device-heading">
+        <div class="section-header">
+          <h2 id="step-device-heading">1. Select Device</h2>
+        </div>
+        <div class="device-tabs" role="tablist" aria-label="Device model">
+          <button type="button" class="device-tab selected" id="tab-x4" data-device="x4" role="tab" aria-selected="true">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4</span>
+              <span class="badge badge-ok">Verified on hardware</span>
+            </div>
+            <div class="tab-sub">ESP32-C3 · 16 MB Flash · Buttons + BLE Keyboard</div>
+          </button>
+          <button type="button" class="device-tab" id="tab-x4pro" data-device="x4pro" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4 Pro</span>
+              <span class="badge badge-warn">Experimental</span>
+            </div>
+            <div class="tab-sub">ESP32-S3 · 16 MB Flash · Touch + BLE Keyboard</div>
+          </button>
+        </div>
+
+        <div class="banner banner-warn hidden" id="x4pro-notice">
+          <strong>X4 Pro builds are experimental (not yet tested on physical X4 Pro hardware).</strong>
+          Before flashing an X4 Pro for the first time, expand <strong>More tools</strong> below and run
+          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware. On X4 Pro, XType maps
+          touch taps to OK, touch long-press to Note Settings, and the capacitive Home key to Back.
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="step-mode-heading">
+        <div class="section-header">
+          <h2 id="step-mode-heading">2. Choose Firmware Setup</h2>
+        </div>
+        <div class="mode-grid">
+          <button type="button" class="mode-card selected" id="mode-dual" data-mode="dual">
+            <div class="mode-head">
+              <h3 class="mode-title">Dual Boot: XType + CrossPoint</h3>
+              <span class="badge">Recommended</span>
+            </div>
+            <p class="mode-desc">
+              Installs XType and patched CrossPoint Reader side by side. Switch between them from each app's main
+              menu; whichever was selected last boots across sleep and power-off.
+            </p>
+            <ul class="mode-notes">
+              <li>SD card files, XType settings, Wi-Fi, Bluetooth pairing, and NVS are kept.</li>
+              <li>CrossPoint in-app OTA/SD updates are disabled so they cannot overwrite XType.</li>
+              <li><strong>Switch to XType</strong> appears in CrossPoint list home themes (not Cover Grid).</li>
+            </ul>
+            <div class="mode-size" id="dual-size">Loading sizes…</div>
+          </button>
+
+          <button type="button" class="mode-card" id="mode-standalone" data-mode="standalone">
+            <div class="mode-head">
+              <h3 class="mode-title">XType Only</h3>
+              <span class="badge">Single app</span>
+            </div>
+            <p class="mode-desc">
+              Makes XType the only firmware on the device. Wakes and powers on directly into XType with no launcher or
+              second app.
+            </p>
+            <ul class="mode-notes">
+              <li>SD card files and existing XType settings (NVS) are kept.</li>
+              <li>Replaces Launcher-X4 or CrossPoint Reader if installed.</li>
+              <li>You can switch to Dual Boot later by re-flashing here.</li>
+            </ul>
+            <div class="mode-size" id="standalone-size">Loading sizes…</div>
+          </button>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="step-flash-heading">
+        <div class="section-header">
+          <h2 id="step-flash-heading">3. Connect &amp; Flash</h2>
+          <span class="badge" id="connection-badge">Not connected</span>
+        </div>
+
+        <div class="panel">
+          <div class="connect-row">
+            <button type="button" class="btn btn-primary" id="btn-connect">Connect via USB</button>
+            <button type="button" class="btn hidden" id="btn-disconnect">Disconnect</button>
+            <button type="button" class="btn-link" id="btn-connect-all">Port not listed? Show all serial ports</button>
+          </div>
+          <p class="help-hint">
+            Plug the device into your computer with a USB-C data cable. If it is asleep, hold the power button for about
+            1 second to wake it before clicking Connect.
+          </p>
+
+          <div class="device-info hidden" id="device-info">
+            <div>
+              <div class="kv-label">Detected Chip</div>
+              <div class="kv-value" id="info-chip">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Flash &amp; MAC</div>
+              <div class="kv-value" id="info-flash">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Current Partition Layout</div>
+              <div class="kv-value" id="info-layout">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Safety Check</div>
+              <div class="kv-value" id="info-safety">—</div>
+            </div>
+          </div>
+
+          <div class="flash-actions">
+            <button type="button" class="btn btn-primary" id="btn-flash" disabled>
+              Flash Dual Boot (XType + CrossPoint)
+            </button>
+          </div>
+
+          <div class="progress-wrap hidden" id="progress-wrap">
+            <div class="progress-top">
+              <strong id="progress-label">Preparing…</strong>
+              <span class="progress-pct" id="progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+            <div class="progress-detail" id="progress-detail"></div>
+          </div>
+
+          <div class="banner banner-ok hidden" id="status-ok" role="status"></div>
+          <div class="banner banner-err hidden" id="status-err" role="alert"></div>
+        </div>
+      </section>
+
+      <details class="accordion" id="more-tools">
+        <summary>More tools — Backup, Fast Update, USB Recovery &amp; Local .bin Files</summary>
+        <div class="accordion-body">
+          <div class="tool-list">
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Update XType only (fast)</strong>
+                <span>Writes only the XType app slot when your device already runs Dual Boot, Standalone, or Launcher-X4, keeping CrossPoint and settings intact.</span>
+              </div>
+              <button type="button" class="btn" id="btn-update-xtype" disabled>Update XType Only</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Force boot to XType (USB recovery)</strong>
+                <span>Blanks <code>otadata</code> (<code>0xE000–0xFFFF</code>) on a dual-boot device so the next boot starts XType in <code>ota_0</code>.</span>
+              </div>
+              <button type="button" class="btn" id="btn-force-xtype" disabled>Force Boot to XType</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Backup full flash (16 MB)</strong>
+                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before testing experimental X4 Pro builds.</span>
+              </div>
+              <button type="button" class="btn" id="btn-backup" disabled>Download 16 MB Backup</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Use local firmware .bin files (optional)</strong>
+                <span>Override the hosted binaries with local builds for the selected device. Image magic (<code>0xE9</code>, <code>0xABCD5432</code>) and slot size are still checked.</span>
+              </div>
+              <button type="button" class="btn-link hidden" id="btn-clear-local">Clear local files</button>
+              <div class="local-pickers">
+                <div class="picker-box">
+                  <label for="file-xtype">Local XType .bin (slot ota_0 / factory)</label>
+                  <input type="file" id="file-xtype" accept=".bin" />
+                </div>
+                <div class="picker-box">
+                  <label for="file-crosspoint">Local CrossPoint .bin (slot ota_1)</label>
+                  <input type="file" id="file-crosspoint" accept=".bin" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="accordion" id="log-accordion">
+        <summary>Flasher log</summary>
+        <div class="accordion-body">
+          <div class="log-header">
+            <span class="subtitle">Everything happens locally in your browser via Web Serial + esptool-js.</span>
+            <button type="button" class="btn-link" id="btn-copy-log">Copy log</button>
+          </div>
+          <pre class="log-output" id="log-output"></pre>
+        </div>
+      </details>
+
+      <footer class="footer">
+        <span>XType is open-source firmware for Xteink e-paper devices. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
+        <span>
+          <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          &nbsp;·&nbsp;
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">Source on GitHub</a>
+        </span>
+      </footer>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

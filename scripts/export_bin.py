@@ -11,7 +11,9 @@ def _export(source, target, env):
     src = Path(env.subst("$BUILD_DIR")) / "firmware.bin"
     out_dir = Path(env.subst("$PROJECT_DIR")) / "dist"
     out_dir.mkdir(exist_ok=True)
-    dst = out_dir / "XType.bin"
+    pioenv = env.get("PIOENV", "x4")
+    name = f"XType-{pioenv}.bin" if pioenv != "x4" else "XType.bin"
+    dst = out_dir / name
     size = src.stat().st_size
     if size > APP_SLOT_BYTES:
         print(f"[export_bin] ERROR: {size} bytes exceeds Launcher's app slot ({APP_SLOT_BYTES})")

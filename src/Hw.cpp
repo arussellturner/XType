@@ -22,14 +22,23 @@ namespace hw {
 
 namespace {
 
-// X4 wiring. The display and the SD card share one SPI bus.
-constexpr int8_t kEpdSclk = 8;
-constexpr int8_t kEpdMosi = 10;
-constexpr int8_t kEpdCs = 21;
-constexpr int8_t kEpdDc = 4;
-constexpr int8_t kEpdRst = 5;
-constexpr int8_t kEpdBusy = 6;
-constexpr int8_t kSpiMiso = 7;
+// Display and SD wiring comes from BoardConfig::ACTIVE so the same code builds
+// for both the original X4 (ESP32-C3) and X4 Pro (ESP32-S3).
+int8_t spiMisoPin() {
+  return BoardConfig::ACTIVE.sdmmc.busWidth ? -1 : BoardConfig::ACTIVE.sd.miso;
+}
+
+uint32_t epdSpiHz() {
+#if FREEINK_DEVICE_X4
+  return 20000000;  // rated write clock on the X4 SSD1677
+#else
+  return BoardConfig::ACTIVE.displaySpiHz;
+#endif
+}
+
+bool supportsQuickSsd1677() {
+  return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::SSD1677;
+}
 
 // Fast updates before a whole-screen change is promoted to a clean-up refresh.
 constexpr int kFastBeforeClean = 30;
@@ -37,7 +46,7 @@ constexpr int kFastBeforeClean = 30;
 constexpr int kQuickBeforeClean = 250;
 constexpr uint32_t kBatteryCacheMs = 60000;
 
-EInkDisplay g_display(kEpdSclk, kEpdMosi, kEpdCs, kEpdDc, kEpdRst, kEpdBusy);
+EInkDisplay g_display(-1, -1, -1, -1, -1, -1);  // begin() uses BoardConfig::ACTIVE.display
 InputManager g_input;
 xcore::Canvas g_canvas(nullptr);
 bool g_sdReady = false;
@@ -89,7 +98,6 @@ constexpr uint8_t kSeqShow = 0x0C;
 constexpr uint8_t kSeqPowerOff = 0x03;
 constexpr uint8_t kBorderParked = 0x80;  // the SDK's value before powering the rails down
 constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
-constexpr uint32_t kEpdSpiHz = 20000000;  // the controller's rated write clock
 constexpr uint32_t kBusyTimeoutMs = 3000;
 constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settle pass
 // Every update scans the whole panel, and each scan nudges the pixels that are
@@ -122,15 +130,16 @@ int g_quickSinceHold = 0;
 uint32_t g_lastQuickMs = 0;
 
 void epdWrite(uint8_t command, const uint8_t* data = nullptr, size_t len = 0) {
-  SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
-  digitalWrite(kEpdDc, LOW);
-  digitalWrite(kEpdCs, LOW);
+  const auto& d = BoardConfig::ACTIVE.display;
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, LOW);
+  digitalWrite(d.cs, LOW);
   SPI.transfer(command);
   if (len > 0) {
-    digitalWrite(kEpdDc, HIGH);
+    digitalWrite(d.dc, HIGH);
     SPI.writeBytes(data, len);
   }
-  digitalWrite(kEpdCs, HIGH);
+  digitalWrite(d.cs, HIGH);
   SPI.endTransaction();
 }
 
@@ -138,9 +147,10 @@ void epdWrite1(uint8_t command, uint8_t value) { epdWrite(command, &value, 1); }
 
 // False if the panel stayed busy past the timeout (it is then left alone).
 bool epdWaitIdle() {
+  const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
   const uint32_t start = millis();
   delay(1);  // BUSY rises a moment after the command
-  while (digitalRead(kEpdBusy) == HIGH) {
+  while (digitalRead(busyPin) == HIGH) {
     if (millis() - start > kBusyTimeoutMs) return false;
     delay(1);
   }
@@ -204,15 +214,16 @@ void epdSetWindow(int x, int y, int w, int h) {
 
 // Sends the window's rows of the framebuffer into one of the controller's RAMs.
 void epdSendWindow(uint8_t ramCommand, const uint8_t* fb, int col0, int row0, int cols, int rows) {
-  SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
-  digitalWrite(kEpdDc, LOW);
-  digitalWrite(kEpdCs, LOW);
+  const auto& d = BoardConfig::ACTIVE.display;
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, LOW);
+  digitalWrite(d.cs, LOW);
   SPI.transfer(ramCommand);
-  digitalWrite(kEpdDc, HIGH);
+  digitalWrite(d.dc, HIGH);
   for (int r = row0; r < row0 + rows; ++r) {
     SPI.writeBytes(fb + r * xcore::Canvas::kPanelStride + col0, static_cast<uint32_t>(cols));
   }
-  digitalWrite(kEpdCs, HIGH);
+  digitalWrite(d.cs, HIGH);
   SPI.endTransaction();
 }
 
@@ -275,35 +286,36 @@ void epdAfterSdkRefresh() {
 // Reads a controller register. The controller answers on its data line (our
 // MOSI), so the SPI bus is let go of and the bits are clocked by hand.
 void epdRead(uint8_t command, uint8_t* out, size_t len) {
+  const auto& d = BoardConfig::ACTIVE.display;
   SPI.end();
-  pinMode(kEpdSclk, OUTPUT);
-  digitalWrite(kEpdSclk, LOW);
-  pinMode(kEpdMosi, OUTPUT);
-  digitalWrite(kEpdDc, LOW);
-  digitalWrite(kEpdCs, LOW);
+  pinMode(d.sclk, OUTPUT);
+  digitalWrite(d.sclk, LOW);
+  pinMode(d.mosi, OUTPUT);
+  digitalWrite(d.dc, LOW);
+  digitalWrite(d.cs, LOW);
   for (int bit = 7; bit >= 0; --bit) {
-    digitalWrite(kEpdMosi, (command >> bit) & 1);
+    digitalWrite(d.mosi, (command >> bit) & 1);
     delayMicroseconds(2);
-    digitalWrite(kEpdSclk, HIGH);
+    digitalWrite(d.sclk, HIGH);
     delayMicroseconds(2);
-    digitalWrite(kEpdSclk, LOW);
+    digitalWrite(d.sclk, LOW);
   }
-  digitalWrite(kEpdDc, HIGH);
-  pinMode(kEpdMosi, INPUT_PULLUP);
+  digitalWrite(d.dc, HIGH);
+  pinMode(d.mosi, INPUT_PULLUP);
   for (size_t i = 0; i < len; ++i) {
     uint8_t b = 0;
     for (int bit = 0; bit < 8; ++bit) {
       delayMicroseconds(2);
-      digitalWrite(kEpdSclk, HIGH);
+      digitalWrite(d.sclk, HIGH);
       delayMicroseconds(2);
-      b = static_cast<uint8_t>((b << 1) | (digitalRead(kEpdMosi) == HIGH ? 1 : 0));
-      digitalWrite(kEpdSclk, LOW);
+      b = static_cast<uint8_t>((b << 1) | (digitalRead(d.mosi) == HIGH ? 1 : 0));
+      digitalWrite(d.sclk, LOW);
     }
     out[i] = b;
   }
-  digitalWrite(kEpdCs, HIGH);
-  pinMode(kEpdMosi, OUTPUT);
-  SPI.begin(kEpdSclk, kSpiMiso, kEpdMosi, kEpdCs);
+  digitalWrite(d.cs, HIGH);
+  pinMode(d.mosi, OUTPUT);
+  SPI.begin(d.sclk, spiMisoPin(), d.mosi, d.cs);
 }
 
 // Hashes of what the panel currently shows, per panel row and per byte column.
@@ -421,6 +433,15 @@ void buttonTask(void*) {
       if (key == xcore::Key::BtnPower || key == xcore::Key::BtnConfirm) continue;  // handled above
       if (g_input.wasPressed(kButtons[i].index)) send(key);
     }
+    if (g_input.hasTouch()) {
+      // X4 Pro has no physical OK/Back GPIO buttons; map touch taps and the
+      // GT911 capacitive Home key so menus and view toggling work without a keyboard.
+      if (g_input.wasHomeKeyTapped()) send(xcore::Key::BtnBack);
+      float nx = 0;
+      float ny = 0;
+      if (g_input.wasTouchTap(nx, ny)) send(xcore::Key::BtnConfirm);
+      if (g_input.wasTouchLongPress(nx, ny)) send(xcore::Key::BtnConfirmLong);
+    }
     vTaskDelay(pdMS_TO_TICKS(kButtonSampleMs));
   }
 }
@@ -435,7 +456,9 @@ constexpr uint8_t kMaxWakeRefusals = 3;
 }  // namespace
 
 void confirmWake() {
-  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
+  const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+  const bool buttonWake = cause == ESP_SLEEP_WAKEUP_GPIO || cause == ESP_SLEEP_WAKEUP_EXT1;
+  if (!buttonWake) {
     g_wakeRefusals = 0;  // switched on, restarted or flashed: not a wake by the button
     return;
   }
@@ -473,10 +496,15 @@ bool begin() {
   // wait back on while it answers a command (Console.cpp).
   Serial.setTxTimeoutMs(0);
 
-  // X4 production batches use different panel controllers; identify this one
-  // before SPI takes over the display pins.
+  // X4 Pro needs power.latch0 (GPIO1) asserted before peripherals and GT911
+  // touch come up; X4 asserts GPIO13.
+  BoardConfig::holdPowerRails();
+
+  // X4 and X4 Pro production batches use different panel controllers; identify
+  // this one before SPI takes over the display pins.
   freeink::applyXteinkDisplayController();
-  SPI.begin(kEpdSclk, kSpiMiso, kEpdMosi, kEpdCs);
+  const auto& d = BoardConfig::ACTIVE.display;
+  SPI.begin(d.sclk, spiMisoPin(), d.mosi, d.cs);
 
   g_input.begin();
   g_buttonQueue = xQueueCreate(kButtonQueueLen, sizeof(uint8_t));
@@ -495,7 +523,7 @@ xcore::Canvas& canvas() { return g_canvas; }
 const uint8_t* frameBuffer() { return g_display.getFrameBuffer(); }
 
 void show(Refresh mode) {
-  const bool quick = g_fastFrames > 0;
+  const bool quick = g_fastFrames > 0 && supportsQuickSsd1677();
   bool clean = mode == Refresh::Clean || !g_cleanDone;
   if (mode == Refresh::Page && g_fastCount >= (quick ? kQuickBeforeClean : kFastBeforeClean)) clean = true;
   const uint32_t start = millis();
@@ -549,7 +577,7 @@ void show(Refresh mode) {
 }
 
 void idle() {
-  if (!g_railsOn) return;
+  if (!g_railsOn || !supportsQuickSsd1677()) return;
   const uint32_t since = millis() - g_lastQuickMs;
   if (g_settlePending && since >= kSettleAfterMs) {
     epdSettle();
@@ -559,6 +587,11 @@ void idle() {
 }
 
 void printPanelRegisters() {
+  if (!supportsQuickSsd1677()) {
+    Serial.printf("OK epd controller=%d (quick waveform unavailable)\n",
+                  static_cast<int>(BoardConfig::ACTIVE.displayController));
+    return;
+  }
   // 0x2F status (bits 1..0 are the chip id, 01), 0x2D the factory settings:
   // VCOM selection, VCOM, five display-mode bytes, four waveform-version bytes.
   uint8_t status[2] = {};
@@ -613,7 +646,8 @@ uint32_t freeHeap() { return ESP.getFreeHeap(); }
 uint32_t largestFreeBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
 
 void deepSleep() {
-  epdRailsOff();
+  if (supportsQuickSsd1677()) epdRailsOff();
+  g_input.prepareForDeepSleep();
   SdMan.shutdown();
   g_display.deepSleep();
   freeink::PowerManager::deepSleepUntilPowerButton();
