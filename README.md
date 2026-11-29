@@ -105,6 +105,11 @@ cycles portrait, landscape and their flipped versions.
 
 The Command key on Mac-style keyboards works as Ctrl. Held keys repeat.
 
+The bar at the top of a note shows, from the right: the battery level, the
+view (the Markdown mark for plain, **Aa** for rendered), and where the cursor
+is in the note, counted in screenfuls: `2 of 7`. In a long note that count is
+brought up to date when you pause, not at every keystroke.
+
 ### Plain and rendered
 
 A note can be shown, and written in, two ways. The OK button (or Ctrl+P)

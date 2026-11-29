@@ -111,7 +111,12 @@ int main(int argc, char** argv) {
       ed.setLayout(&f, area.width, ui::editorRows(c, f));
       ed.reset(buf.size());
       c.clear();
-      ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Markdown);
+      {
+        char page[24];
+        const Editor::PageInfo pi = ed.pageInfo();
+        std::snprintf(page, sizeof(page), "%d of %d", pi.page, pi.pages);
+        ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Markdown, nullptr, page);
+      }
       ed.draw(c, area.x, area.y);
       save(c, out + "/editor" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + ".pbm");
 
@@ -135,8 +140,11 @@ int main(int argc, char** argv) {
           live.setLiveLayout(size, area.width, area.height);
           live.reset(spot.cursor);
           c.clear();
+          char page[24];
+          const Editor::PageInfo pi = live.pageInfo();
+          std::snprintf(page, sizeof(page), "%d of %d", pi.page, pi.pages);
           ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Rendered,
-                            std::string(spot.tag) == "item" ? "CAPS   No keyboard" : nullptr);
+                            std::string(spot.tag) == "item" ? "CAPS   No keyboard" : nullptr, page);
           live.draw(c, area.x, area.y);
           save(c, out + "/live" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + "_" + spot.tag + ".pbm");
         }

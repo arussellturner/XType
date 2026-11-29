@@ -29,10 +29,11 @@ enum class ViewIcon : uint8_t {
   Markdown,  // the Markdown mark: the text as typed
   Rendered,  // "Aa": the Markdown at work
 };
-// `right` is drawn at the right edge (the battery level), `icon` to its left,
-// and `notices` (may be null) to the left of that; `left` gets the rest.
+// `right` is drawn at the right edge (the battery level); to its left, in this
+// order, `icon`, `page` ("2 of 7") and `notices` (either may be null); `left`
+// gets the rest.
 void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon = ViewIcon::None,
-                   const char* notices = nullptr);
+                   const char* notices = nullptr, const char* page = nullptr);
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);
 // Labels in boxes directly above the X4's four front buttons, in their physical

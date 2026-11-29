@@ -62,7 +62,8 @@ class App : private drive::Ui {
   void message(const char* title, const char* body);
   // Shows a message without waiting (progress during blocking work).
   void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Fast);
-  void drawStatus(const char* left, xcore::ui::ViewIcon icon = xcore::ui::ViewIcon::None);
+  void drawStatus(const char* left, xcore::ui::ViewIcon icon = xcore::ui::ViewIcon::None,
+                  const char* page = nullptr);
 
   // --- Note handling -------------------------------------------------------------
   bool openNote(const std::string& name, uint32_t cursor);

@@ -41,7 +41,8 @@ constexpr uint32_t kMarkdownIcon[kViewIconH] = {
     0x31830303, 0x30000003, 0x30000003, 0x38000007, 0x1FFFFFFE, 0x0FFFFFFC};
 }  // namespace
 
-void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon, const char* notices) {
+void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon, const char* notices,
+                   const char* page) {
   const Font& f = smallFont();
   const int baseline = kBarPad + f.ascent;
   int x = c.width() - kMargin;  // everything on the right is laid out leftwards from here
@@ -66,9 +67,10 @@ void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon
     }
     x -= 12;
   }
-  if (notices && *notices) {
-    x -= f.textWidth(notices);
-    c.drawText(f, x, baseline, notices);
+  for (const char* text : {page, notices}) {
+    if (!text || !*text) continue;
+    x -= f.textWidth(text);
+    c.drawText(f, x, baseline, text);
     x -= 12;
   }
   if (left && *left && x > kMargin) c.drawTextEllipsis(f, kMargin, baseline, left, x - kMargin);

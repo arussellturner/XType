@@ -359,6 +359,17 @@ static void testEditorBasics() {
   CHECK(ed.deleteWordBack());  // removes "here"
   CHECK(contents(buf) == "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph ");
 
+  // Page numbers in the plain layout: five rows to a page here.
+  {
+    int lines = 1;
+    for (Line l = ed.lineAt(0); ed.nextLine(l);) ++lines;
+    ed.docEnd();
+    const Editor::PageInfo atEnd = ed.pageInfo();
+    CHECK(atEnd.pages == (lines + 4) / 5 && atEnd.page == atEnd.pages);
+    ed.docStart();
+    CHECK(ed.pageInfo().page == 1 && ed.pageInfo().pages == atEnd.pages);
+  }
+
   // Text ending in a newline has a final empty line the cursor can sit on.
   ed.docEnd();
   CHECK(ed.insert("\n", 1));
@@ -961,6 +972,25 @@ static void testLiveEditor() {
   }
   checkEditorDraw(ed, canvas, fb);
   CHECK(ed.top() > 0);
+  // Page numbers: the end of the note is its last page, the start its first,
+  // and walking down never goes back a page.
+  {
+    const Editor::PageInfo atEnd = ed.pageInfo();
+    CHECK(atEnd.pages >= 4 && atEnd.page == atEnd.pages);
+    ed.docStart();
+    CHECK(ed.pageInfo().page == 1 && ed.pageInfo().pages == atEnd.pages);
+    int last = 1;
+    for (int i = 0; i < 400; ++i) {
+      const size_t at = ed.cursor();
+      ed.down();
+      const Editor::PageInfo pi = ed.pageInfo();
+      CHECK(pi.page >= last && pi.page <= pi.pages && pi.pages == atEnd.pages);
+      last = pi.page;
+      if (ed.cursor() == at) break;
+    }
+    CHECK(last == atEnd.pages);
+    ed.docEnd();
+  }
   ed.docStart();
   checkEditorDraw(ed, canvas, fb);
   CHECK(ed.top() == 0);
@@ -1115,6 +1145,21 @@ static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
     if (step % 23 == 0) {
       CHECK(contents(buf) == model);
       checkEditorDraw(ed, canvas, fb);
+      const Editor::PageInfo pi = ed.pageInfo();
+      CHECK(pi.page >= 1 && pi.page <= pi.pages);
+      // The start of the note is page 1 and its end the last page. (In the
+      // rendered layout the count itself can differ by a page with the cursor
+      // elsewhere: the line under the cursor shows its marks and may wrap
+      // differently.)
+      const size_t keepAt = ed.cursor();
+      ed.docStart();
+      const Editor::PageInfo first = ed.pageInfo();
+      ed.docEnd();
+      const Editor::PageInfo end = ed.pageInfo();
+      CHECK(first.page == 1 && end.page == end.pages);
+      if (!ed.live()) CHECK(first.pages == pi.pages && end.pages == pi.pages);
+      ed.docStart();
+      while (ed.cursor() < keepAt) ed.right();
     }
     if (step % 997 == 0 && ed.live()) {
       // From the top, Down must reach the last line in steps that only go
@@ -1256,8 +1301,10 @@ static void testCanvasAndUi() {
                                   "a notice far too long for the bar, longer than the whole width of the screen"}) {
         ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%", icon,
                           notices);
-        ui::drawStatusBar(c, "", "", icon, notices);
-        ui::drawStatusBar(c, nullptr, nullptr, icon, notices);
+        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%", icon,
+                          notices, "1234 of 5678");
+        ui::drawStatusBar(c, "", "", icon, notices, "");
+        ui::drawStatusBar(c, nullptr, nullptr, icon, notices, "2 of 7");
       }
     }
     {

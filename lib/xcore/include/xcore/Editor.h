@@ -80,6 +80,16 @@ class Editor {
 
   size_t wordCount() const;
 
+  // Where the cursor is in the note, counted in screenfuls from its start:
+  // `page` of `pages`, both from 1. It lays the whole note out, so it costs
+  // time in proportion to the note's length: ask when it is needed, not on
+  // every keystroke of a long note.
+  struct PageInfo {
+    int page = 1;
+    int pages = 1;
+  };
+  PageInfo pageInfo() const;
+
   // --- Line model of the plain layout (public for tests) ---------------------
   Line lineAt(size_t lineStart) const;         // lineStart must begin a visual line
   Line lineContaining(size_t offset) const;

@@ -152,7 +152,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs) {
 
 // --- Shared drawing ------------------------------------------------------------------
 
-void App::drawStatus(const char* left, ui::ViewIcon icon) {
+void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page) {
   char notices[64];
   int n = 0;
   notices[0] = '\0';
@@ -164,7 +164,7 @@ void App::drawStatus(const char* left, ui::ViewIcon icon) {
   if (!keyboard::connected()) add("No keyboard");
   char battery[8];
   snprintf(battery, sizeof(battery), "%d%%", hw::batteryPercent());
-  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices);
+  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices, page);
 }
 
 void App::progress(const char* title, const char* body, hw::Refresh mode) {
@@ -418,6 +418,13 @@ void App::editNote() {
   bool wasFailed = saveFailed_;
   bool fullWarned = false;
   bool forceClean = false;
+  // "2 of 7" in the status bar. Working it out lays the whole note out, so for
+  // a long note it waits for a pause in the typing rather than being redone at
+  // every keystroke; a short one is cheap enough to keep exact.
+  constexpr size_t kPageEagerBytes = 6000;
+  constexpr uint32_t kPageIdleMs = 300;
+  xcore::Editor::PageInfo pageInfo = editor_.pageInfo();
+  bool pageStale = false;
 
   for (;;) {
     bool leave = false;
@@ -513,6 +520,7 @@ void App::editNote() {
           break;
       }
       if (edited) lastEditMs_ = millis();
+      pageStale = true;  // the text, the cursor or the layout may have changed
       if (full && !fullWarned) {
         // Tell the user once; typing into a full note is otherwise silently ignored.
         fullWarned = true;
@@ -554,6 +562,15 @@ void App::editNote() {
 
     // Status-bar changes that happen without a keystroke.
     if (keyboard::connected() != wasConnected || keyboard::capsLock() != wasCaps || saveFailed_ != wasFailed) dirty = true;
+    if (toggleView || settings) pageStale = true;
+    if (pageStale && (buf_.size() <= kPageEagerBytes || millis() - lastInputMs_ >= kPageIdleMs)) {
+      pageStale = false;
+      const xcore::Editor::PageInfo now = editor_.pageInfo();
+      if (now.page != pageInfo.page || now.pages != pageInfo.pages) {
+        pageInfo = now;
+        dirty = true;
+      }
+    }
 
     if (dirty) {
       wasConnected = keyboard::connected();
@@ -562,7 +579,9 @@ void App::editNote() {
       c.clear();
       // No word count here: it would change the status bar on every word and
       // turn each small typing update into a large one. The menu shows it.
-      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown);
+      char page[24];
+      snprintf(page, sizeof(page), "%d of %d", pageInfo.page, pageInfo.pages);
+      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown, page);
       const ui::TextArea area = ui::textArea(c);
       const uint32_t drawStart = millis();
       const bool scrolled = editor_.draw(c, area.x, area.y);

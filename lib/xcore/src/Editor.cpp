@@ -635,6 +635,42 @@ bool Editor::liveDraw(Canvas& canvas, int x0, int y0, bool showCursor) {
   return scrolled;
 }
 
+Editor::PageInfo Editor::pageInfo() const {
+  PageInfo info;
+  if (live_) {
+    // Lines differ in height, so a page is a screen's height of them.
+    const long screen = height_ > 0 ? height_ : 1;
+    const size_t rp = paraStart(cursor_);
+    VLine line = liveFirst(0, rp == 0);
+    long y = 0;
+    long cursorBottom = 0;
+    for (;;) {
+      y += line.height;
+      if (cursor_ >= line.start && (line.tail ? cursor_ <= line.end : cursor_ < line.end)) cursorBottom = y;
+      if (!liveNext(line, rp)) break;
+    }
+    info.pages = static_cast<int>((y + screen - 1) / screen);
+    info.page = static_cast<int>((cursorBottom + screen - 1) / screen);
+  } else {
+    Line line = lineAt(0);
+    long count = 0;
+    long cursorLine = 0;
+    for (;;) {
+      if (cursor_ >= line.start && ((line.hard || line.last) ? cursor_ <= line.end : cursor_ < line.end)) {
+        cursorLine = count;
+      }
+      ++count;
+      if (!nextLine(line)) break;
+    }
+    info.pages = static_cast<int>((count + rows_ - 1) / rows_);
+    info.page = static_cast<int>(cursorLine / rows_) + 1;
+  }
+  if (info.pages < 1) info.pages = 1;
+  if (info.page < 1) info.page = 1;
+  if (info.page > info.pages) info.page = info.pages;
+  return info;
+}
+
 size_t Editor::wordCount() const {
   size_t words = 0;
   bool inWord = false;
