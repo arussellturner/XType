@@ -417,6 +417,48 @@ bool Editor::ensureVisible() {
   return moved || pageMoved;
 }
 
+bool Editor::tap(int relX, int relY) {
+  const int x = relX < 0 ? 0 : relX;
+  const size_t old = cursor_;
+  if (live_) {
+    const size_t rp = paraStart(cursor_);
+    VLine line = liveLineContaining(top_, rp);
+    VLine hit = line;
+    bool pastEnd = false;
+    int y = 0;
+    for (;;) {
+      if (relY < y + line.height) {
+        hit = line;
+        pastEnd = false;
+        break;
+      }
+      hit = line;
+      y += line.height;
+      if (!liveNext(line, rp)) {
+        pastEnd = true;
+        break;
+      }
+      if (y + line.height > height_) break;
+    }
+    cursor_ = pastEnd ? hit.end : liveOffsetAtX(hit, x);
+  } else {
+    const int step = lineAdvance();
+    int targetRow = relY < 0 ? 0 : relY / step;
+    if (targetRow >= rows_) targetRow = rows_ - 1;
+    Line line = lineAt(top_);
+    bool pastEnd = false;
+    for (int r = 0; r < targetRow; ++r) {
+      if (!nextLine(line)) {
+        pastEnd = true;
+        break;
+      }
+    }
+    cursor_ = pastEnd ? line.end : offsetAtX(line, x);
+  }
+  preferredX_ = -1;
+  return cursor_ != old;
+}
+
 bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
   if (live_) return liveDraw(canvas, x0, y0, showCursor);
   const bool scrolled = ensureVisible();

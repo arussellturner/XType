@@ -1,9 +1,9 @@
 # XType
 
 A bare-bones, distraction-free Markdown writing firmware for the **Xteink X4**
-(ESP32-C3, verified on hardware) and **Xteink X4 Pro** (ESP32-S3, experimental
-build). Install it in your browser over USB as the sole firmware or side by
-side with
+(ESP32-C3) and **Xteink X4 Pro** (ESP32-S3), both verified on physical
+hardware. Install it in your browser over USB as the sole firmware or side by side
+with
 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), or
 launch it through
 [Launcher-X4](https://github.com/juicecultus/Launcher-X4).
@@ -31,9 +31,14 @@ sign-in completed, and a sync run: both notes on the test device then showed a
 sync time, and the clock it set survived a restart.
 
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
-`dist/CrossPoint-XType-x4pro.bin`) compile cleanly and pass manifest checks, but
-have not yet been flashed or tested on physical X4 Pro hardware. See
-[Not yet verified](#not-yet-verified) for what is left.
+`dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
+native SDMMC storage, CW2017 battery gauge, UC8179 quick partial-window typing
+waveforms with clean menu transitions, GT911 touch menus (hidden selection bar,
+dotted dividers, filled vector chevrons), touch cursor placement and swipe
+half-page scrolling, on-screen touch keyboard, capacitive Home short/long-press
+navigation, BLE keyboard typing, Google Drive sync, Time zone picker, and
+dual-booting with CrossPoint. See [Not yet verified](#not-yet-verified) for the
+few edge cases not yet exercised.
 
 ## Install
 
@@ -41,8 +46,9 @@ have not yet been flashed or tested on physical X4 Pro hardware. See
 
 Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 
-1. Choose **Xteink X4** or **Xteink X4 Pro (Experimental)**. *(On X4 Pro, expand
-   **More tools** and download a **16 MB flash backup** first.)*
+1. Choose **Xteink X4** or **Xteink X4 Pro**. *(Before flashing an X4 Pro for
+   the first time, expand **More tools** and download a **16 MB flash backup**
+   first.)*
 2. Choose **Dual Boot: XType + CrossPoint** or **XType Only**.
 3. Plug your device in via USB-C (hold power ~1 s if asleep), click **Connect via
    USB**, verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout, and
@@ -124,14 +130,14 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In every orientation on the X4, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro, those physical button boxes are hidden, tapping any menu item selects it directly (with `<` / `>` page and back controls in the heading), and an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
+In every orientation on the X4, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro, selection markers and physical button boxes are hidden, rows use generous touch spacing with dotted dividers and filled `▶` / `◀` vector chevrons, tapping any menu item selects it directly (with wider `◀` Back and `◀ 1/2 ▶` page controls in the heading), and an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
 
 | Menu item | What it does |
 | --- | --- |
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
+| Settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), **Time zone** (23 global zones saved to `/XType/config.json`), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
 | Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) using clean-up refreshes and automatic 3× clock handshake retries |
@@ -157,9 +163,10 @@ cycles portrait, landscape and their flipped versions.
 
 | Key | Action |
 | --- | --- |
-| Esc, or the Back button | Menu |
-| Ctrl+P, or the OK button | Switch between the plain and the rendered view (see below) |
-| Ctrl+I, or hold the OK button | Note settings: rename the note, Save / Sync, word count, last save and last sync (plus On-screen keyboard toggle on X4 Pro) |
+| Esc, or the Back button | X4: Menu · X4 Pro: short press bottom Home opens/closes Note settings, long press goes straight to Home menu |
+| Ctrl+P, OK button, or tap `[M↓]` / `Aa` | Switch between the plain and the rendered view (see below) |
+| Ctrl+I, hold OK, or long-press note (X4 Pro) | Note settings (2×2 stats infographic + Save / Sync, Rename, On-screen keyboard toggle, Markdown ReadMe, Home screen) |
+| Tap / swipe note (X4 Pro) | Tap anywhere in text to move the cursor (plain & rendered); swipe up/down or left/right to scroll half a page |
 | Ctrl+S | Save now (saving is otherwise automatic) |
 | Ctrl+= / Ctrl+- | Larger / smaller text |
 | Ctrl+L | Redraw the screen cleanly (clears ghosting) |
@@ -168,14 +175,16 @@ cycles portrait, landscape and their flipped versions.
 | Ctrl+Home / Ctrl+End | Start / end of the note |
 | Side and Left/Right buttons | Half a page up / down |
 
-The Command key on Mac-style keyboards works as Ctrl. Held keys repeat.
+The Command key on Mac-style keyboards works as Ctrl.
 
 A keyboard only says when a key goes down and when it comes up; the repeats in
-between are typed by XType. So that a lost "key up" cannot leave a key typing by
-itself (the link stalling, or the keyboard being switched off, with a key
-down), XType asks the keyboard several times a second, while a key repeats,
-whether it is still there, and stops repeating when it has not answered for
-about half a second.
+between are generated by XType. Printable keys (`Char`, `Enter`, `Tab`) never
+auto-repeat — so fast double letters like "Mississippi" work normally while a
+dropped "key up" packet can never print runaway text. Only `Backspace`,
+`Delete`, and navigation keys repeat (at most one queued repeat per tick, capped
+at 5 s, and cleared on any report change, touch, or button press). While a
+repeatable key is held, XType also polls the keyboard every 150 ms via GATT and
+stops repeating if no answer arrives within 450 ms.
 
 The bar at the top of a note shows, from the right: the battery level, the
 view (the Markdown mark for plain, **Aa** for rendered), and the page.
@@ -210,34 +219,39 @@ more of the screen is redrawn for that one keystroke.
 
 ### Note settings and times
 
-Hold OK (about 0.7 s) or press Ctrl+I in a note. **Rename** changes the note's
-name on the card; if the note has been uploaded, the next sync renames the file
-on Drive instead of uploading a second copy. **Save / Sync** starts a Google
-Drive sync directly from the open note (using clean-up screen refreshes so the
-progress screen stays crisp and automatically retrying the network handshake up
-to 3 times). **Last synced** shows the date and time of the last upload and how
-many words the note had then.
+In a note, hold OK (about 0.7 s), press `Ctrl+I`, or on X4 Pro short-press the
+bottom capacitive Home button (short-pressing again returns to the note; long-pressing
+exits straight to the Home menu). A 2×2 infographic card at the top shows
+**Words**, **Synced words**, **Last saved**, and **Last synced**, with clickable
+items below: **Save / Sync** (starts a Google Drive sync directly from the open
+note with clean-up refreshes and up to 3 handshake retries), **Rename** (the next
+sync renames the Drive file instead of uploading a copy), **On-screen keyboard**
+(touch devices), **Markdown ReadMe**, and **Home screen**.
 
 The X4 has no battery-backed clock. XType sets its clock from the network at
 each sync and carries it across sleep and restarts with the chip's low-power
 timer, which is not precise: expect it to drift, probably by minutes a day
-(not measured). If the clock has never been set, or
-power was lost since, times show as "Time not known" until the next sync and
-the main menu leaves them out. Times are in UTC unless a time zone is set: add
-`"timezone": "PST8PDT,M3.2.0,M11.1.0"` (a POSIX TZ string) to
-`/XType/config.json`, or send `xt tz <string>` over USB.
+(not measured). If the clock has never been set, or power was lost since, times
+show as "Time not known" until the next sync and the main menu leaves them out.
+Times default to UTC unless configured under **Settings → Time zone** (23 global
+zones saved to `/XType/config.json`) or via `xt tz <posix-tz>` over USB.
 
 ### Screen speed
 
-The X4's panel sits behind a controller chip, and every change to the screen is
-one update that has to finish before the next can start. **Screen updates**,
-under Settings, chooses how each one is done:
+The X4's and X4 Pro's panels sit behind a controller chip, and every change to
+the screen is one update that has to finish before the next can start.
+**Screen updates**, under Settings, chooses how each one is done:
 
 | Setting | Time per keystroke (measured) | How |
 | --- | --- | --- |
-| Crisp | about 520 ms | The panel's built-in partial waveform |
-| Fast (default) | about 130 ms | XType's own waveform, 6 frames |
-| Fastest | about 70 ms | XType's own waveform, 3 frames |
+| Crisp | about 520 ms (X4 SSD1677) | The panel's built-in partial waveform |
+| Fast (default) | about 130 ms (X4) / ~170 ms (X4 Pro UC8179) | XType's own waveform, 6 frames (3 on X4 Pro) |
+| Fastest | about 70 ms (X4 SSD1677) | XType's own waveform, 3 frames |
+
+On the X4 Pro (`UC8179`), typing uses direct partial-window RAM writes and
+custom short waveforms (~170 ms per keystroke vs. ~670–810 ms for SDK full/window
+updates), and transitioning from quick typing into any menu automatically triggers
+a clearing clean-up refresh so custom typing LUTs never leave ghosting behind.
 
 Moving through a menu costs the same as a keystroke; a whole-screen change in
 Fast takes about 250 ms. Button presses made while the screen is updating are
@@ -309,14 +323,10 @@ note at the cursor.
 - Sleep/wake in each dual-boot firmware keeping that firmware selected, and
   CrossPoint's refusal of in-app OTA/SD firmware updates while XType is in
   `ota_0` (both XType -> CrossPoint and CrossPoint -> XType switching have been
-  verified on the X4).
-- All Xteink X4 Pro (`esp32s3`) runtime behavior: `dist/XType-x4pro.bin` and
-  `dist/CrossPoint-XType-x4pro.bin` compile cleanly and match manifest checks,
-  and the on-screen touch keyboard layout/hit-testing passes host tests across
-  all four orientations and all 95 printable ASCII characters, but the images
-  have not yet been flashed onto physical X4 Pro hardware (native SDMMC, GT911
-  touch & on-screen keyboard, `EXT1` long-press wake, CW2017 battery gauge, and
-  any non-SSD1677 panel batch fallback).
+  verified on both X4 and X4 Pro).
+- X4 Pro `EXT1` long-press wake from deep sleep and non-UC8179 X4 Pro panel
+  batches (physical verification used a UC8179 X4 Pro unit; SSD1677 X4 Pro builds
+  remain untested in hardware).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
 - How rendered editing looks and feels on the panel. Its layout, cursor and
@@ -342,7 +352,7 @@ X4's shared display/SD bus.
 
 ```sh
 .tools/venv/bin/pio run                       # builds dist/XType.bin (ESP32-C3 X4)
-.tools/venv/bin/pio run -e x4pro              # builds dist/XType-x4pro.bin (ESP32-S3 X4 Pro, experimental)
+.tools/venv/bin/pio run -e x4pro              # builds dist/XType-x4pro.bin (ESP32-S3 X4 Pro)
 crosspoint/build.sh --target all              # builds dist/CrossPoint-XType.bin and CrossPoint-XType-x4pro.bin
 scripts/build_guide_pdf.sh                    # regenerates docs/XType-Guide.pdf
 scripts/build_web.sh                          # assembles web/firmware/ + manifest.json
@@ -364,9 +374,9 @@ testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
 for the quick screen updates, `xt epd` reads the display controller's status
-and factory settings, `xt replay` / `xt replaystat` measure how promptly keys
-reach the app, and `xt kb` asks the keyboard whether it is there and shows how
-often auto-repeat has had to be stopped.
+and factory settings, `xt replay` / `xt replaystat` measure how promptly keys reach the app, `xt kb`
+asks the keyboard whether it is there and dumps recent raw HID reports/decoder
+state, and `xt kbreconnect` drops and re-establishes the BLE link.
 
 Log lines are never waited for: if nothing is reading the USB port they are
 dropped. (Waiting for room in the port's buffer, which is the Arduino default,

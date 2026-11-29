@@ -34,9 +34,10 @@ class App : private drive::Ui {
   void newNote();
   void openNoteMenu();
   void fontSettingsMenu();
+  void timezoneMenu();
   void markdownHelp();
-  // Details of the open note, and renaming it.
-  void noteSettings();
+  // Details of the open note, and renaming it. Returns true to exit to Home screen.
+  bool noteSettings();
   void renameNote();
   void bluetoothMenu();
   void bluetoothPair();
@@ -53,7 +54,7 @@ class App : private drive::Ui {
   // instruction shown above the button labels. onIdle, if given, is called about
   // once a second and returns true when it changed the menu.
   int runMenu(xcore::ui::Menu& menu, const char* okLabel, const char* note = nullptr,
-              const std::function<bool(xcore::ui::Menu&)>& onIdle = {});
+              const std::function<bool(xcore::ui::Menu&)>& onIdle = {}, bool* longBackOut = nullptr);
   // Text entry; true on Enter/OK, false on Esc/Back.
   bool textEntry(const char* title, const char* prompt, xcore::ui::TextField& field, const char* okLabel);
   // Button icons along the edge nearest the physical front buttons in all four
@@ -65,7 +66,8 @@ class App : private drive::Ui {
   // refresh by default so the screen does not sit grey while work runs.
   void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Clean);
   void drawStatus(const char* left, xcore::ui::ViewIcon icon = xcore::ui::ViewIcon::None,
-                  const char* page = nullptr, bool kbButton = false, bool kbActive = false);
+                  const char* page = nullptr, bool kbButton = false, bool kbActive = false,
+                  bool backArrow = false);
 
   // --- Note handling -------------------------------------------------------------
   bool openNote(const std::string& name, uint32_t cursor);

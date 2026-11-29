@@ -76,6 +76,9 @@ class Editor {
   void pageDown();
   void docStart();
   void docEnd();
+  // Moves the cursor to the character nearest to `(relX, relY)` relative to
+  // the text area origin. Returns true if the cursor position changed.
+  bool tap(int relX, int relY);
 
   // Draws the visible lines with the top-left of the text area at (x, y), and
   // the cursor unless showCursor is false. Returns true if this draw scrolled

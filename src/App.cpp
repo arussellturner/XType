@@ -59,7 +59,9 @@ bool isDown(const KeyEvent& e) {
 bool isSelect(const KeyEvent& e) {
   return e.key == Key::Enter || e.key == Key::BtnConfirm || e.key == Key::BtnConfirmLong;
 }
-bool isBack(const KeyEvent& e) { return e.key == Key::Escape || e.key == Key::BtnBack; }
+bool isBack(const KeyEvent& e) {
+  return e.key == Key::Escape || e.key == Key::BtnBack || e.key == Key::BtnBackLong;
+}
 
 void logHeap(const char* tag) {
   Serial.printf("[heap] %-22s free=%u largest=%u\n", tag, static_cast<unsigned>(hw::freeHeap()),
@@ -77,10 +79,23 @@ std::string bluetoothStatus() {
 bool backPressed() {
   KeyEvent ev;
   while (hw::pollButton(ev) || console::poll(ev)) {
-    if (ev.key == Key::BtnBack) return true;
+    if (ev.key == Key::BtnBack || ev.key == Key::BtnBackLong) return true;
     if (ev.key == Key::BtnPower) hw::show(hw::Refresh::Clean);  // refresh works here too
   }
   return false;
+}
+
+// Returns +1 for forward (swipe up or left), -1 for backward (swipe down or right).
+int swipeDir(const xcore::Canvas& c, const hw::TouchEvent& tev) {
+  int sx = 0, sy = 0, ex = 0, ey = 0;
+  c.mapTouch(tev.nx, tev.ny, sx, sy);
+  c.mapTouch(tev.endNx, tev.endNy, ex, ey);
+  const int dx = ex - sx;
+  const int dy = ey - sy;
+  const int adx = dx < 0 ? -dx : dx;
+  const int ady = dy < 0 ? -dy : dy;
+  if (ady >= adx) return dy < 0 ? 1 : -1;
+  return dx < 0 ? 1 : -1;
 }
 
 }  // namespace
@@ -145,6 +160,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     hw::TouchEvent tev;
     if (hw::pollTouch(tev)) {
       lastInputMs_ = millis();
+      keyboard::cancelRepeat();
       if (touchOut) {
         *touchOut = tev;
         ev = KeyEvent{};
@@ -156,6 +172,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     }
     if (hw::pollButton(ev) || console::poll(ev)) {
       lastInputMs_ = millis();
+      keyboard::cancelRepeat();
       if (ev.key == Key::BtnPower) {
         // Short press, on any screen: redraw what is showing with a clean-up
         // refresh. The canvas still holds the current screen.
@@ -181,7 +198,8 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
 
 // --- Shared drawing ------------------------------------------------------------------
 
-void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page, bool kbButton, bool kbActive) {
+void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page, bool kbButton, bool kbActive,
+                     bool backArrow) {
   char notices[64];
   int n = 0;
   notices[0] = '\0';
@@ -193,7 +211,7 @@ void App::drawStatus(const char* left, ui::ViewIcon icon, const char* page, bool
   if (!keyboard::connected() && !kbActive) add("No keyboard");
   char battery[8];
   snprintf(battery, sizeof(battery), "%d%%", hw::batteryPercent());
-  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices, page, kbButton, kbActive);
+  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices, page, kbButton, kbActive, backArrow);
 }
 
 void App::progress(const char* title, const char* body, hw::Refresh mode) {
@@ -243,7 +261,9 @@ void App::drawControls(const char* back, const char* ok, bool upDown, const char
   }
 }
 
-int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const std::function<bool(ui::Menu&)>& onIdle) {
+int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const std::function<bool(ui::Menu&)>& onIdle,
+                 bool* longBackOut) {
+  if (longBackOut) *longBackOut = false;
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
   const bool showBack = touch && menu.title != "XType";
@@ -267,6 +287,14 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
     while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;  // take everything pending, then redraw once
       if (ev.key == Key::None && touch) {
+        if (tev.swipe) {
+          if (layout.pages > 1) {
+            menu.selected = swipeDir(c, tev) > 0 ? layout.nextPageIndex : layout.prevPageIndex;
+            mode = hw::Refresh::Page;
+            dirty = true;
+          }
+          continue;
+        }
         int tx = 0, ty = 0;
         c.mapTouch(tev.nx, tev.ny, tx, ty);
         const int hit = layout.hitTestRow(tx, ty);
@@ -275,19 +303,19 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
           return hit;
         }
         if (layout.titleH > 0 && ty >= layout.titleY - 12 && ty < layout.titleY + layout.titleH + 12) {
-          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 68) {
+          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 76) {
             menu.selected = layout.nextPageIndex;
             mode = hw::Refresh::Page;
             dirty = true;
             continue;
           }
-          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 136) {
+          if (layout.pages > 1 && tx >= layout.area.x + layout.area.width - 152) {
             menu.selected = layout.prevPageIndex;
             mode = hw::Refresh::Page;
             dirty = true;
             continue;
           }
-          if (showBack && tx < layout.area.x + 150) return -1;
+          if (showBack && tx < layout.area.x + 180) return -1;
         }
         continue;
       }
@@ -300,6 +328,7 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
       } else if (isSelect(ev) && !ev.repeat) {
         if (!menu.items.empty()) return menu.selected;
       } else if (isBack(ev) && !ev.repeat) {
+        if (longBackOut) *longBackOut = (ev.key == Key::BtnBackLong);
         return -1;
       }
     }
@@ -378,6 +407,7 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
     while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;
       if (ev.key == Key::None && touch) {
+        if (tev.swipe) continue;
         int tx = 0, ty = 0;
         c.mapTouch(tev.nx, tev.ny, tx, ty);
         if (ui::hitTestKeyboardToggle(c, tx, ty)) {
@@ -607,6 +637,18 @@ void App::editNote() {
       bool edited = false;
       bool full = false;
       if (ev.key == Key::None && touch) {
+        if (tev.swipe) {
+          int sx = 0, sy = 0;
+          c.mapTouch(tev.nx, tev.ny, sx, sy);
+          if (oskVisible_ && sy >= osk_.top(c)) continue;
+          if (swipeDir(c, tev) > 0) {
+            editor_.pageDown();
+          } else {
+            editor_.pageUp();
+          }
+          dirty = true;
+          continue;
+        }
         int tx = 0, ty = 0;
         c.mapTouch(tev.nx, tev.ny, tx, ty);
         if (ui::hitTestKeyboardToggle(c, tx, ty)) {
@@ -614,6 +656,8 @@ void App::editNote() {
           applyLayout();
           forcePage = true;
           dirty = true;
+        } else if (ui::hitTestViewToggle(c, tx, ty)) {
+          toggleView = true;
         } else if (oskVisible_ && ty >= osk_.top(c)) {
           const ui::OskResult res = osk_.hitTest(c, tx, ty);
           switch (res.action) {
@@ -664,8 +708,9 @@ void App::editNote() {
           dirty = true;
         } else if (tev.longPress) {
           settings = true;
-        } else if (!oskVisible_) {
-          toggleView = true;
+        } else if (ty >= ui::statusBarHeight()) {
+          const ui::TextArea area = ui::textArea(c);
+          if (editor_.tap(tx - area.x, ty - area.y)) dirty = true;
         }
         continue;
       }
@@ -746,7 +791,18 @@ void App::editNote() {
           swapFrontUpDown() ? editor_.pageUp() : editor_.pageDown();
           break;
         case Key::Escape:
+          if (!ev.repeat) leave = true;
+          break;
         case Key::BtnBack:
+          if (!ev.repeat) {
+            if (touch) {
+              settings = true;
+            } else {
+              leave = true;
+            }
+          }
+          break;
+        case Key::BtnBackLong:
           if (!ev.repeat) leave = true;
           break;
         case Key::BtnConfirm:
@@ -792,7 +848,7 @@ void App::editNote() {
     if (settings) {
       saveNow();
       rememberPosition();
-      noteSettings();
+      if (noteSettings()) return;
       applyLayout();
       dirty = true;
       forcePage = true;
@@ -865,12 +921,13 @@ void App::mainMenu() {
     ui::Menu menu;
     menu.title = "XType";
     std::vector<Entry> entries;
-    auto add = [&](Action a, const std::string& label, std::string value = {}, const std::string& note = {}) {
+    auto add = [&](Action a, const std::string& label, std::string value = {}, const std::string& note = {},
+                   bool submenu = false) {
       if (a == selected.action && note == selected.note) menu.selected = static_cast<int>(entries.size());
       entries.push_back({a, note});
-      menu.add(label, std::move(value), a == Recent);
+      menu.add(label, std::move(value), a == Recent, {}, submenu);
     };
-    add(New, "New note");
+    add(New, "New note", {}, {}, true);
     const std::vector<storage::NoteInfo> infos = storage::noteInfos(recent);
     for (size_t k = 0; k < recent.size(); ++k) {
       const std::string& name = recent[k];
@@ -885,12 +942,12 @@ void App::mainMenu() {
       entries.push_back({Recent, name});
       menu.add(name, {}, true, detail);
     }
-    add(AllNotes, "All notes");
-    add(FontSettings, "Settings", ">");
+    add(AllNotes, "All notes", {}, {}, true);
+    add(FontSettings, "Settings", {}, {}, true);
     const size_t btIndex = entries.size();
-    add(Bluetooth, "Keyboard", bluetoothStatus());
+    add(Bluetooth, "Keyboard", bluetoothStatus(), {}, true);
     const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
-    add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid);
+    add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid, {}, true);
     add(Sync, "Sync / Save", drive::signedIn() ? "" : "Not signed in");
     if (hw::launcherPresent()) add(Launcher, "Exit to Launcher");
     if (hw::otherAppPresent()) add(OtherApp, "Switch to CrossPoint");
@@ -961,8 +1018,49 @@ void App::mainMenu() {
   }
 }
 
+namespace {
+struct TimezoneOption {
+  const char* label;
+  const char* shortName;
+  const char* posix;
+};
+
+constexpr TimezoneOption kTimezones[] = {
+    {"UTC (GMT)", "UTC", "UTC0"},
+    {"US Pacific (Los Angeles)", "Pacific", "PST8PDT,M3.2.0,M11.1.0"},
+    {"US Mountain (Denver)", "Mountain", "MST7MDT,M3.2.0,M11.1.0"},
+    {"US Arizona (Phoenix)", "Arizona", "MST7"},
+    {"US Central (Chicago)", "Central", "CST6CDT,M3.2.0,M11.1.0"},
+    {"US Eastern (New York)", "Eastern", "EST5EDT,M3.2.0,M11.1.0"},
+    {"US Alaska (Anchorage)", "Alaska", "AKST9AKDT,M3.2.0,M11.1.0"},
+    {"US Hawaii (Honolulu)", "Hawaii", "HST10"},
+    {"Atlantic (Halifax)", "Atlantic", "AST4ADT,M3.2.0,M11.1.0"},
+    {"Newfoundland (St. John's)", "Newfoundland", "NST3:30NDT,M3.2.0,M11.1.0"},
+    {"Mexico City", "Mexico City", "CST6"},
+    {"Sao Paulo (BRT)", "Sao Paulo", "<-03>3"},
+    {"UK / Ireland (London)", "London", "GMT0BST,M3.5.0/1,M10.5.0"},
+    {"Central Europe (Berlin/Paris)", "CET", "CET-1CEST,M3.5.0,M10.5.0/3"},
+    {"Eastern Europe (Athens/Bucharest)", "EET", "EET-2EEST,M3.5.0/3,M10.5.0/4"},
+    {"South Africa (Johannesburg)", "SAST", "SAST-2"},
+    {"Dubai (GST)", "Dubai", "<+04>-4"},
+    {"India (IST)", "India", "IST-5:30"},
+    {"Singapore / Hong Kong / China", "SGT/CST", "<+08>-8"},
+    {"Japan / Korea (Tokyo/Seoul)", "JST/KST", "JST-9"},
+    {"Australia Eastern (Sydney)", "Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3"},
+    {"Australia Queensland (Brisbane)", "Brisbane", "AEST-10"},
+    {"New Zealand (Auckland)", "Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"},
+};
+
+std::string timezoneShortName(const std::string& posix) {
+  for (const TimezoneOption& tz : kTimezones) {
+    if (posix == tz.posix) return tz.shortName;
+  }
+  return posix.size() > 12 ? posix.substr(0, 12) : posix;
+}
+}  // namespace
+
 void App::fontSettingsMenu() {
-  enum Item { Typeface, Size, Orient, Speed, Markdown };
+  enum Item { Typeface, Size, Orient, Speed, Timezone, Markdown };
   int selected = Typeface;
   for (;;) {
     ui::Menu menu;
@@ -975,12 +1073,17 @@ void App::fontSettingsMenu() {
     // A frame count set by hand in settings.json is shown as what it is.
     const bool custom = storage::kSpeedFrames[speed] != settings_.fastFrames;
     menu.add("Screen updates", custom ? std::to_string(settings_.fastFrames) + " frames" : storage::kSpeedNames[speed]);
-    menu.add("Markdown ReadMe", ">");
+    menu.add("Time zone", timezoneShortName(storage::timezone()), false, {}, true);
+    menu.add("Markdown ReadMe", {}, false, {}, true);
     menu.selected = selected;
 
     const int i = runMenu(menu, "Select");
     if (i < 0) return;
     selected = i;
+    if (i == Timezone) {
+      timezoneMenu();
+      continue;
+    }
     if (i == Markdown) {
       markdownHelp();
       continue;
@@ -1011,6 +1114,24 @@ void App::fontSettingsMenu() {
   }
 }
 
+void App::timezoneMenu() {
+  const std::string current = storage::timezone();
+  ui::Menu menu;
+  menu.title = "Time zone";
+  int k = 0;
+  for (const TimezoneOption& tz : kTimezones) {
+    const bool active = current == tz.posix;
+    if (active) menu.selected = k;
+    menu.add(tz.label, active ? "Active" : "");
+    ++k;
+  }
+  const int i = runMenu(menu, "Select");
+  if (i < 0 || i >= static_cast<int>(sizeof(kTimezones) / sizeof(kTimezones[0]))) return;
+  if (!storage::setTimezone(kTimezones[i].posix)) {
+    message("Time zone", "Could not write /XType/config.json on the SD card.");
+  }
+}
+
 void App::markdownHelp() {
   // The help is itself Markdown, shown with the note renderer, so it doubles as
   // a demonstration. Code spans show the marks exactly as typed.
@@ -1022,8 +1143,10 @@ void App::markdownHelp() {
       "\n"
       "## Switching views\n"
       "\n"
-      "In a note, press the **OK** button or `Ctrl+P` to switch. In the rendered view, the line you are typing on "
-      "still shows its marks. Hold **OK** for the note's settings.\n"
+      "In a note, press the **OK** button or `Ctrl+P` to switch (or tap the view icon on X4 Pro). In the rendered "
+      "view, the line you are typing on still shows its marks. On X4 Pro, tap text to place the cursor and swipe to "
+      "scroll. Hold **OK** (or short-press Home / long-press the screen on X4 Pro) for the note's settings; "
+      "long-press Home on X4 Pro to return to the main menu.\n"
       "\n"
       "## Marks\n"
       "\n"
@@ -1060,8 +1183,8 @@ void App::markdownHelp() {
     if (dirty) {
       c.clear();
       char left[48];
-      snprintf(left, sizeof(left), touch ? "< Markdown   page %d" : "Markdown   page %d", view.page() + 1);
-      drawStatus(left);
+      snprintf(left, sizeof(left), "Markdown   page %d", view.page() + 1);
+      drawStatus(left, ui::ViewIcon::None, nullptr, false, false, touch);
       view.draw(c, area.x, area.y);
       drawControls("Back", "", true, nullptr);
       hw::show(hw::Refresh::Page);
@@ -1071,6 +1194,10 @@ void App::markdownHelp() {
     hw::TouchEvent tev;
     if (!nextEvent(ev, 100, touch ? &tev : nullptr)) continue;
     if (ev.key == Key::None && touch) {
+      if (tev.swipe) {
+        dirty = swipeDir(c, tev) > 0 ? view.nextPage() : view.prevPage();
+        continue;
+      }
       int tx = 0, ty = 0;
       c.mapTouch(tev.nx, tev.ny, tx, ty);
       if (ty < ui::statusBarHeight() + 16 && tx < 200) return;
@@ -1090,38 +1217,51 @@ void App::markdownHelp() {
   }
 }
 
-void App::noteSettings() {
+bool App::noteSettings() {
   for (;;) {
-    if (noteName_.empty()) return;
+    if (noteName_.empty()) return false;
     const storage::NoteInfo info = storage::noteInfos({noteName_}).front();
     ui::Menu menu;
     menu.title = noteName_;
-    menu.add("Rename");
-    menu.add("Words", std::to_string(editor_.wordCount()));
-    menu.add("Last saved", info.savedAt ? storage::formatWhen(info.savedAt, false)
-                                        : storage::clockValid() ? "Not yet" : "Time not known");
-    if (info.syncedAt) {
-      menu.add("Last synced", storage::formatWhen(info.syncedAt, false));
-      menu.add("Words when synced", std::to_string(info.syncedWords));
-    } else {
-      menu.add("Last synced", "Not synced");
-    }
+    menu.addStat("Words", std::to_string(editor_.wordCount()));
+    menu.addStat("Synced words", info.syncedAt ? std::to_string(info.syncedWords) : "-");
+    menu.addStat("Last saved", info.savedAt ? storage::formatWhen(info.savedAt, false)
+                                            : storage::clockValid() ? "Not yet" : "Time not known");
+    menu.addStat("Last synced", info.syncedAt ? storage::formatWhen(info.syncedAt, false) : "Not synced");
+
     const int syncIndex = static_cast<int>(menu.items.size());
     menu.add("Save / Sync", drive::signedIn() ? "" : "Not signed in");
+    const int renameIndex = static_cast<int>(menu.items.size());
+    menu.add("Rename", {}, false, {}, true);
     int oskIndex = -1;
     if (hw::hasTouch()) {
       oskIndex = static_cast<int>(menu.items.size());
       menu.add("On-screen keyboard", oskVisible_ ? "Shown" : "Hidden");
     }
-    const int i = runMenu(menu, "Select", storage::clockValid() ? nullptr : "The clock is set during a sync.");
-    if (i < 0) return;
-    if (i == 0) {
-      renameNote();
-    } else if (i == syncIndex) {
+    const int mdIndex = static_cast<int>(menu.items.size());
+    menu.add("Markdown ReadMe", {}, false, {}, true);
+    const int homeIndex = static_cast<int>(menu.items.size());
+    const std::string homeHint =
+        hw::hasTouch()
+            ? "When you're viewing a note, a short press of the bottom button opens the note settings, "
+              "a long press brings you to the home menu."
+            : "";
+    menu.add("Home screen", {}, false, homeHint, true, true);
+    bool longBack = false;
+    const int i = runMenu(menu, "Select", storage::clockValid() ? nullptr : "The clock is set during a sync.", {},
+                          &longBack);
+    if (i < 0) return longBack;
+    if (i == syncIndex) {
       syncNow();
+    } else if (i == renameIndex) {
+      renameNote();
     } else if (i == oskIndex) {
       oskVisible_ = !oskVisible_;
-      return;
+      return false;
+    } else if (i == mdIndex) {
+      markdownHelp();
+    } else if (i == homeIndex) {
+      return true;
     }
   }
 }
@@ -1230,7 +1370,7 @@ void App::bluetoothMenu() {
     ui::Menu menu;
     menu.title = "Keyboard";
     menu.add("Status", bluetoothStatus());
-    menu.add("Pair a new keyboard");
+    menu.add("Pair a new keyboard", {}, false, {}, true);
     const uint8_t paired = BleHid.pairedCount();
     for (uint8_t k = 0; k < paired; ++k) menu.add(std::string("Forget ") + BleHid.paired(k).name);
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {

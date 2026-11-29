@@ -29,6 +29,22 @@ constexpr uint8_t kModGui = 0x88;
 
 bool isErrorCode(uint8_t usage) { return usage >= 0x01 && usage <= 0x03; }
 
+bool isRepeatableKey(Key key) {
+  switch (key) {
+    case Key::Backspace:
+    case Key::Delete:
+    case Key::Left:
+    case Key::Right:
+    case Key::Up:
+    case Key::Down:
+    case Key::PageUp:
+    case Key::PageDown:
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool contains(const uint8_t keys[6], uint8_t usage) {
   for (int i = 0; i < 6; ++i) {
     if (keys[i] == usage) return true;
@@ -61,6 +77,32 @@ bool HidKeyboard::reportHasKey(const uint8_t* data, size_t len, uint8_t usage) {
   uint8_t mods;
   const uint8_t* keys;
   return usage != 0 && splitReport(data, len, mods, keys) && contains(keys, usage);
+}
+
+bool HidKeyboard::reportHasAnyKey(const uint8_t* data, size_t len) {
+  uint8_t mods;
+  const uint8_t* keys;
+  if (!splitReport(data, len, mods, keys)) return false;
+  for (int i = 0; i < 6; ++i) {
+    if (keys[i] != 0) return true;
+  }
+  return false;
+}
+
+void HidKeyboard::purgeRepeats() {
+  if (tail_ == head_) return;
+  int write = tail_;
+  for (int idx = tail_; idx != head_; idx = (idx + 1) % kQueueLen) {
+    if (queue_[idx].repeat) continue;
+    queue_[write] = queue_[idx];
+    write = (write + 1) % kQueueLen;
+  }
+  head_ = write;
+}
+
+void HidKeyboard::cancelRepeat() {
+  repeatUsage_ = 0;
+  purgeRepeats();
 }
 
 void HidKeyboard::holdRepeat(uint32_t nowMs) {
@@ -175,6 +217,7 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
     if (isErrorCode(keys[i])) return;
   }
 
+  if (std::memcmp(prev_, keys, sizeof(prev_)) != 0 || mods != mods_) purgeRepeats();
   mods_ = mods;
   for (int i = 0; i < 6; ++i) {
     const uint8_t usage = keys[i];
@@ -186,8 +229,9 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
     KeyEvent ev;
     if (!translate(usage, mods, ev)) continue;
     push(ev);
-    // The newest key takes over auto-repeat; shortcuts (Ctrl+letter) never repeat.
-    if (ev.key == Key::Char && ev.ctrl) {
+    // Only navigation/erase keys auto-repeat; printable characters never
+    // auto-repeat so a missed key-up notification can never spam text.
+    if (!isRepeatableKey(ev.key) || (ev.key == Key::Char && ev.ctrl)) {
       repeatUsage_ = 0;
     } else {
       repeatUsage_ = usage;
@@ -206,22 +250,20 @@ void HidKeyboard::tick(uint32_t nowMs) {
     return;
   }
   // Signed distance so millis() wrap-around is harmless.
-  int emitted = 0;
-  while (static_cast<int32_t>(nowMs - repeatNextMs_) >= 0 && emitted < 16) {
-    KeyEvent ev;
-    // A modifier pressed mid-hold can turn the repeating key into a shortcut;
-    // shortcuts never repeat.
-    if (!translate(repeatUsage_, mods_, ev) || (ev.key == Key::Char && ev.ctrl)) {
-      repeatUsage_ = 0;
-      return;
-    }
-    ev.repeat = true;
-    push(ev);
-    repeatNextMs_ += kRepeatIntervalMs;
-    ++emitted;
+  if (static_cast<int32_t>(nowMs - repeatNextMs_) < 0) return;
+  // Never stack repeats behind unconsumed keys, and never burst multiple repeats.
+  if (head_ != tail_) {
+    repeatNextMs_ = nowMs + kRepeatIntervalMs;
+    return;
   }
-  // After a long stall (a screen refresh), do not owe a burst of catch-up repeats.
-  if (static_cast<int32_t>(nowMs - repeatNextMs_) >= 0) repeatNextMs_ = nowMs + kRepeatIntervalMs;
+  KeyEvent ev;
+  if (!translate(repeatUsage_, mods_, ev) || !isRepeatableKey(ev.key) || (ev.key == Key::Char && ev.ctrl)) {
+    repeatUsage_ = 0;
+    return;
+  }
+  ev.repeat = true;
+  push(ev);
+  repeatNextMs_ = nowMs + kRepeatIntervalMs;
 }
 
 }  // namespace xcore

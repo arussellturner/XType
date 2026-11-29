@@ -49,19 +49,20 @@
           <button type="button" class="device-tab" id="tab-x4pro" data-device="x4pro" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 Pro</span>
-              <span class="badge badge-warn">Experimental</span>
+              <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-S3 · 16 MB Flash · Touch + BLE Keyboard</div>
           </button>
         </div>
 
-        <div class="banner banner-warn hidden" id="x4pro-notice">
-          <strong>X4 Pro builds are experimental (not yet tested on physical X4 Pro hardware).</strong>
+        <div class="banner hidden" id="x4pro-notice">
+          <strong>Xteink X4 Pro controls &amp; first-time backup tip:</strong>
           Before flashing an X4 Pro for the first time, expand <strong>More tools</strong> below and run
           <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware. On X4 Pro, tap any menu item
-          directly to select it, tap the touchscreen to toggle Plain/Rendered in notes, long-press for Note Settings,
-          tap the capacitive Home key for Back, and use the top-right keyboard icon for the full-ASCII on-screen touch
-          keyboard in any orientation.
+          directly to select it, tap in a note to move the cursor, swipe to scroll half a page, tap
+          <code>[M↓]</code>/<code>Aa</code> to toggle Plain/Rendered, short-press capacitive <strong>Home</strong> for Note
+          Settings (or long-press for the Home screen), and use the top-right keyboard icon for the full-ASCII on-screen
+          touch keyboard in any orientation.
         </div>
       </section>
 
@@ -187,7 +188,7 @@
             <div class="tool-item">
               <div class="tool-text">
                 <strong>Backup full flash (16 MB)</strong>
-                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before testing experimental X4 Pro builds.</span>
+                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before flashing an X4 Pro for the first time.</span>
               </div>
               <button type="button" class="btn" id="btn-backup" disabled>Download 16 MB Backup</button>
             </div>

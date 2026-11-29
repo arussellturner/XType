@@ -47,7 +47,10 @@ bool hasTouch();
 struct TouchEvent {
   float nx = 0;
   float ny = 0;
+  float endNx = 0;
+  float endNy = 0;
   bool longPress = false;
+  bool swipe = false;
 };
 bool pollTouch(TouchEvent& ev);
 

@@ -53,25 +53,73 @@ bool g_wasConnected = false;
 // repeat from.
 std::atomic<bool> g_overflow{false};
 
-void onReport(uint8_t /*reportId*/, const uint8_t* data, size_t len) {
+struct TraceEntry {
+  uint32_t atMs = 0;
+  uint8_t reportId = 0;
+  uint8_t len = 0;
+  bool answer = false;
+  uint8_t data[9] = {};
+};
+constexpr int kTraceLen = 16;
+portMUX_TYPE g_traceMux = portMUX_INITIALIZER_UNLOCKED;
+TraceEntry g_trace[kTraceLen];
+int g_traceHead = 0;
+int g_traceCount = 0;
+std::atomic<uint32_t> g_rxNotify{0};
+std::atomic<uint32_t> g_rxAnswer{0};
+std::atomic<uint32_t> g_rxBadLen{0};
+std::atomic<uint32_t> g_rxOverflow{0};
+std::atomic<uint32_t> g_disconnects{0};
+
+void recordTrace(uint32_t atMs, uint8_t reportId, const uint8_t* data, size_t len, bool answer) {
+  TraceEntry e;
+  e.atMs = atMs;
+  e.reportId = reportId;
+  e.len = static_cast<uint8_t>(len > 255 ? 255 : len);
+  e.answer = answer;
+  if (data && len > 0) {
+    const size_t n = len < sizeof(e.data) ? len : sizeof(e.data);
+    memcpy(e.data, data, n);
+  }
+  portENTER_CRITICAL(&g_traceMux);
+  g_trace[g_traceHead] = e;
+  g_traceHead = (g_traceHead + 1) % kTraceLen;
+  if (g_traceCount < kTraceLen) ++g_traceCount;
+  portEXIT_CRITICAL(&g_traceMux);
+}
+
+void onReport(uint8_t reportId, const uint8_t* data, size_t len) {
   // Runs on the NimBLE host task: copy and return. Longer reports are not
   // keyboard reports (the decoder accepts 7 to 9 bytes), so they are dropped here.
-  if (!g_reports || !data || len == 0 || len > sizeof(RawReport::data)) return;
+  const uint32_t now = millis();
+  g_rxNotify.fetch_add(1);
+  recordTrace(now, reportId, data, len, false);
+  if (len == 0 || len > sizeof(RawReport::data)) {
+    g_rxBadLen.fetch_add(1);
+    return;
+  }
+  if (!g_reports || !data) return;
   RawReport r;
-  r.atMs = millis();
+  r.atMs = now;
   r.len = static_cast<uint8_t>(len);
   r.answer = false;
   memcpy(r.data, data, len);
   g_lastReportMs.store(r.atMs);
-  if (xQueueSend(g_reports, &r, 0) != pdTRUE) g_overflow.store(true);
+  if (xQueueSend(g_reports, &r, 0) != pdTRUE) {
+    g_overflow.store(true);
+    g_rxOverflow.fetch_add(1);
+  }
 }
 
-void onAnswer(uint8_t /*reportId*/, const uint8_t* data, size_t len) {
+void onAnswer(uint8_t reportId, const uint8_t* data, size_t len) {
   // Also on the NimBLE host task. An answer that cannot be queued is simply
   // lost: it is asked for again in a moment.
+  const uint32_t now = millis();
+  g_rxAnswer.fetch_add(1);
+  recordTrace(now, reportId, data, len, true);
   if (!g_reports || !data || len == 0 || len > sizeof(RawReport::data)) return;
   RawReport r;
-  r.atMs = millis();
+  r.atMs = now;
   r.len = static_cast<uint8_t>(len);
   r.answer = true;
   memcpy(r.data, data, len);
@@ -106,6 +154,7 @@ void poll() {
   BleHid.poll();
 
   const bool nowConnected = BleHid.isConnected();
+  if (g_wasConnected && !nowConnected) g_disconnects.fetch_add(1);
   if ((g_wasConnected && !nowConnected) || g_overflow.exchange(false)) {
     // Link lost or reports dropped: forget which keys are down (this also stops
     // auto-repeat). The next report re-establishes the state.
@@ -130,7 +179,7 @@ void poll() {
     if (!held) continue;
     if (xcore::HidKeyboard::reportHasKey(r.data, r.len, held)) {
       g_answersCurrent = true;
-    } else if (g_answersCurrent) {
+    } else if (g_answersCurrent || xcore::HidKeyboard::reportHasAnyKey(r.data, r.len)) {
       // The key is up and its release never arrived. Decoding the answer like a
       // report brings every key's state up to date, not only this one's.
       g_decoder.feed(r.data, r.len, r.atMs);
@@ -181,7 +230,55 @@ RepeatGuard repeatGuard() {
 
 int askNow() { return BleHid.requestInputReport(); }
 
+void dumpTrace() {
+  TraceEntry entries[kTraceLen];
+  int head = 0;
+  int count = 0;
+  portENTER_CRITICAL(&g_traceMux);
+  memcpy(entries, g_trace, sizeof(entries));
+  head = g_traceHead;
+  count = g_traceCount;
+  portEXIT_CRITICAL(&g_traceMux);
+
+  const uint32_t now = millis();
+  const uint32_t lastRx = g_lastReportMs.load();
+  const uint8_t* prev = g_decoder.heldKeys();
+  Serial.printf("[kb] rx_notify=%u rx_answer=%u bad_len=%u overflow=%u disconnects=%u last_rx_ago=%u ms\n",
+                static_cast<unsigned>(g_rxNotify.load()), static_cast<unsigned>(g_rxAnswer.load()),
+                static_cast<unsigned>(g_rxBadLen.load()), static_cast<unsigned>(g_rxOverflow.load()),
+                static_cast<unsigned>(g_disconnects.load()), lastRx ? static_cast<unsigned>(now - lastRx) : 0u);
+  Serial.printf("[kb] decoder mods=0x%02x prev=%02x %02x %02x %02x %02x %02x repeat=0x%02x\n",
+                g_decoder.modifiers(), prev[0], prev[1], prev[2], prev[3], prev[4], prev[5],
+                g_decoder.repeatingUsage());
+  const int start = (head - count + kTraceLen) % kTraceLen;
+  for (int i = 0; i < count; ++i) {
+    const TraceEntry& e = entries[(start + i) % kTraceLen];
+    const uint32_t ago = now - e.atMs;
+    Serial.printf("[kb] -%u ms %c id=%u len=%u:", static_cast<unsigned>(ago), e.answer ? 'A' : 'N', e.reportId,
+                  e.len);
+    const size_t n = e.len < sizeof(e.data) ? e.len : sizeof(e.data);
+    for (size_t j = 0; j < n; ++j) Serial.printf(" %02x", e.data[j]);
+    Serial.println();
+  }
+}
+
+bool reconnect() {
+  if (!BleHid.isRunning() || !BleHid.isConnected()) return false;
+  char addr[24] = {0};
+  strncpy(addr, BleHid.connectedAddr(), sizeof(addr) - 1);
+  if (!addr[0]) return false;
+  BleHid.disconnect();
+  const uint32_t deadline = millis() + 500;
+  while (BleHid.isConnected() && static_cast<int32_t>(millis() - deadline) < 0) delay(10);
+  return BleHid.connect(addr);
+}
+
 bool pop(xcore::KeyEvent& ev) { return g_decoder.pop(ev); }
+
+void cancelRepeat() {
+  g_decoder.cancelRepeat();
+  g_heldOff = false;
+}
 
 bool connected() { return BleHid.isRunning() && BleHid.isConnected(); }
 

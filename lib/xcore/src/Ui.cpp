@@ -9,7 +9,8 @@ namespace xcore::ui {
 
 namespace {
 constexpr int kBarPad = 5;   // vertical padding inside status/hint bars
-constexpr int kRowPad = 7;   // vertical padding inside menu rows
+constexpr int kRowPad = 7;        // vertical padding inside menu rows
+constexpr int kTouchRowPad = 18;  // extra vertical padding for touch tap targets
 constexpr int kSideBarW = 36;  // width of vertical button indicator bar in landscape
 constexpr int kTextTopGap = 6;
 constexpr int kTextBottomGap = 4;
@@ -82,10 +83,31 @@ void drawKeyboardIcon(Canvas& c, int x, int y, bool active) {
   c.fillRect(x + 9, y + 12, 10, 2, fg);
   c.fillRect(x + 21, y + 12, 3, 2, fg);
 }
+
+constexpr int kTriHalfH = 6;       // 13 px tall, 10 px wide (UI menus)
+constexpr int kTriW = (kTriHalfH * 3) / 2 + 1;
+constexpr int kSmallTriHalfH = 5;  // 11 px tall, 8 px wide (status bar / paging)
+constexpr int kSmallTriW = (kSmallTriHalfH * 3) / 2 + 1;
+
+void drawTriangleRight(Canvas& c, int x, int cy, int halfH) {
+  for (int r = -halfH; r <= halfH; ++r) {
+    const int d = halfH - (r < 0 ? -r : r);
+    c.hline(x, cy + r, (d * 3) / 2 + 1);
+  }
+}
+
+void drawTriangleLeft(Canvas& c, int x, int cy, int halfH) {
+  const int maxW = (halfH * 3) / 2 + 1;
+  for (int r = -halfH; r <= halfH; ++r) {
+    const int d = halfH - (r < 0 ? -r : r);
+    const int len = (d * 3) / 2 + 1;
+    c.hline(x + maxW - len, cy + r, len);
+  }
+}
 }  // namespace
 
 void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon, const char* notices,
-                   const char* page, bool kbButton, bool kbActive) {
+                   const char* page, bool kbButton, bool kbActive, bool backArrow) {
   const Font& f = smallFont();
   const int baseline = kBarPad + f.ascent;
   int x = c.width() - kMargin;  // everything on the right is laid out leftwards from here
@@ -122,12 +144,21 @@ void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon
     c.drawText(f, x, baseline, text);
     x -= 12;
   }
-  if (left && *left && x > kMargin) c.drawTextEllipsis(f, kMargin, baseline, left, x - kMargin);
+  int leftX = kMargin;
+  if (backArrow) {
+    drawTriangleLeft(c, leftX, baseline - (f.ascent * 2) / 5, kSmallTriHalfH);
+    leftX += kSmallTriW + 8;
+  }
+  if (left && *left && x > leftX) c.drawTextEllipsis(f, leftX, baseline, left, x - leftX);
   c.hline(0, statusBarHeight() - 1, c.width());
 }
 
 bool hitTestKeyboardToggle(const Canvas& c, int x, int y) {
   return x >= c.width() - 72 && x < c.width() && y >= 0 && y < statusBarHeight() + 24;
+}
+
+bool hitTestViewToggle(const Canvas& c, int x, int y) {
+  return x >= c.width() - 160 && x < c.width() - 72 && y >= 0 && y < statusBarHeight() + 24;
 }
 
 void drawHintBar(Canvas& c, const char* text) {
@@ -305,6 +336,66 @@ void drawNoteIcon(Canvas& c, int x, int y) {
   c.hline(x + 3, y + 9, kNoteIconW - 6);
   c.hline(x + 3, y + 13, kNoteIconW - 6);
 }
+
+constexpr int kHomeIconW = 16;
+constexpr int kHomeIconH = 16;
+
+void drawHomeIcon(Canvas& c, int x, int y) {
+  for (int i = 0; i <= 7; ++i) {
+    c.hline(x + 7 - i, y + i, 2);
+    c.hline(x + 7 + i, y + i, 2);
+  }
+  c.vline(x + 2, y + 7, 9);
+  c.vline(x + 13, y + 7, 9);
+  c.hline(x + 2, y + 15, 12);
+  c.vline(x + 6, y + 10, 6);
+  c.vline(x + 9, y + 10, 6);
+  c.hline(x + 6, y + 10, 4);
+}
+
+std::vector<std::string> wrapDetailLines(const Font& font, const std::string& detail, int maxWidth) {
+  static const char kSep[] = " \xC2\xB7 ";
+  if (detail.find(kSep) != std::string::npos) return wrapDetail(font, detail, maxWidth);
+  std::vector<std::string> lines;
+  const size_t len = detail.size();
+  size_t i = 0;
+  while (i < len) {
+    size_t k = i;
+    size_t brk = i;
+    bool haveBrk = false;
+    size_t end = i;
+    size_t next = len;
+    int w = 0;
+    bool wrapped = false;
+    while (k < len) {
+      if (detail[k] == '\n') {
+        end = k;
+        next = k + 1;
+        wrapped = true;
+        break;
+      }
+      size_t j = k;
+      const uint32_t cp = utf8Next(detail.data(), len, j);
+      const int adv = font.advance(cp);
+      if (cp == ' ') {
+        brk = j;
+        haveBrk = true;
+      } else if (w + adv > maxWidth && k > i) {
+        end = haveBrk ? brk : k;
+        next = end;
+        wrapped = true;
+        break;
+      }
+      w += adv;
+      k = j;
+    }
+    if (!wrapped) end = len;
+    while (end > i && detail[end - 1] == ' ') --end;
+    lines.emplace_back(detail, i, end - i);
+    i = next;
+  }
+  return lines;
+}
 }  // namespace
 
 std::vector<std::string> wrapDetail(const Font& font, const std::string& detail, int maxWidth) {
@@ -361,19 +452,30 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const Font& tf = uiBoldFont();
   const Font& f = uiFont();
   const Font& df = smallFont();
+  const Font& vf = face(Face::Bold, 0);
   int y = area.y;
-  const int rowH = f.lineHeight + 2 * kRowPad;
+  const bool touch = !reserveButtonBar;
+  const int rowPad = touch ? kTouchRowPad : kRowPad;
+  const int rowH = f.lineHeight + 2 * rowPad;
   const int detailH = df.lineHeight + 2;
-  const int titleH = title.empty() ? 0 : tf.lineHeight + 12;
+  const int titleH = title.empty() ? 0 : tf.lineHeight + (touch ? 24 : 12);
   layout.titleY = y;
   layout.titleH = titleH;
-  const int avail = area.height - titleH;
+  const int statCols = (area.width >= 600 && stats.size() <= 4) ? static_cast<int>(stats.size()) : 2;
+  const int statRows = stats.empty() ? 0 : (static_cast<int>(stats.size()) + statCols - 1) / statCols;
+  const int cellH = df.lineHeight + vf.lineHeight + 16;
+  const int cardH = statRows * cellH;
+  const int cardBlockH = stats.empty() ? 0 : cardH + (touch ? 10 : 8);
+  const int avail = area.height - titleH - cardBlockH;
   const int count = static_cast<int>(items.size());
   constexpr int kMarkerW = 6;
   constexpr int kLabelIndent = 16;
-  auto labelXOf = [&](const MenuItem& it) { return area.x + kLabelIndent + (it.note ? kNoteIconW + 8 : 0); };
+  const int labelIndent = touch ? 0 : kLabelIndent;
+  auto labelXOf = [&](const MenuItem& it) {
+    return area.x + labelIndent + (it.note ? kNoteIconW + 8 : it.home ? kHomeIconW + 8 : 0);
+  };
   auto detailOf = [&](const MenuItem& it) {
-    return wrapDetail(df, it.detail, area.x + area.width - labelXOf(it));
+    return wrapDetailLines(df, it.detail, area.x + area.width - labelXOf(it));
   };
   // Row heights are needed several times over for paging; work the wrapping out once.
   std::vector<uint8_t> detailRows(items.size(), 0);
@@ -414,14 +516,59 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     int reserve = 0;
     if (pages > 1) {
       char buf[24];
-      snprintf(buf, sizeof(buf), reserveButtonBar ? "%d/%d" : "<  %d/%d  >", page + 1, pages);
-      const int w = smallFont().textWidth(buf);
-      c.drawText(smallFont(), area.x + area.width - w, y + tf.ascent, buf);
-      reserve = w + 16;
+      snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
+      const Font& sf = smallFont();
+      const int numW = sf.textWidth(buf);
+      if (touch) {
+        constexpr int kGap = 12;
+        const int totalW = kSmallTriW + kGap + numW + kGap + kSmallTriW;
+        const int px = area.x + area.width - totalW;
+        const int cy = y + tf.ascent - (tf.ascent * 2) / 5;
+        drawTriangleLeft(c, px, cy, kSmallTriHalfH);
+        c.drawText(sf, px + kSmallTriW + kGap, y + tf.ascent, buf);
+        drawTriangleRight(c, px + kSmallTriW + kGap + numW + kGap, cy, kSmallTriHalfH);
+        reserve = totalW + 16;
+      } else {
+        c.drawText(sf, area.x + area.width - numW, y + tf.ascent, buf);
+        reserve = numW + 16;
+      }
     }
-    const std::string heading = showBackChevron ? ("< " + title) : title;
-    c.drawTextEllipsis(tf, area.x, y + tf.ascent, heading.c_str(), area.width - reserve);
+    int titleX = area.x;
+    int titleReserve = reserve;
+    if (showBackChevron) {
+      drawTriangleLeft(c, titleX, y + tf.ascent - (tf.ascent * 2) / 5, kTriHalfH);
+      titleX += kTriW + 10;
+      titleReserve += kTriW + 10;
+    }
+    c.drawTextEllipsis(tf, titleX, y + tf.ascent, title.c_str(), area.width - titleReserve);
+    if (touch) c.hline(area.x, y + titleH - 8, area.width);
     y += titleH;
+  }
+  if (!stats.empty()) {
+    c.drawRect(area.x, y, area.width, cardH);
+    const int colW = area.width / statCols;
+    for (int col = 1; col < statCols; ++col) {
+      c.vline(area.x + col * colW, y, cardH);
+    }
+    for (int r = 1; r < statRows; ++r) {
+      c.hline(area.x, y + r * cellH, area.width);
+    }
+    constexpr int kCellPadX = 12;
+    const int labelBaseOff = 6 + df.ascent;
+    const int valueBaseOff = 6 + df.lineHeight + 4 + vf.ascent;
+    for (size_t si = 0; si < stats.size(); ++si) {
+      const int r = static_cast<int>(si) / statCols;
+      const int col = static_cast<int>(si) % statCols;
+      const int cx = area.x + col * colW;
+      const int cy = y + r * cellH;
+      const int cw = (col + 1 == statCols) ? (area.width - col * colW) : colW;
+      const int maxTextW = cw - 2 * kCellPadX;
+      if (maxTextW > 0) {
+        c.drawTextEllipsis(df, cx + kCellPadX, cy + labelBaseOff, stats[si].label.c_str(), maxTextW);
+        c.drawTextEllipsis(vf, cx + kCellPadX, cy + valueBaseOff, stats[si].value.c_str(), maxTextW);
+      }
+    }
+    y += cardBlockH;
   }
   // The selected row is marked only by a bar at its left. Moving the selection
   // then changes two small rectangles and no text, which is what a quick
@@ -433,22 +580,34 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     if (i > first && used + h > avail) break;
     used += h;
     layout.rows.push_back({i, y, h});
-    if (i == selected) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
-    const int baseline = y + kRowPad + f.ascent;
-    int valueW = 0;
-    if (!it.value.empty()) {
-      valueW = f.textWidth(it.value.c_str());
-      c.drawText(f, area.x + area.width - valueW, baseline, it.value.c_str());
-      valueW += 16;
+    if (!touch && i == selected) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
+    const int baseline = y + rowPad + f.ascent;
+    const bool showSubmenu = it.submenu || it.value == ">";
+    const bool hasValue = !it.value.empty() && it.value != ">";
+    int rightUsed = 0;
+    if (showSubmenu) {
+      drawTriangleRight(c, area.x + area.width - kTriW, baseline - (f.ascent * 2) / 5, kTriHalfH);
+      rightUsed = kTriW + 12;
+    }
+    if (hasValue) {
+      const int valueW = f.textWidth(it.value.c_str());
+      c.drawText(f, area.x + area.width - rightUsed - valueW, baseline, it.value.c_str());
+      rightUsed += valueW + 16;
     }
     const int labelX = labelXOf(it);
-    if (it.note) drawNoteIcon(c, area.x + kLabelIndent, baseline - kNoteIconH);
-    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), area.x + area.width - labelX - valueW);
+    if (it.note) drawNoteIcon(c, area.x + labelIndent, baseline - kNoteIconH);
+    else if (it.home) drawHomeIcon(c, area.x + labelIndent, baseline - kHomeIconH + 1);
+    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), area.x + area.width - labelX - rightUsed);
     if (!it.detail.empty()) {
-      int detailBase = y + rowH - kRowPad + 2 + df.ascent;
+      int detailBase = y + rowH - rowPad + 2 + df.ascent;
       for (const std::string& line : detailOf(it)) {
         c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), area.x + area.width - labelX);
         detailBase += detailH;
+      }
+    }
+    if (touch) {
+      for (int dx = area.x + labelIndent; dx < area.x + area.width; dx += 4) {
+        c.pixel(dx, y + h - 1);
       }
     }
     y += h;

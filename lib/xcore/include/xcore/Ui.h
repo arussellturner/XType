@@ -35,8 +35,9 @@ enum class ViewIcon : uint8_t {
 // drawn at the far right edge and `right` shifts left of it.
 void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon = ViewIcon::None,
                    const char* notices = nullptr, const char* page = nullptr, bool kbButton = false,
-                   bool kbActive = false);
+                   bool kbActive = false, bool backArrow = false);
 bool hitTestKeyboardToggle(const Canvas& c, int x, int y);
+bool hitTestViewToggle(const Canvas& c, int x, int y);
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);
 
@@ -68,6 +69,8 @@ struct MenuItem {
   // Optional text under the label in the small font; makes the row taller. Parts
   // joined by " \xC2\xB7 " move to a further line when they do not fit on one.
   std::string detail;
+  bool submenu = false;  // draw right triangle indicator for submenu / subpage
+  bool home = false;     // draw a home icon before the label
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
@@ -94,18 +97,29 @@ struct MenuLayout {
   int hitTestRow(int x, int y) const;
 };
 
+struct MenuStat {
+  std::string label;
+  std::string value;
+};
+
 class Menu {
  public:
   std::string title;
+  std::vector<MenuStat> stats;
   std::vector<MenuItem> items;
   int selected = 0;
 
   void clear() {
+    stats.clear();
     items.clear();
     selected = 0;
   }
-  void add(std::string label, std::string value = {}, bool note = false, std::string detail = {}) {
-    items.push_back({std::move(label), std::move(value), note, std::move(detail)});
+  void addStat(std::string label, std::string value) {
+    stats.push_back({std::move(label), std::move(value)});
+  }
+  void add(std::string label, std::string value = {}, bool note = false, std::string detail = {},
+           bool submenu = false, bool home = false) {
+    items.push_back({std::move(label), std::move(value), note, std::move(detail), submenu, home});
   }
   void moveUp();    // wraps around
   void moveDown();  // wraps around

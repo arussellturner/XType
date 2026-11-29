@@ -18,6 +18,7 @@ bool running();
 // Call every loop pass: drives reconnection, decodes reports, runs auto-repeat.
 void poll();
 bool pop(xcore::KeyEvent& ev);
+void cancelRepeat();
 
 bool connected();
 const char* connectedName();  // "" when not connected
@@ -34,5 +35,7 @@ struct RepeatGuard {
 RepeatGuard repeatGuard();
 // Asks once now, whether or not a key is held: 1 asked, 0 still waiting, -1 cannot.
 int askNow();
+void dumpTrace();
+bool reconnect();
 
 }  // namespace keyboard

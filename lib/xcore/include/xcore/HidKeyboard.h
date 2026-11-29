@@ -28,6 +28,7 @@ enum class Key : uint8_t {
   PageDown,
   // Device buttons
   BtnBack,
+  BtnBackLong,     // Back/Home key held
   BtnConfirm,      // OK, short press
   BtnConfirmLong,  // OK, held
   BtnLeft,
@@ -51,7 +52,7 @@ class HidKeyboard {
  public:
   static constexpr uint32_t kRepeatDelayMs = 450;
   static constexpr uint32_t kRepeatIntervalMs = 60;
-  static constexpr uint32_t kRepeatMaxMs = 30000;  // guard: never repeat longer than this
+  static constexpr uint32_t kRepeatMaxMs = 5000;  // guard: never repeat longer than this
 
   // Decodes one input report received at nowMs. Reports that are not shaped like
   // a keyboard report (7, 8 or 9 bytes) are ignored.
@@ -76,14 +77,21 @@ class HidKeyboard {
   void holdRepeat(uint32_t nowMs);
   // Whether a report (the shapes feed() takes) shows `usage` as down.
   static bool reportHasKey(const uint8_t* data, size_t len, uint8_t usage);
+  // Whether a report shows any non-zero key slot as down.
+  static bool reportHasAnyKey(const uint8_t* data, size_t len);
+  // Immediately stops any active repeat and purges queued repeat events.
+  void cancelRepeat();
 
   bool pop(KeyEvent& out);
   bool capsLock() const { return caps_; }
   bool anyKeyHeld() const;
+  uint8_t modifiers() const { return mods_; }
+  const uint8_t* heldKeys() const { return prev_; }
 
  private:
   static constexpr int kQueueLen = 48;
   void push(const KeyEvent& ev);
+  void purgeRepeats();
   bool translate(uint8_t usage, uint8_t mods, KeyEvent& ev) const;
 
   uint8_t prev_[6] = {0, 0, 0, 0, 0, 0};

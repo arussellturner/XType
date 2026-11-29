@@ -300,14 +300,14 @@
       <div class="cover-badge">Engineering &amp; User Manual</div>
       <h1>XType</h1>
       <p class="lead">
-        Distraction-free Markdown writing firmware for the Xteink X4 (and experimental X4 Pro), built from scratch for
-        fast e-paper typing, USB browser flashing, and seamless dual-booting alongside CrossPoint Reader.
+        Distraction-free Markdown writing firmware for the Xteink X4 and X4 Pro, built from scratch for fast
+        e-paper typing, USB browser flashing, and seamless dual-booting alongside CrossPoint Reader.
       </p>
 
       <div class="cover-grid">
         <div class="cover-box">
           <div class="k">Hardware Targets</div>
-          <div class="v">Xteink X4 (ESP32-C3, verified)<br />Xteink X4 Pro (ESP32-S3, experimental)</div>
+          <div class="v">Xteink X4 (ESP32-C3, verified)<br />Xteink X4 Pro (ESP32-S3, verified)</div>
         </div>
         <div class="cover-box">
           <div class="k">Dual-Boot Firmware</div>
@@ -315,7 +315,7 @@
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
-          <div class="v">11,138,504 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+          <div class="v">11,138,542 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
         </div>
       </div>
 
@@ -441,17 +441,17 @@
       <h3>2. Custom Quick Waveforms &amp; Lag Elimination</h3>
       <ul>
         <li>
-          <strong>Direct SSD1677 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of a 430 ms whole-screen
-          SDK partial pass plus ~85 ms rail power-cycling, XType hashes framebuffer rows and byte columns to locate the
-          exact dirty rectangle, uploads only that window to both controller memories (BW and RED RAM), and runs a short
-          20 ms/frame custom LUT (<code>Type</code>).
+          <strong>Direct SSD1677 &amp; UC8179 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of slow
+          whole-screen SDK partial passes (~430 ms on X4, ~670–810 ms on X4 Pro) plus ~85 ms rail power-cycling,
+          XType hashes framebuffer rows and byte columns to locate the exact dirty rectangle, uploads only that window
+          to the controller RAM, and runs short custom LUTs (down to ~70–130 ms on X4 and ~170 ms on X4 Pro).
         </li>
         <li>
-          <strong>Greying &amp; contrast management</strong>: Voltage rails stay warm for 2 seconds while you keep typing
-          so keystrokes don't pay the 85 ms rail startup cost. Every 16th quick update runs <code>TypeHold</code> to
-          nudge unchanged pixels back to their own color without extra delay, and a 2-frame <code>Settle</code> pass fires
-          350 ms after typing pauses to crisp up strokes. On X4 Pro units with UC8179/UC8279 controllers, XType
-          automatically falls back to the SDK's window/fast refresh.
+          <strong>Greying &amp; clean menu transitions</strong>: Voltage rails stay warm for 2 seconds while you keep
+          typing so keystrokes skip rail startup. Every 16th quick update runs <code>TypeHold</code> to hold unchanged
+          pixels, a 2-frame <code>Settle</code> pass fires 350 ms after typing pauses, and on X4 Pro (UC8179) navigating
+          from quick typing into any menu automatically promotes to a clearing clean-up refresh so custom typing LUTs
+          never leave ghosting behind.
         </li>
         <li>
           <strong>Zero-wait USB serial logging</strong>: Arduino's USB-CDC <code>Serial</code> blocks up to 2 seconds per
@@ -469,10 +469,12 @@
           TLS permanently keeps ~22 KB of internal DRAM fragmented.
         </li>
         <li>
-          <strong>Stuck-key auto-repeat protection</strong>: <code>lib/BleKeyboardHost</code> adds an asynchronous
-          <code>requestInputReport()</code> GATT probe fired every 150 ms while a key is held. If the keyboard fails to
-          answer within 450 ms (for instance after a dropped BLE link or lost release notification), key repeat halts
-          automatically instead of printing endless characters.
+          <strong>Safe auto-repeat &amp; stuck-key protection</strong>: Printable characters (<code>Char</code>,
+          <code>Enter</code>, <code>Tab</code>) never auto-repeat so fast double letters work cleanly without risking
+          runaway text on a missed BLE key-up. Only <code>Backspace</code>, <code>Delete</code>, and navigation keys
+          repeat (single-queued, capped at 5 s, cleared on any report change, touch, or button press), paired with
+          <code>BleKeyboardHost</code>'s 150 ms GATT liveness check that halts repeating if no answer arrives within
+          450 ms.
         </li>
         <li>
           <strong>Verified SD saves</strong>: Every autosave or manual save writes to a temporary file, flushes, reads back
@@ -481,16 +483,13 @@
         </li>
       </ul>
 
-      <h3>4. Xteink X4 Pro Support &amp; On-Screen Keyboard (Experimental)</h3>
+      <h3>4. Xteink X4 Pro Support &amp; On-Screen Keyboard</h3>
       <p>
-        Adding the <code>[env:x4pro]</code> ESP32-S3 target in <code>platformio.ini</code> reuses the same
-        <code>lib/xcore</code> UI and derives display pins, 1-bit native SDMMC storage (<code>GPIO41/42/40</code> +
-        <code>GPIO5</code>), <code>BoardConfig::holdPowerRails()</code> (asserting <code>GPIO1</code> for GT911 touch),
-        CW2017 fuel gauge, and <code>ESP_SLEEP_WAKEUP_EXT1</code> wake handling from <code>freeink-sdk</code>. An
-        orientation-aware capacitive on-screen keyboard (<code>TouchKeyboard</code>) with letters, numbers, and full
-        ASCII symbols works across every note and text prompt and can be dismissed or reopened at any time. Because
-        XType hasn't yet been run on physical X4 Pro hardware, X4 Pro builds are labeled <em>Experimental</em> in the Web
-        Flasher alongside a 16 MB flash backup tool.
+        The <code>[env:x4pro]</code> ESP32-S3 target reuses the same <code>lib/xcore</code> UI alongside native 1-bit
+        SDMMC storage (<code>GPIO41/42/40</code> + <code>GPIO5</code>), <code>BoardConfig::holdPowerRails()</code>
+        (GT911 capacitive touch), CW2017 battery gauge, UC8179 direct quick typing waveforms, capacitive Home
+        short/long-press navigation, and an orientation-aware full-ASCII on-screen keyboard (<code>TouchKeyboard</code>)
+        verified on physical X4 Pro hardware.
       </p>
 
       <!-- =========================================================== PART 2 -->
@@ -501,26 +500,26 @@
       <h3>1. Installing via the Web Flasher (Recommended)</h3>
       <ol>
         <li>Open the XType Web Flasher (<code>https://xtype.aboutrussell.com/</code>) in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or <strong>Opera</strong>.</li>
-        <li>Select your device: <strong>Xteink X4</strong> (ESP32-C3) or <strong>Xteink X4 Pro</strong> (ESP32-S3, experimental — run <strong>Download 16 MB Backup</strong> under <em>More tools</em> first).</li>
+        <li>Select your device: <strong>Xteink X4</strong> (ESP32-C3) or <strong>Xteink X4 Pro</strong> (ESP32-S3 — run <strong>Download 16 MB Backup</strong> under <em>More tools</em> before your first flash).</li>
         <li>Pick either <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
         <li>Connect the device over USB-C, wake it (hold power ~1 s if asleep), click <strong>Connect via USB</strong>, verify the detected chip &amp; layout, and click <strong>Flash</strong>. Wait for all regions to verify MD5 checksums and restart.</li>
       </ol>
 
       <h3>2. Pairing a Keyboard &amp; Device Buttons</h3>
       <p>
-        Use the physical buttons to navigate menus before your keyboard is paired (the device only supports <strong>Bluetooth LE</strong> keyboards with US QWERTY layout):
+        Use the physical buttons or touch screen to navigate menus before your keyboard is paired (the device only supports <strong>Bluetooth LE</strong> keyboards with US QWERTY layout):
       </p>
       <ul>
         <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake.</li>
         <li><strong>On Xteink X4</strong>: Icon button boxes (<code>↩</code>, <code>✓</code>, <code>▲</code>, <code>▼</code>) follow the physical button edge in all four orientations, with matching front and side rocker navigation.</li>
-        <li><strong>On Xteink X4 Pro</strong>: Physical button indicator boxes are hidden; tap any menu item directly to select it (and tap top-left <code>&lt;</code> or capacitive <strong>Home</strong> for Back, or top-right <code>&lt; 1/2 &gt;</code> for menu pages). In notes, tap to toggle Plain/Rendered, long-press for <strong>Note Settings</strong>, and open/close the 4-row touch keyboard (full ASCII letters, <code>123</code>, <code>#+=</code>) from the top-right keyboard icon, its Hide key, or inside every text prompt in all four orientations.</li>
+        <li><strong>On Xteink X4 Pro</strong>: Physical selection bars and button boxes are hidden, rows use dotted dividers with filled vector <code>▶</code> / <code>◀</code> chevrons, and tapping any row selects it directly (with top-left <code>◀</code> Back and top-right <code>◀ 1/2 ▶</code> page controls). In notes, tap anywhere in text to move the cursor (plain &amp; rendered), swipe to scroll half a page, tap <code>[M↓]</code>/<code>Aa</code> in the status bar to toggle view, short-press capacitive <strong>Home</strong> to open/close Note Settings (or long-press for the Home screen), and open/close the 4-row touch keyboard from the top-right keyboard icon or its Hide key.</li>
       </ul>
 
       <h3>3. Writing, Views &amp; Half-Page Scrolling</h3>
       <ul>
-        <li><strong>Plain vs. Rendered Mode</strong>: Press <code>Ctrl+P</code> (or the <strong>OK</strong> button) at any time inside a note to toggle between raw Markdown (status bar shows <code>[M↓]</code>) and live rendered Markdown (status bar shows <code>Aa</code>).</li>
-        <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, or Left/Right buttons) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
-        <li><strong>Settings &amp; refresh speeds</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and choose a Screen Speed preset from <em>Fastest</em> (lowest latency) to <em>Crisp</em>. Open <strong>Markdown ReadMe</strong> inside <em>Settings</em> for an in-app cheat sheet.</li>
+        <li><strong>Plain vs. Rendered Mode</strong>: Press <code>Ctrl+P</code> (X4 <strong>OK</strong> button, or tap <code>[M↓]</code>/<code>Aa</code> on X4 Pro) inside a note to toggle between raw Markdown and live rendered Markdown.</li>
+        <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, Left/Right buttons, or swipes on X4 Pro) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
+        <li><strong>Settings &amp; refresh speeds</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, choose a Screen Speed preset from <em>Fastest</em> to <em>Crisp</em>, set your local clock under <strong>Time zone</strong> (23 global zones), and open <strong>Markdown ReadMe</strong> inside <em>Settings</em> or <em>Note Settings</em>.</li>
         <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean-up refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched, and the button must be released after waking before a long press can sleep again.</li>
       </ul>
 
@@ -534,9 +533,9 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td><code>Esc</code> / Back button</td><td>Save &amp; open main menu</td><td><code>#</code>, <code>##</code>, <code>### Title</code></td><td>Headings (H1–H3)</td></tr>
-          <tr><td><code>Ctrl+P</code> / OK button</td><td>Toggle Plain (<code>[M↓]</code>) / Rendered (<code>Aa</code>)</td><td><code>**bold**</code> / <code>*italic*</code></td><td>Bold &amp; italic text</td></tr>
-          <tr><td><code>Ctrl+I</code> / Hold OK</td><td>Note settings (rename, Save / Sync, word count, timestamps)</td><td><code>`code`</code> / <code>~~strike~~</code></td><td>Monospace / strikethrough</td></tr>
+          <tr><td><code>Esc</code> / Back / Short or Long Home</td><td>X4: Home menu · X4 Pro: short Home opens/closes Note settings, long Home goes straight to Home</td><td><code>#</code>, <code>##</code>, <code>### Title</code></td><td>Headings (H1–H3)</td></tr>
+          <tr><td><code>Ctrl+P</code> / OK / Tap <code>[M↓]</code> or <code>Aa</code></td><td>Toggle Plain (<code>[M↓]</code>) / Rendered (<code>Aa</code>)</td><td><code>**bold**</code> / <code>*italic*</code></td><td>Bold &amp; italic text</td></tr>
+          <tr><td><code>Ctrl+I</code> / Hold OK / Short Home (X4 Pro)</td><td>Note settings (2×2 stats card + Save / Sync, Rename, Keyboard, Markdown ReadMe, Home screen)</td><td><code>`code`</code> / <code>~~strike~~</code></td><td>Monospace / strikethrough</td></tr>
           <tr><td><code>Ctrl+S</code></td><td>Save immediately (also auto-saves)</td><td><code>- item</code> / <code>1. item</code> / <code>- [x] task</code></td><td>Bullets, numbered &amp; checklists</td></tr>
           <tr><td><code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Increase / decrease font size</td><td><code>&gt; quote</code> / <code>```code```</code> / <code>---</code></td><td>Block quote, code block, rule</td></tr>
           <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean-up full refresh (clears ghosting)</td><td><code>Ctrl+Left/Right</code>, <code>Ctrl+Home/End</code></td><td>Word jump &amp; start/end of note</td></tr>

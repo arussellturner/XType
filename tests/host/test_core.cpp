@@ -1460,30 +1460,32 @@ static void testHidKeyboard() {
   const uint8_t A = 0x04, H = 0x0B, S = 0x16, T = 0x17, N1 = 0x1E, BS = 0x2A, CAPS = 0x39, LEFT = 0x50;
   const uint8_t LSHIFT = 0x02, LCTRL = 0x01, RALT = 0x40, LGUI = 0x08;
 
-  // A key whose release never arrives. Unchecked, auto-repeat types on by
-  // itself; held off, it emits nothing, owes nothing for the time held off, and
-  // picks up again when allowed.
+  // A repeatable key whose release never arrives. Held off, it emits nothing,
+  // owes nothing for the time held off, and picks up again when allowed.
   {
     HidKeyboard stuck;
-    report(stuck, 1000, 0, {S});
-    CHECK(drain(stuck) == "s" && stuck.repeatingUsage() == S);
+    report(stuck, 1000, 0, {BS});
+    CHECK(drain(stuck) == "<BS>" && stuck.repeatingUsage() == BS);
+    stuck.tick(1000 + HidKeyboard::kRepeatDelayMs);
+    stuck.tick(1000 + HidKeyboard::kRepeatDelayMs + HidKeyboard::kRepeatIntervalMs);
+    CHECK(drain(stuck) == "<BS>");  // never stacks repeats behind an unconsumed queue
     stuck.tick(1000 + HidKeyboard::kRepeatDelayMs + 2 * HidKeyboard::kRepeatIntervalMs);
-    CHECK(drain(stuck) == "sss");
-    for (uint32_t t = 1700; t < 9000; t += 7) stuck.holdRepeat(t);  // the keyboard has gone quiet
-    CHECK(drain(stuck).empty() && stuck.repeatingUsage() == S);
-    stuck.tick(9000);  // heard from again, key still down: no burst for the seven seconds
+    CHECK(drain(stuck) == "<BS>");
+    for (uint32_t t = 1700; t < 4000; t += 7) stuck.holdRepeat(t);  // the keyboard has gone quiet
+    CHECK(drain(stuck).empty() && stuck.repeatingUsage() == BS);
+    stuck.tick(4000);  // heard from again, key still down: no burst for the silence
     CHECK(drain(stuck).empty());
-    stuck.tick(9000 + HidKeyboard::kRepeatIntervalMs);
-    CHECK(drain(stuck) == "s");
+    stuck.tick(4000 + HidKeyboard::kRepeatIntervalMs);
+    CHECK(drain(stuck) == "<BS>");
     // Held off before the first repeat: the delay is not cut short.
     HidKeyboard early;
-    report(early, 0, 0, {S});
+    report(early, 0, 0, {BS});
     drain(early);
     early.holdRepeat(10);
     early.tick(HidKeyboard::kRepeatDelayMs - 1);
     CHECK(drain(early).empty());
     early.tick(HidKeyboard::kRepeatDelayMs);
-    CHECK(drain(early) == "s");
+    CHECK(drain(early) == "<BS>");
     // Nothing repeating: holding off is a no-op.
     HidKeyboard idle;
     idle.holdRepeat(5);
@@ -1500,13 +1502,40 @@ static void testHidKeyboard() {
     CHECK(HidKeyboard::reportHasKey(r7, 7, S) && HidKeyboard::reportHasKey(r7, 7, T));
     CHECK(!HidKeyboard::reportHasKey(up, 8, S) && !HidKeyboard::reportHasKey(up, 8, 0));
     CHECK(!HidKeyboard::reportHasKey(r8, 3, S) && !HidKeyboard::reportHasKey(nullptr, 8, S));
+    CHECK(HidKeyboard::reportHasAnyKey(r8, 8) && HidKeyboard::reportHasAnyKey(r9, 9) &&
+          HidKeyboard::reportHasAnyKey(r7, 7) && !HidKeyboard::reportHasAnyKey(up, 8));
     // The keyboard's own word that the key is up, fed as a report, ends the repeat.
     HidKeyboard told;
-    report(told, 0, 0, {S});
+    report(told, 0, 0, {BS});
     drain(told);
     told.feed(up, sizeof(up), 600);
     told.tick(5000);
     CHECK(drain(told).empty() && told.repeatingUsage() == 0);
+
+    // Printable characters never auto-repeat, while fast double-letters ("Mississippi") work.
+    HidKeyboard letters;
+    report(letters, 0, 0, {S});
+    letters.tick(2000);
+    CHECK(letters.repeatingUsage() == 0);
+    CHECK(drain(letters) == "s");
+    report(letters, 2010, 0, {});
+    const uint8_t M = 0x10, I = 0x0C, P = 0x13;
+    report(letters, 2020, LSHIFT, {M});
+    report(letters, 2030, 0, {I});
+    report(letters, 2040, 0, {S});
+    report(letters, 2050, 0, {});
+    report(letters, 2060, 0, {S});
+    report(letters, 2070, 0, {I});
+    report(letters, 2080, 0, {S});
+    report(letters, 2090, 0, {});
+    report(letters, 2100, 0, {S});
+    report(letters, 2110, 0, {I});
+    report(letters, 2120, 0, {P});
+    report(letters, 2130, 0, {});
+    report(letters, 2140, 0, {P});
+    report(letters, 2150, 0, {I});
+    report(letters, 2160, 0, {});
+    CHECK(drain(letters) == "Mississippi");
   }
 
   HidKeyboard kb;
@@ -1564,14 +1593,16 @@ static void testHidKeyboard() {
   report(kb, 930, 0, {});
   CHECK(!kb.capsLock());
 
-  // Auto-repeat: starts after the delay, runs at the interval, stops on release.
+  // Auto-repeat: starts after the delay, runs at most 1 per tick, stops on release.
   report(kb, 1000, 0, {BS});
   kb.tick(1000 + HidKeyboard::kRepeatDelayMs - 1);
   CHECK(drain(kb) == "<BS>");
   kb.tick(1000 + HidKeyboard::kRepeatDelayMs);
   CHECK(drain(kb) == "<BS>");
+  kb.tick(1000 + HidKeyboard::kRepeatDelayMs + HidKeyboard::kRepeatIntervalMs);
+  CHECK(drain(kb) == "<BS>");
   kb.tick(1000 + HidKeyboard::kRepeatDelayMs + 2 * HidKeyboard::kRepeatIntervalMs);
-  CHECK(drain(kb) == "<BS><BS>");
+  CHECK(drain(kb) == "<BS>");
   report(kb, 1700, 0, {});
   kb.tick(5000);
   CHECK(drain(kb).empty());
@@ -1584,14 +1615,20 @@ static void testHidKeyboard() {
   kb.tick(7000);
   CHECK(drain(kb).empty());
 
-  // A long stall while the key really is held yields a bounded burst, not a backlog.
+  // A long stall while the key really is held yields a single repeat (no burst or backlog).
   report(kb, 8000, 0, {LEFT});
   CHECK(drain(kb) == "<L>");
-  kb.tick(8000 + 20000);
-  const std::string burst = drain(kb);
-  CHECK(!burst.empty() && burst.size() <= 16 * 3);
-  kb.tick(8000 + 20000 + 10);
+  kb.tick(8000 + 2000);
+  CHECK(drain(kb) == "<L>");
+  kb.tick(8000 + 2010);
   CHECK(drain(kb).empty());  // no catch-up owed
+  // Any report change purges queued repeat events while preserving real presses.
+  kb.tick(8000 + 2010 + HidKeyboard::kRepeatIntervalMs);
+  report(kb, 8000 + 2020 + HidKeyboard::kRepeatIntervalMs, 0, {LEFT, A});
+  CHECK(drain(kb) == "a");
+  kb.cancelRepeat();
+  kb.tick(8000 + 3000);
+  CHECK(drain(kb).empty());
   // ...and the guard stops repeating altogether after kRepeatMaxMs.
   kb.tick(8000 + HidKeyboard::kRepeatMaxMs + 1);
   kb.tick(8000 + HidKeyboard::kRepeatMaxMs + 500);
@@ -1724,6 +1761,9 @@ static void testTouchKeyboard() {
     CHECK(ui::hitTestKeyboardToggle(c, c.width() - 20, 10));
     CHECK(!ui::hitTestKeyboardToggle(c, 20, 10));
     CHECK(!ui::hitTestKeyboardToggle(c, c.width() - 20, c.height() / 2));
+    CHECK(ui::hitTestViewToggle(c, c.width() - 120, 10));
+    CHECK(!ui::hitTestViewToggle(c, c.width() - 20, 10));
+    CHECK(!ui::hitTestViewToggle(c, 20, 10));
 
     ui::TouchKeyboard kb;
     CHECK(kb.height(c) > 180 && kb.height(c) < c.height() / 2 + 80);
@@ -1828,6 +1868,11 @@ static void testTouchKeyboard() {
     c.clear();
     const ui::MenuLayout page0 = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
     CHECK(!page0.rows.empty());
+    CHECK(page0.rows[0].h >= 60);
+    c.clear();
+    const ui::MenuLayout nonTouch = menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/false);
+    CHECK(!nonTouch.rows.empty());
+    CHECK(page0.rows[0].h > nonTouch.rows[0].h);
     CHECK(page0.pages > 1);
     CHECK(page0.page == 0);
     CHECK(page0.nextPageIndex == static_cast<int>(page0.rows.size()));
@@ -1841,6 +1886,93 @@ static void testTouchKeyboard() {
     CHECK(page1.page == 1);
     CHECK(page1.prevPageIndex == 0);
   }
+
+  // Verify filled triangle pixels render for submenu right arrow and header back arrow.
+  c.setOrientation(Orientation::Landscape);
+  ui::Menu subMenu;
+  subMenu.title = "Settings";
+  subMenu.add("Sub", {}, false, {}, true);
+  c.clear();
+  const ui::MenuLayout subLay = subMenu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  bool backArrowLit = false;
+  for (int y = subLay.titleY; y < subLay.titleY + subLay.titleH; ++y) {
+    for (int x = subLay.area.x; x < subLay.area.x + 8; ++x) {
+      if (bitAtPanel(x, y)) backArrowLit = true;
+    }
+  }
+  CHECK(backArrowLit);
+  bool subArrowLit = false;
+  for (int y = subLay.rows[0].y; y < subLay.rows[0].y + subLay.rows[0].h; ++y) {
+    for (int x = subLay.area.x + subLay.area.width - 10; x < subLay.area.x + subLay.area.width; ++x) {
+      if (bitAtPanel(x, y)) subArrowLit = true;
+    }
+  }
+  CHECK(subArrowLit);
+
+  // Editor::tap in plain and rendered modes.
+  TextBuffer ebuf;
+  CHECK(ebuf.allocate(512));
+  const char sample[] = "hello world\nsecond **bold** line\n";
+  CHECK(ebuf.insert(0, sample, sizeof(sample) - 1));
+  Editor ed(ebuf);
+  const Font& body = ui::uiFont();
+  ed.setLayout(&body, 400, 20);
+  ed.reset(0);
+  const int step = ed.lineAdvance();
+  // Tap at start of second line ("second...") -> offset 12
+  CHECK(ed.tap(0, step + 4));
+  CHECK(ed.cursor() == 12);
+  // Tap middle of first line ("hello world") -> inside (0, 12)
+  CHECK(ed.tap(body.textWidth("hello "), 4));
+  CHECK(ed.cursor() == 6);
+  // Tap below last line -> end of buffer
+  CHECK(ed.tap(0, step * 10));
+  CHECK(ed.cursor() == ebuf.size());
+
+  // Rendered mode: tap back onto line 1 ("second **bold** line") and below end
+  ed.setLiveLayout(1, 400, 600);
+  ed.reset(0);
+  CHECK(ed.tap(0, step + 4));
+  CHECK(ed.cursor() == 12);
+  CHECK(ed.tap(0, step * 10));
+  CHECK(ed.cursor() == ebuf.size());
+  ebuf.release();
+
+  // MenuItem home icon + wrapped prose detail increases row height and draws icon pixels.
+  ui::Menu homeMenu;
+  homeMenu.title = "Note";
+  homeMenu.add("Plain");
+  homeMenu.add("Home screen", {}, false,
+               "When you're viewing a note, a short press of the bottom button opens the note settings, "
+               "a long press brings you to the home menu.",
+               true, true);
+  c.setOrientation(Orientation::Portrait);
+  c.clear();
+  const ui::MenuLayout hl = homeMenu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  CHECK(hl.rows.size() == 2);
+  CHECK(hl.rows[1].h > hl.rows[0].h + 20);
+
+  // Infographic MenuStat card sits above clickable rows, isn't hit-tested, and keeps 5 touch rows on 1 page.
+  ui::Menu noteCardMenu;
+  noteCardMenu.title = "Hello from X4 Pro";
+  noteCardMenu.addStat("Words", "17");
+  noteCardMenu.addStat("Synced words", "17");
+  noteCardMenu.addStat("Last saved", "11/29/26 1:42 PM");
+  noteCardMenu.addStat("Last synced", "11/29/26 1:31 PM");
+  noteCardMenu.add("Save / Sync");
+  noteCardMenu.add("Rename", {}, false, {}, true);
+  noteCardMenu.add("On-screen keyboard", "Shown");
+  noteCardMenu.add("Markdown ReadMe", {}, false, {}, true);
+  noteCardMenu.add("Home screen", {}, false,
+                   "When you're viewing a note, a short press of the bottom button opens the note settings, "
+                   "a long press brings you to the home menu.",
+                   true, true);
+  c.clear();
+  const ui::MenuLayout ncl = noteCardMenu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  CHECK(ncl.pages == 1);
+  CHECK(ncl.rows.size() == 5);
+  CHECK(ncl.rows[0].y > ncl.titleY + ncl.titleH + 100);
+  CHECK(ncl.hitTestRow(ncl.area.x + 20, ncl.rows[0].y - 10) == -1);
 }
 
 int main() {

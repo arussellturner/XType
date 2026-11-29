@@ -78,7 +78,9 @@ constexpr NamedKey kKeys[] = {
     {"ctrl-p", Key::Char, 'p', true},       {"ctrl-s", Key::Char, 's', true},
     {"ctrl-l", Key::Char, 'l', true},
     {"ctrl-plus", Key::Char, '=', true},    {"ctrl-minus", Key::Char, '-', true},
-    {"btn-back", Key::BtnBack, 0, false},   {"btn-ok", Key::BtnConfirm, 0, false},
+    {"btn-back", Key::BtnBack, 0, false},
+    {"btn-back-long", Key::BtnBackLong, 0, false},
+    {"btn-ok", Key::BtnConfirm, 0, false},
     {"btn-ok-long", Key::BtnConfirmLong, 0, false}, {"ctrl-i", Key::Char, 'i', true},
     {"btn-left", Key::BtnLeft, 0, false},   {"btn-right", Key::BtnRight, 0, false},
     {"btn-up", Key::BtnUp, 0, false},       {"btn-down", Key::BtnDown, 0, false},
@@ -224,6 +226,9 @@ void run(char* line) {
                   asked > 0 && BleHid.lastAnswerMs() != before ? 1 : 0, static_cast<unsigned>(g.answerMs),
                   static_cast<unsigned>(g.asked), static_cast<unsigned>(g.heldOff), static_cast<unsigned>(g.released),
                   g.answersCurrent ? 1 : 0);
+    keyboard::dumpTrace();
+  } else if (strcmp(cmd, "kbreconnect") == 0) {
+    Serial.println(keyboard::reconnect() ? "OK reconnecting" : "ERR not connected");
   } else if (strcmp(cmd, "epd") == 0) {
     hw::printPanelRegisters();
   } else if (strncmp(cmd, "vcom ", 5) == 0) {
