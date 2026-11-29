@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
       ed.setLayout(&f, area.width, ui::editorRows(c, f));
       ed.reset(buf.size());
       c.clear();
-      ui::drawStatusBar(c, "Morning pages", "112 words   KB   87%");
+      ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Markdown);
       ed.draw(c, area.x, area.y);
       save(c, out + "/editor" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + ".pbm");
 
@@ -135,7 +135,8 @@ int main(int argc, char** argv) {
           live.setLiveLayout(size, area.width, area.height);
           live.reset(spot.cursor);
           c.clear();
-          ui::drawStatusBar(c, "Morning pages", "87%");
+          ui::drawStatusBar(c, "Morning pages", "87%", ui::ViewIcon::Rendered,
+                            std::string(spot.tag) == "item" ? "CAPS   No keyboard" : nullptr);
           live.draw(c, area.x, area.y);
           save(c, out + "/live" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + "_" + spot.tag + ".pbm");
         }

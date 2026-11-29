@@ -152,15 +152,19 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs) {
 
 // --- Shared drawing ------------------------------------------------------------------
 
-void App::drawStatus(const char* left) {
-  char right[96];
+void App::drawStatus(const char* left, ui::ViewIcon icon) {
+  char notices[64];
   int n = 0;
-  right[0] = '\0';
-  if (saveFailed_) n += snprintf(right + n, sizeof(right) - n, "NOT SAVED   ");
-  if (keyboard::capsLock()) n += snprintf(right + n, sizeof(right) - n, "CAPS   ");
-  if (!keyboard::connected()) n += snprintf(right + n, sizeof(right) - n, "No keyboard   ");
-  snprintf(right + n, sizeof(right) - n, "%d%%", hw::batteryPercent());
-  ui::drawStatusBar(hw::canvas(), left, right);
+  notices[0] = '\0';
+  auto add = [&](const char* text) {
+    n += snprintf(notices + n, sizeof(notices) - n, "%s%s", n ? "   " : "", text);
+  };
+  if (saveFailed_) add("NOT SAVED");
+  if (keyboard::capsLock()) add("CAPS");
+  if (!keyboard::connected()) add("No keyboard");
+  char battery[8];
+  snprintf(battery, sizeof(battery), "%d%%", hw::batteryPercent());
+  ui::drawStatusBar(hw::canvas(), left, battery, icon, notices);
 }
 
 void App::progress(const char* title, const char* body, hw::Refresh mode) {
@@ -558,7 +562,7 @@ void App::editNote() {
       c.clear();
       // No word count here: it would change the status bar on every word and
       // turn each small typing update into a large one. The menu shows it.
-      drawStatus(noteName_.c_str());
+      drawStatus(noteName_.c_str(), settings_.rendered ? ui::ViewIcon::Rendered : ui::ViewIcon::Markdown);
       const ui::TextArea area = ui::textArea(c);
       const uint32_t drawStart = millis();
       const bool scrolled = editor_.draw(c, area.x, area.y);

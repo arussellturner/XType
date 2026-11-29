@@ -30,16 +30,48 @@ const Font& smallFont() { return face(Face::Regular, 0); }
 int statusBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
 int hintBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
 
-void drawStatusBar(Canvas& c, const char* left, const char* right) {
+namespace {
+// The Markdown mark, 30 x 18: a rounded frame around "M" and a down arrow. One
+// word per row, bit 29 leftmost.
+constexpr int kViewIconW = 30;
+constexpr int kViewIconH = 18;
+constexpr uint32_t kMarkdownIcon[kViewIconH] = {
+    0x0FFFFFFC, 0x1FFFFFFE, 0x38000007, 0x30000003, 0x30000003, 0x31830303,
+    0x31C70303, 0x31EF0303, 0x31BB0303, 0x31931FE3, 0x31830FC3, 0x31830783,
+    0x31830303, 0x30000003, 0x30000003, 0x38000007, 0x1FFFFFFE, 0x0FFFFFFC};
+}  // namespace
+
+void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon, const char* notices) {
   const Font& f = smallFont();
   const int baseline = kBarPad + f.ascent;
-  int rightW = 0;
+  int x = c.width() - kMargin;  // everything on the right is laid out leftwards from here
   if (right && *right) {
-    rightW = f.textWidth(right);
-    c.drawText(f, c.width() - kMargin - rightW, baseline, right);
-    rightW += 16;
+    x -= f.textWidth(right);
+    c.drawText(f, x, baseline, right);
+    x -= 12;
   }
-  if (left && *left) c.drawTextEllipsis(f, kMargin, baseline, left, c.width() - 2 * kMargin - rightW);
+  if (icon != ViewIcon::None) {
+    x -= kViewIconW;
+    if (icon == ViewIcon::Markdown) {
+      // Sits on the text: two pixels below the baseline, as tall as a capital and a little more.
+      const int top = baseline + 2 - kViewIconH;
+      for (int row = 0; row < kViewIconH; ++row) {
+        for (int col = 0; col < kViewIconW; ++col) {
+          if (kMarkdownIcon[row] & (1u << (kViewIconW - 1 - col))) c.pixel(x + col, top + row);
+        }
+      }
+    } else {
+      const Font& bold = face(Face::Bold, 0);
+      c.drawText(bold, x + (kViewIconW - bold.textWidth("Aa")) / 2, baseline, "Aa");
+    }
+    x -= 12;
+  }
+  if (notices && *notices) {
+    x -= f.textWidth(notices);
+    c.drawText(f, x, baseline, notices);
+    x -= 12;
+  }
+  if (left && *left && x > kMargin) c.drawTextEllipsis(f, kMargin, baseline, left, x - kMargin);
   c.hline(0, statusBarHeight() - 1, c.width());
 }
 

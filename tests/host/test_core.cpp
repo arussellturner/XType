@@ -1249,6 +1249,27 @@ static void testCanvasAndUi() {
     }
     CHECK(!field.backspace());
     ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "1234 words  BT  100%");
+    // The view marks and notices sit left of the battery level and never run into
+    // the title, however little room is left; the two marks differ.
+    for (ui::ViewIcon icon : {ui::ViewIcon::None, ui::ViewIcon::Markdown, ui::ViewIcon::Rendered}) {
+      for (const char* notices : {static_cast<const char*>(nullptr), "", "CAPS", "NOT SAVED   CAPS   No keyboard",
+                                  "a notice far too long for the bar, longer than the whole width of the screen"}) {
+        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%", icon,
+                          notices);
+        ui::drawStatusBar(c, "", "", icon, notices);
+        ui::drawStatusBar(c, nullptr, nullptr, icon, notices);
+      }
+    }
+    {
+      std::vector<uint8_t> shots[3];
+      int k = 0;
+      for (ui::ViewIcon icon : {ui::ViewIcon::None, ui::ViewIcon::Markdown, ui::ViewIcon::Rendered}) {
+        c.clear();
+        ui::drawStatusBar(c, "u", "90%", icon);
+        shots[k++] = fb;
+      }
+      CHECK(shots[0] != shots[1] && shots[1] != shots[2] && shots[0] != shots[2]);
+    }
     ui::drawHintBar(c, "Up/Down: move   OK: select   Back: cancel   and a lot more hint text than fits");
     {
       const char* const labels[4] = {"Back", "A label far too long for its box", "", nullptr};
