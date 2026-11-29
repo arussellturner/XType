@@ -8,9 +8,9 @@ side with
 launch it through
 [Launcher-X4](https://github.com/juicecultus/Launcher-X4).
 
-- **[Web Flasher (USB in Chrome / Edge / Brave / Opera)](https://arussellturner.github.io/XType/)** — flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
+- **[Web Flasher (USB in Chrome / Edge / Brave / Opera)](https://xtype.aboutrussell.com/)** — flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
 - **[Architecture, User Guide & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how it was built, keyboard & button controls, and switching between XType and CrossPoint
-- **[Privacy Policy](https://arussellturner.github.io/XType/privacy.html)** · **[Terms of Service](https://arussellturner.github.io/XType/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
+- **[Privacy Policy](https://xtype.aboutrussell.com/privacy.html)** · **[Terms of Service](https://xtype.aboutrussell.com/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
 
 Pair a Bluetooth LE keyboard, write plain or live-rendered Markdown, scroll in
 half-pages, and back notes up to Google Drive over your phone's hotspot.
@@ -39,7 +39,7 @@ have not yet been flashed or tested on physical X4 Pro hardware. See
 
 ### Web Flasher (easiest — Chrome, Edge, Brave or Opera)
 
-Open **[https://arussellturner.github.io/XType/](https://arussellturner.github.io/XType/)**:
+Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 
 1. Choose **Xteink X4** or **Xteink X4 Pro (Experimental)**. *(On X4 Pro, expand
    **More tools** and download a **16 MB flash backup** first.)*

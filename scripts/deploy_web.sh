@@ -30,7 +30,9 @@ COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 )
 
 echo "Pushed gh-pages ($COMMIT) to $REMOTE."
-if echo "$REPO_URL" | grep -q 'github\.com'; then
+if [ -f "$ROOT/web/CNAME" ]; then
+  echo "Live URL: https://$(tr -d '[:space:]' < "$ROOT/web/CNAME")/"
+elif echo "$REPO_URL" | grep -q 'github\.com'; then
   OWNER_REPO="$(echo "$REPO_URL" | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#')"
   OWNER="$(echo "$OWNER_REPO" | cut -d/ -f1)"
   REPO="$(echo "$OWNER_REPO" | cut -d/ -f2)"
