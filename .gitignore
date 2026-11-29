@@ -1,0 +1,13 @@
+.pio/
+.tools/
+.cache/
+build/
+dist/
+*.pyc
+__pycache__/
+.DS_Store
+# Never commit credentials copied off the SD card.
+config.json
+!docs/config.example.json
+# Flash dumps of the device (contain its saved Wi-Fi passwords).
+.backup/

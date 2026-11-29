@@ -1,0 +1,179 @@
+// Renders representative screens to PBM files so layout can be checked by eye
+// without a device. Usage: tests/host/render.sh <output-dir>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "xcore/Canvas.h"
+#include "xcore/Editor.h"
+#include "xcore/FontData.h"
+#include "xcore/MarkdownView.h"
+#include "xcore/TextBuffer.h"
+#include "xcore/Ui.h"
+
+using namespace xcore;
+
+static std::vector<uint8_t> g_fb(Canvas::kBufferBytes);
+
+// Writes the canvas as the user would see it (logical orientation).
+static void save(Canvas& c, const std::string& path) {
+  // Read pixels back through the same mapping the canvas draws with: plot a
+  // probe canvas would be circular, so decode the panel buffer directly.
+  const int w = c.width();
+  const int h = c.height();
+  FILE* f = std::fopen(path.c_str(), "wb");
+  if (!f) {
+    std::perror(path.c_str());
+    return;
+  }
+  std::fprintf(f, "P1\n%d %d\n", w, h);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      int px = x;
+      int py = y;
+      switch (c.orientation()) {
+        case Orientation::Portrait:
+          px = y;
+          py = Canvas::kPanelH - 1 - x;
+          break;
+        case Orientation::Landscape:
+          break;
+        case Orientation::PortraitFlipped:
+          px = Canvas::kPanelW - 1 - y;
+          py = x;
+          break;
+        case Orientation::LandscapeFlipped:
+          px = Canvas::kPanelW - 1 - x;
+          py = Canvas::kPanelH - 1 - y;
+          break;
+      }
+      const bool white = g_fb[py * Canvas::kPanelStride + (px >> 3)] & (0x80u >> (px & 7));
+      std::fputc(white ? '0' : '1', f);
+    }
+    std::fputc('\n', f);
+  }
+  std::fclose(f);
+}
+
+static const char* kSample =
+    "# Morning pages\n"
+    "\n"
+    "The ferry left at **six**, and nobody on the dock seemed to mind the *cold*. I had a thermos, a "
+    "notebook, and the vague idea that I would finally finish the chapter.\n"
+    "\n"
+    "## Things to fix\n"
+    "\n"
+    "- The opening is too slow\n"
+    "- Cut the second flashback\n"
+    "  - or move it to chapter 4\n"
+    "- [x] Rename the dog\n"
+    "- [ ] Check the tide tables\n"
+    "\n"
+    "1. Draft\n"
+    "2. Rest\n"
+    "3. Revise\n"
+    "\n"
+    "> Write drunk, edit sober. (Probably not Hemingway.)\n"
+    "\n"
+    "Inline `code`, ~~struck text~~ and a [link](https://example.com) all render.\n"
+    "\n"
+    "```\n"
+    "for (;;) write();\n"
+    "```\n"
+    "\n"
+    "---\n"
+    "\n"
+    "Last line, with the cursor after it.";
+
+int main(int argc, char** argv) {
+  const std::string out = argc > 1 ? argv[1] : ".";
+  Canvas c(g_fb.data());
+  TextBuffer buf;
+  buf.allocate(8192);
+  buf.insert(0, kSample, std::strlen(kSample));
+
+  const struct {
+    Orientation o;
+    const char* tag;
+  } orients[] = {{Orientation::Portrait, "portrait"}, {Orientation::Landscape, "landscape"}};
+
+  for (int family = 0; family < fontFamilyCount(); ++family)
+  for (const auto& oc : orients) {
+    setFontFamily(family);
+    const std::string famTag = family == 0 ? "" : std::string("_") + fontFamilyName(family);
+    c.setOrientation(oc.o);
+    const ui::TextArea area = ui::textArea(c);
+
+    for (int size : {0, 2, 4}) {
+      const Font& f = face(Face::Regular, size);
+      Editor ed(buf);
+      ed.setLayout(&f, area.width, ui::editorRows(c, f));
+      ed.reset(buf.size());
+      c.clear();
+      ui::drawStatusBar(c, "Morning pages", "112 words   KB   87%");
+      ed.draw(c, area.x, area.y);
+      save(c, out + "/editor" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + ".pbm");
+
+      if (size == 2) {
+        ed.docStart();
+        c.clear();
+        ui::drawStatusBar(c, "Morning pages", "112 words   KB   87%");
+        ed.draw(c, area.x, area.y);
+        save(c, out + "/editor" + famTag + "_" + oc.tag + "_top.pbm");
+      }
+
+      MarkdownView md(buf);
+      md.setLayout(size, area.width, area.height);
+      md.open(0);
+      int page = 0;
+      do {
+        c.clear();
+        char right[32];
+        std::snprintf(right, sizeof(right), "Preview   page %d", md.page() + 1);
+        ui::drawStatusBar(c, "Morning pages", right);
+        md.draw(c, area.x, area.y);
+        save(c, out + "/preview" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + "_p" + std::to_string(page) + ".pbm");
+        ++page;
+      } while (md.nextPage() && page < 3);
+    }
+
+    ui::Menu menu;
+    menu.title = "XType";
+    menu.add("New note");
+    menu.add("Morning pages", "112 words", true);
+    menu.add("Chapter seven", "", true);
+    menu.add("A note with quite a long name to elide", "", true);
+    menu.add("All notes");
+    menu.add("Font settings", ">");
+    menu.add("Keyboard", "Connected");
+    menu.add("Wi-Fi", "Not set up");
+    menu.add("Sync / Save", "");
+    menu.add("Exit to Launcher");
+    menu.selected = 2;
+    c.clear();
+    ui::drawStatusBar(c, "XType", "87%");
+    menu.draw(c);
+    {
+      const char* const labels[4] = {"Back", "Select", "Up", "Down"};
+      if (!ui::drawButtonBar(c, labels)) ui::drawHintBar(c, "Up/Down: move   OK: Select   Back: Back");
+    }
+    save(c, out + "/menu" + famTag + "_" + oc.tag + ".pbm");
+
+    ui::TextField field;
+    field.text = "Chapter seven";
+    c.clear();
+    ui::drawStatusBar(c, "XType", "87%");
+    ui::drawTextEntry(c, "New note", "Type a name, then press Enter.", field, nullptr);
+    ui::drawHintBar(c, "Enter: create   Esc: cancel");
+    save(c, out + "/entry" + famTag + "_" + oc.tag + ".pbm");
+
+    c.clear();
+    ui::drawStatusBar(c, "XType", "87%");
+    ui::drawQr(c, "Sign in to Google", "Scan with your phone, sign in, and enter this code:", "HJKL-QWRT", 33,
+               [](void*, int x, int y) { return ((x * 31 + y * 17 + x * y) % 5) < 2; }, nullptr);
+    ui::drawHintBar(c, "Waiting for approval...   Back: cancel");
+    save(c, out + "/qr" + famTag + "_" + oc.tag + ".pbm");
+  }
+  return 0;
+}

@@ -1,0 +1,998 @@
+// Host tests for the portable core. Build and run with tests/host/run.sh
+// (AddressSanitizer + UBSan are on, so memory errors fail the run).
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "xcore/Canvas.h"
+#include "xcore/Editor.h"
+#include "xcore/Font.h"
+#include "xcore/FontData.h"
+#include "xcore/HidKeyboard.h"
+#include "xcore/MarkdownView.h"
+#include "xcore/TextBuffer.h"
+#include "xcore/Ui.h"
+#include "xcore/Util.h"
+
+using namespace xcore;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK(cond)                                                        \
+  do {                                                                     \
+    ++g_checks;                                                            \
+    if (!(cond)) {                                                         \
+      ++g_failures;                                                        \
+      if (g_failures <= 25) std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+    }                                                                      \
+  } while (0)
+
+static std::string contents(const TextBuffer& b) {
+  std::string s(b.size(), '\0');
+  if (b.size()) b.copy(0, b.size(), s.data());
+  return s;
+}
+
+// The text as read through span(), which is how a note is written to a file.
+static std::string spans(const TextBuffer& b) {
+  std::string s;
+  for (size_t pos = 0;;) {
+    const TextBuffer::Span sp = b.span(pos);
+    if (sp.len == 0) break;
+    s.append(sp.data, sp.len);
+    pos += sp.len;
+  }
+  return s;
+}
+
+static int g_guardBudget = 0;  // blocks the grow guard will still allow
+static bool budgetGuard() {
+  if (g_guardBudget <= 0) return false;
+  --g_guardBudget;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+
+static void testUtf8() {
+  const char* s = "a\xC3\xA9\xE2\x80\x94z";  // a é — z
+  const size_t len = std::strlen(s);
+  size_t i = 0;
+  CHECK(utf8Next(s, len, i) == 'a' && i == 1);
+  CHECK(utf8Next(s, len, i) == 0xE9 && i == 3);
+  CHECK(utf8Next(s, len, i) == 0x2014 && i == 6);
+  CHECK(utf8Next(s, len, i) == 'z' && i == 7);
+  CHECK(utf8Prev(s, 7) == 6);
+  CHECK(utf8Prev(s, 6) == 3);
+  CHECK(utf8Prev(s, 3) == 1);
+  CHECK(utf8Prev(s, 1) == 0);
+
+  // Malformed input: every byte must be consumed one at a time as U+FFFD.
+  const char bad[] = {'\x80', '\xC3', '\xE2', '\x80', 'x', '\xF0', '\x9F'};
+  i = 0;
+  int n = 0;
+  while (i < sizeof(bad)) {
+    const size_t before = i;
+    const uint32_t cp = utf8Next(bad, sizeof(bad), i);
+    CHECK(i > before && i <= sizeof(bad));
+    if (bad[before] != 'x') CHECK(cp == 0xFFFD);
+    ++n;
+  }
+  CHECK(n == 7);
+  // Overlong lead bytes are rejected.
+  const char overlong[] = {'\xC0', '\xAF'};
+  i = 0;
+  CHECK(utf8Next(overlong, 2, i) == 0xFFFD && i == 1);
+}
+
+static void testFonts() {
+  const Font* all[] = {&kFont_regular_20,      &kFont_bold_54,        &kFont_italic_28,         &kFont_bolditalic_39,
+                       &kFont_mono_28,         &kFont_sans_regular_20, &kFont_sans_bold_54,     &kFont_sans_italic_28,
+                       &kFont_sans_bolditalic_39};
+  for (const Font* f : all) {
+    // The ASCII fast path in Font::glyph depends on this layout.
+    for (uint32_t cp = 0x20; cp <= 0x7E; ++cp) CHECK(f->glyphs[cp - 0x20].codepoint == cp);
+    for (int k = 1; k < f->glyphCount; ++k) CHECK(f->glyphs[k - 1].codepoint < f->glyphs[k].codepoint);
+    CHECK(f->glyph(0xE9).codepoint == 0xE9);
+    CHECK(f->glyph(0x2014).codepoint == 0x2014);
+    CHECK(f->glyph(0x4E2D).codepoint == 0xFFFD);  // CJK is not in the font
+    CHECK(f->glyph(0x1F600).codepoint == 0xFFFD);
+    CHECK(f->advance('m') > 0);
+  }
+  CHECK(kFont_regular_28.textWidth("ab") == kFont_regular_28.advance('a') + kFont_regular_28.advance('b'));
+
+  // Family selection: every family/face/size exists, and out-of-range requests
+  // are clamped rather than read out of bounds.
+  CHECK(fontFamilyCount() == 2);
+  for (int fam = -1; fam <= fontFamilyCount(); ++fam) {
+    setFontFamily(fam);
+    CHECK(fontFamily() >= 0 && fontFamily() < fontFamilyCount());
+    CHECK(fontFamilyName(fam) != nullptr);
+    for (int f = 0; f < 4; ++f) {
+      for (int size = -2; size < kNumSizes + 2; ++size) {
+        const Font& font = face(static_cast<Face>(f), size);
+        CHECK(font.glyphCount > 100 && font.lineHeight > 0);
+      }
+    }
+    for (int size = -2; size < kNumBodySizes + 2; ++size) CHECK(monoFace(size).glyphCount > 100);
+  }
+  setFontFamily(0);
+  CHECK(&face(Face::Regular, 2) == &kFont_regular_28 && &face(Face::Bold, 6) == &kFont_bold_54);
+  setFontFamily(1);
+  CHECK(&face(Face::Regular, 2) == &kFont_sans_regular_28 && &face(Face::BoldItalic, 4) == &kFont_sans_bolditalic_39);
+  setFontFamily(0);
+}
+
+static void testTextBuffer() {
+  TextBuffer b;
+  CHECK(b.allocate(16));
+  CHECK(b.insert(0, "hello", 5));
+  CHECK(b.insert(5, " world", 6));
+  CHECK(contents(b) == "hello world");
+  CHECK(b.insert(5, ",", 1));
+  CHECK(contents(b) == "hello, world");
+  CHECK(spans(b) == "hello, world");
+  CHECK(!b.insert(0, "12345", 5));  // 12 + 5 > 16: refused, unchanged
+  CHECK(contents(b) == "hello, world");
+  CHECK(b.insert(0, "1234", 4));
+  CHECK(b.size() == b.capacity());
+  CHECK(!b.insert(3, "x", 1));
+  b.erase(0, 4);
+  b.erase(5, 100);  // clamped
+  CHECK(contents(b) == "hello");
+  b.erase(99, 1);  // out of range: no-op
+  CHECK(contents(b) == "hello");
+  char out[8];
+  CHECK(b.copy(1, 3, out) == 3 && std::memcmp(out, "ell", 3) == 0);
+  CHECK(b.copy(4, 10, out) == 1 && out[0] == 'o');
+  CHECK(b.copy(5, 1, out) == 0);
+
+  // Random edits against std::string.
+  std::mt19937 rng(1234);
+  TextBuffer f;
+  CHECK(f.allocate(512));
+  std::string model;
+  for (int step = 0; step < 20000; ++step) {
+    const int op = static_cast<int>(rng() % 3);
+    if (op < 2) {
+      const size_t pos = model.empty() ? 0 : rng() % (model.size() + 1);
+      std::string ins(rng() % 9, 'a');
+      for (auto& ch : ins) ch = static_cast<char>('a' + rng() % 26);
+      const bool fits = model.size() + ins.size() <= 512;
+      CHECK(f.insert(pos, ins.data(), ins.size()) == fits);
+      if (fits) model.insert(pos, ins);
+    } else if (!model.empty()) {
+      const size_t pos = rng() % model.size();
+      const size_t len = rng() % 12;
+      f.erase(pos, len);
+      model.erase(pos, len);
+    }
+    if (step % 97 == 0) {
+      CHECK(contents(f) == model);
+      CHECK(spans(f) == model);
+      CHECK(f.size() == model.size());
+    }
+  }
+  CHECK(contents(f) == model);
+
+  // The same against a buffer spanning many blocks, with inserts and erases
+  // that straddle block boundaries and move the gap across them.
+  TextBuffer big;
+  CHECK(big.allocate(5 * TextBuffer::kBlockSize + 123));
+  std::string bm;
+  for (int step = 0; step < 6000; ++step) {
+    const int op = static_cast<int>(rng() % 5);
+    if (op < 3) {
+      const size_t pos = bm.empty() ? 0 : rng() % (bm.size() + 1);
+      std::string ins(rng() % 3 == 0 ? rng() % 6000 : rng() % 200, 'a');
+      for (auto& ch : ins) ch = static_cast<char>(rng());
+      const bool fits = bm.size() + ins.size() <= big.capacity();
+      CHECK(big.insert(pos, ins.data(), ins.size()) == fits);
+      if (fits) bm.insert(pos, ins);
+    } else if (!bm.empty()) {
+      const size_t pos = rng() % bm.size();
+      const size_t len = rng() % 3 == 0 ? rng() % 9000 : rng() % 300;
+      big.erase(pos, len);
+      bm.erase(pos, len);
+    }
+    CHECK(big.size() == bm.size());
+    if (step % 23 == 0) {
+      CHECK(contents(big) == bm);
+      CHECK(spans(big) == bm);
+      if (!bm.empty()) {
+        const size_t i = rng() % bm.size();
+        CHECK(big.at(i) == bm[i]);
+        CHECK(big.span(i).len > 0 && *big.span(i).data == bm[i]);
+      }
+      CHECK(big.span(bm.size()).len == 0);
+    }
+  }
+  CHECK(contents(big) == bm && spans(big) == bm);
+  big.clear();
+  CHECK(big.size() == 0 && big.span(0).len == 0);
+  CHECK(big.insert(0, "after clear", 11) && contents(big) == "after clear");
+
+  // Limits: capacity is clamped, and nothing is allocated before text arrives.
+  TextBuffer lim;
+  CHECK(!lim.allocate(0));
+  CHECK(lim.allocate(10 * 1000 * 1000) && lim.capacity() == TextBuffer::kMaxCapacity);
+  CHECK(!lim.insert(1, "x", 1));  // past the end
+  lim.release();
+  CHECK(lim.capacity() == 0 && !lim.insert(0, "x", 1));
+
+  // Grow guard (low memory): an insert needing a block the guard refuses fails
+  // and leaves the text exactly as it was, however many blocks it needed.
+  TextBuffer g;
+  CHECK(g.allocate(TextBuffer::kMaxCapacity));
+  g.setGrowGuard(budgetGuard);
+  g_guardBudget = 2;
+  const std::string fill(TextBuffer::kBlockSize, 'f');
+  CHECK(g.insert(0, fill.data(), fill.size()));
+  CHECK(g.insert(100, fill.data(), fill.size()));
+  CHECK(g_guardBudget == 0);
+  const std::string before = contents(g);
+  CHECK(!g.insert(50, "x", 1));
+  CHECK(!g.insert(0, fill.data(), fill.size()));
+  CHECK(contents(g) == before && spans(g) == before);
+  g.erase(10, 20);  // room appears again without a new block
+  CHECK(g.insert(5, "0123456789", 10));
+  g_guardBudget = 1;
+  const std::string twoBlocks(2 * TextBuffer::kBlockSize, 'g');
+  const std::string before2 = contents(g);
+  CHECK(!g.insert(7, twoBlocks.data(), twoBlocks.size()));  // needs two blocks, gets one
+  CHECK(contents(g) == before2);
+  CHECK(g.insert(7, fill.data(), fill.size() - 50));  // fits in the block it did get
+  CHECK(contents(g).size() == before2.size() + fill.size() - 50);
+}
+
+// ---------------------------------------------------------------------------
+
+// Checks the line model for the whole buffer: lines tile the text exactly,
+// fit the width, and prevLine inverts nextLine.
+static void checkLineModel(const Editor& ed, const TextBuffer& buf, int width) {
+  const Font& f = *ed.font();
+  Line line = ed.lineAt(0);
+  size_t expectStart = 0;
+  int guard = 0;
+  for (;;) {
+    CHECK(line.start == expectStart);
+    CHECK(line.end >= line.start && line.end <= buf.size());
+    if (line.hard) CHECK(buf.at(line.end) == '\n');
+    for (size_t i = line.start; i < line.end; ++i) CHECK(buf.at(i) != '\n');
+
+    // Width, not counting trailing spaces (they hang) — unless the line is a
+    // single over-wide character.
+    std::string text(line.end - line.start, '\0');
+    if (!text.empty()) buf.copy(line.start, text.size(), text.data());
+    size_t trimmed = text.size();
+    while (trimmed > 0 && text[trimmed - 1] == ' ') --trimmed;
+    int w = 0;
+    int chars = 0;
+    for (size_t i = 0; i < trimmed; ++chars) {
+      const uint32_t cp = utf8Next(text.data(), trimmed, i);
+      w += cp == '\t' ? 4 * f.advance(' ') : (cp < 0x20 ? 0 : f.advance(cp));
+    }
+    if (chars > 1) {
+      // Interior spaces also hang if the whole tail was spaces at break time, so
+      // allow width overflow only when it is attributable to spaces.
+      int nonSpaceW = 0;
+      for (size_t i = 0; i < trimmed;) {
+        const uint32_t cp = utf8Next(text.data(), trimmed, i);
+        if (cp != ' ') nonSpaceW += cp == '\t' ? 4 * f.advance(' ') : (cp < 0x20 ? 0 : f.advance(cp));
+      }
+      CHECK(w <= width || nonSpaceW <= width);
+    }
+
+    CHECK(ed.lineContaining(line.start).start == line.start);
+    if (line.start > 0) {
+      Line back = line;
+      CHECK(ed.prevLine(back));
+      CHECK(back.next() == line.start);
+    }
+    if (line.last) {
+      CHECK(line.end == buf.size());
+      break;
+    }
+    expectStart = line.next();
+    CHECK(expectStart > line.start);  // progress
+    CHECK(ed.nextLine(line));
+    if (++guard > 200000) {
+      std::printf("line walk did not terminate\n");
+      CHECK(false);
+      break;
+    }
+  }
+}
+
+static bool isBoundary(const std::string& s, size_t i) {
+  return i == s.size() || (static_cast<unsigned char>(s[i]) & 0xC0) != 0x80;
+}
+
+static void testEditorBasics() {
+  TextBuffer buf;
+  CHECK(buf.allocate(4096));
+  Editor ed(buf);
+  const Font& f = kFont_regular_28;
+  ed.setLayout(&f, 300, 5);
+  ed.reset();
+
+  const char* text = "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph here.";
+  CHECK(ed.insert(text, std::strlen(text)));
+  CHECK(contents(buf) == text);
+  CHECK(ed.cursor() == std::strlen(text));
+  checkLineModel(ed, buf, 300);
+  CHECK(ed.wordCount() == 12);
+
+  // Empty line between paragraphs is its own (hard, empty) line.
+  const size_t blank = std::string(text).find("\n\n") + 1;
+  const Line bl = ed.lineContaining(blank);
+  CHECK(bl.start == blank && bl.end == blank && bl.hard);
+
+  ed.docStart();
+  CHECK(ed.cursor() == 0);
+  ed.wordRight();
+  CHECK(ed.cursor() == 4);
+  ed.lineEnd();
+  const Line first = ed.lineAt(0);
+  CHECK(!first.hard);                 // wrapped
+  CHECK(ed.cursor() == first.end - 1);  // stays on the first line (before the hanging space)
+  ed.down();
+  CHECK(ed.lineContaining(ed.cursor()).start == first.next());
+  ed.up();
+  CHECK(ed.lineContaining(ed.cursor()).start == 0);
+
+  // Backspace across a multi-byte character removes all of it.
+  ed.docEnd();
+  CHECK(ed.insert("\xE2\x80\x94", 3));
+  CHECK(ed.backspace());
+  CHECK(contents(buf) == text);
+  ed.left();
+  CHECK(ed.del());
+  CHECK(contents(buf) == std::string(text).substr(0, std::strlen(text) - 1));
+
+  CHECK(ed.deleteWordBack());  // removes "here"
+  CHECK(contents(buf) == "The quick brown fox jumps over the lazy dog.\n\nSecond paragraph ");
+
+  // Text ending in a newline has a final empty line the cursor can sit on.
+  ed.docEnd();
+  CHECK(ed.insert("\n", 1));
+  const Line tail = ed.lineContaining(buf.size());
+  CHECK(tail.start == buf.size() && tail.last && !tail.hard);
+
+  // Scrolling. Row of the cursor's line on screen, or -1 if it is off screen.
+  {
+    TextBuffer lb;
+    CHECK(lb.allocate(8192));
+    Editor le(lb);
+    const int rows = 9;
+    le.setLayout(&f, 300, rows);
+    le.reset();
+    std::vector<uint8_t> fb(Canvas::kBufferBytes);
+    Canvas canvas(fb.data());
+    auto cursorRow = [&]() {
+      le.draw(canvas, 0, 0);
+      const size_t want = le.lineContaining(le.cursor()).start;
+      Line line = le.lineAt(le.top());
+      for (int r = 0; r < rows; ++r) {
+        if (line.start == want) return r;
+        if (!le.nextLine(line)) break;
+      }
+      return -1;
+    };
+    // Typing down the screen: no scroll until the bottom row is passed, then the
+    // cursor lands on row 1 with one line of context above it.
+    for (int i = 0; i < rows - 1; ++i) CHECK(le.insert("x\n", 2));
+    CHECK(le.top() == 0 && cursorRow() == rows - 1);
+    CHECK(le.insert("x\n", 2));
+    CHECK(cursorRow() == 1);
+    // A jump to a far-away position shows the text leading up to the cursor.
+    for (int i = 0; i < 60; ++i) CHECK(le.insert("line\n", 5));
+    le.docStart();
+    CHECK(cursorRow() == 0 && le.top() == 0);
+    le.docEnd();
+    CHECK(cursorRow() == rows * 2 / 3);
+    // Reopening at a saved cursor does the same.
+    le.reset(lb.size());
+    CHECK(cursorRow() == rows * 2 / 3);
+    // Near the start there are not enough lines above: the view starts at the top.
+    le.reset(4);
+    CHECK(le.top() == 0 && cursorRow() == 2);
+    // Moving up off the top of the screen shows the preceding screenful.
+    le.docEnd();
+    cursorRow();
+    for (int i = 0; i < rows; ++i) le.up();
+    const int r = cursorRow();
+    CHECK(r >= 0 && r < rows);
+  }
+
+  // Full buffer: insert is refused and nothing changes.
+  TextBuffer tiny;
+  CHECK(tiny.allocate(4));
+  Editor te(tiny);
+  te.setLayout(&f, 300, 5);
+  te.reset();
+  CHECK(te.insert("abcd", 4));
+  CHECK(!te.insert("e", 1));
+  CHECK(contents(tiny) == "abcd" && te.cursor() == 4);
+
+  // Empty document.
+  TextBuffer empty;
+  CHECK(empty.allocate(16));
+  Editor ee(empty);
+  ee.setLayout(&f, 300, 5);
+  ee.reset();
+  CHECK(!ee.backspace() && !ee.del() && !ee.deleteWordBack());
+  ee.up();
+  ee.down();
+  ee.left();
+  ee.right();
+  ee.pageDown();
+  ee.pageUp();
+  ee.lineEnd();
+  CHECK(ee.cursor() == 0);
+  CHECK(ee.wordCount() == 0);
+}
+
+static void testEditorFuzz(bool validUtf8, uint32_t seed) {
+  std::mt19937 rng(seed);
+  TextBuffer buf;
+  CHECK(buf.allocate(3000));
+  Editor ed(buf);
+  const Font* fonts[] = {&kFont_regular_20, &kFont_regular_28, &kFont_regular_39};
+  int width = 452;
+  int rows = 8;
+  ed.setLayout(fonts[1], width, rows);
+  ed.reset();
+  std::string model;
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+
+  static const char* pieces[] = {"a", "b", " ", " ", " ", "\n", "word", "the ", "é", "—", "“", "\t", "W", "i", ".", "\r"};
+  for (int step = 0; step < 6000; ++step) {
+    const size_t before = ed.cursor();
+    const int op = static_cast<int>(rng() % 24);
+    if (op < 9) {
+      std::string ins;
+      const int n = 1 + static_cast<int>(rng() % 6);
+      for (int k = 0; k < n; ++k) {
+        if (!validUtf8 && rng() % 5 == 0) {
+          ins.push_back(static_cast<char>(rng() % 256 ? rng() % 256 : 0x80));
+          if (ins.back() == '\0') ins.back() = '\xFF';
+        } else {
+          ins += pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
+        }
+      }
+      const bool fits = model.size() + ins.size() <= 3000;
+      CHECK(ed.insert(ins.data(), ins.size()) == fits);
+      if (fits) {
+        model.insert(before, ins);
+        CHECK(ed.cursor() == before + ins.size());
+      }
+    } else if (op == 9 || op == 10) {
+      const bool changed = ed.backspace();
+      CHECK(changed == (before > 0));
+      CHECK(ed.cursor() <= before);
+      model.erase(ed.cursor(), before - ed.cursor());
+      if (validUtf8 && changed) CHECK(before - ed.cursor() <= 3);
+    } else if (op == 11) {
+      const size_t sizeBefore = buf.size();
+      const bool changed = ed.del();
+      CHECK(changed == (before < sizeBefore));
+      CHECK(ed.cursor() == before);
+      model.erase(before, sizeBefore - buf.size());
+    } else if (op == 12) {
+      ed.deleteWordBack();
+      CHECK(ed.cursor() <= before);
+      model.erase(ed.cursor(), before - ed.cursor());
+    } else if (op == 13) {
+      ed.left();
+    } else if (op == 14) {
+      ed.right();
+    } else if (op == 15) {
+      ed.up();
+    } else if (op == 16) {
+      ed.down();
+    } else if (op == 17) {
+      rng() % 2 ? ed.wordLeft() : ed.wordRight();
+    } else if (op == 18) {
+      rng() % 2 ? ed.lineStart() : ed.lineEnd();
+    } else if (op == 19) {
+      rng() % 2 ? ed.pageUp() : ed.pageDown();
+    } else if (op == 20) {
+      if (rng() % 8 == 0) (rng() % 2 ? ed.docStart() : ed.docEnd());
+    } else if (op == 21) {
+      // Font-size / orientation change mid-edit.
+      width = (rng() % 2) ? 452 : 772;
+      rows = 3 + static_cast<int>(rng() % 12);
+      ed.setLayout(fonts[rng() % 3], width, rows);
+    } else {
+      canvas.setOrientation(static_cast<Orientation>(rng() % 4));
+      ed.draw(canvas, 14, 40);
+    }
+
+    CHECK(buf.size() == model.size());
+    CHECK(ed.cursor() <= buf.size());
+    if (validUtf8) CHECK(isBoundary(model, ed.cursor()));
+
+    if (step % 37 == 0) {
+      CHECK(contents(buf) == model);
+      checkLineModel(ed, buf, width);
+      // After a draw the cursor's line must be on screen and top must be a real line start.
+      ed.draw(canvas, 14, 40);
+      CHECK(ed.lineContaining(ed.top()).start == ed.top());
+      const size_t cursorLine = ed.lineContaining(ed.cursor()).start;
+      Line line = ed.lineAt(ed.top());
+      bool visible = false;
+      for (int r = 0; r < rows; ++r) {
+        if (line.start == cursorLine) {
+          visible = true;
+          break;
+        }
+        if (!ed.nextLine(line)) break;
+      }
+      CHECK(visible);
+    }
+  }
+  CHECK(contents(buf) == model);
+}
+
+// ---------------------------------------------------------------------------
+
+struct PageWalk {
+  int pages = 0;
+  bool increasing = true;
+};
+
+static PageWalk walkAllPages(MarkdownView& md, Canvas& canvas, size_t size) {
+  PageWalk r;
+  md.open(0);
+  size_t last = md.pageOffset();
+  CHECK(last == 0);
+  r.pages = 1;
+  md.draw(canvas, 14, 40);
+  while (md.nextPage()) {
+    const size_t off = md.pageOffset();
+    if (off <= last) r.increasing = false;
+    CHECK(off <= size);
+    last = off;
+    md.draw(canvas, 14, 40);
+    if (++r.pages > 100000) {
+      std::printf("pagination did not terminate\n");
+      CHECK(false);
+      break;
+    }
+  }
+  CHECK(md.isLastPage());
+  return r;
+}
+
+static void loadBuf(TextBuffer& buf, const std::string& s) {
+  buf.clear();
+  CHECK(buf.insert(0, s.data(), s.size()));
+}
+
+static void testMarkdown() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+  canvas.setOrientation(Orientation::Portrait);
+  TextBuffer buf;
+  CHECK(buf.allocate(70000));
+  MarkdownView md(buf);
+  md.setLayout(2, 452, 740);
+
+  // Empty note: one empty page.
+  loadBuf(buf, "");
+  PageWalk w = walkAllPages(md, canvas, buf.size());
+  CHECK(w.pages == 1);
+  CHECK(!md.prevPage());
+
+  // A document long enough for several pages; pages must advance and the page
+  // opened for an offset must contain it.
+  std::string doc = "# Title\n\nIntro with **bold**, *italic*, `code`, ~~gone~~ and a [link](http://x.y).\n\n";
+  for (int i = 0; i < 60; ++i) {
+    doc += "- item " + std::to_string(i) + " with some words to wrap around the line nicely\n";
+    doc += std::to_string(i + 1) + ". numbered entry\n";
+    doc += "> quoted line that is long enough to need wrapping onto a second line for sure\n";
+    if (i % 7 == 0) doc += "```\nint x = 1;   // code\n```\n---\n- [x] done\n- [ ] todo\n## Section\n";
+  }
+  loadBuf(buf, doc);
+  w = walkAllPages(md, canvas, buf.size());
+  CHECK(w.pages > 5);
+  CHECK(w.increasing);
+
+  std::vector<size_t> starts;
+  md.open(0);
+  starts.push_back(md.pageOffset());
+  while (md.nextPage()) starts.push_back(md.pageOffset());
+  for (size_t target : {size_t{0}, doc.size() / 3, doc.size() / 2, doc.size() - 1, doc.size()}) {
+    md.open(target);
+    const size_t p = static_cast<size_t>(md.page());
+    CHECK(p < starts.size());
+    CHECK(md.pageOffset() == starts[p]);
+    CHECK(starts[p] <= target);
+    if (p + 1 < starts.size()) CHECK(target < starts[p + 1]);
+    // Paging back and forth lands on the same offsets.
+    if (md.prevPage()) {
+      CHECK(md.pageOffset() == starts[p - 1]);
+      CHECK(md.nextPage());
+      CHECK(md.pageOffset() == starts[p]);
+    }
+  }
+
+  // Pathological lines must stay fast: unmatched / repeatedly matched markers
+  // on a single 64 KB line.
+  const char* patterns[] = {"*a", "**a ", "[", "`", "~~a", "_a_", "*a*", "\\*", "](", "a*", "[a](", "__a"};
+  for (const char* pat : patterns) {
+    std::string big;
+    while (big.size() + std::strlen(pat) <= 64000) big += pat;
+    loadBuf(buf, big);
+    const auto t0 = std::chrono::steady_clock::now();
+    w = walkAllPages(md, canvas, buf.size());
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(w.increasing);
+    // Sanitizer build on a fast host; the device is far slower, so keep this tight.
+    if (std::getenv("XTYPE_TEST_TIMING")) std::printf("pattern '%s': %.1f ms, %d pages\n", pat, ms, w.pages);
+    if (ms > 400.0) {
+      std::printf("SLOW pattern '%s': %.1f ms for %d pages\n", pat, ms, w.pages);
+      std::printf("pathological markdown line is too slow\n");
+      CHECK(false);
+    }
+  }
+
+  // Worst case for the page table: 64 KB of blank lines.
+  loadBuf(buf, std::string(64000, '\n'));
+  w = walkAllPages(md, canvas, buf.size());
+  CHECK(w.increasing && w.pages > 100);
+}
+
+static void testMarkdownFuzz(uint32_t seed) {
+  std::mt19937 rng(seed);
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+  TextBuffer buf;
+  CHECK(buf.allocate(5000));
+  MarkdownView md(buf);
+  static const char* pieces[] = {"*",  "**", "_",  "__", "`",   "```", "~~", "[",   "]",  "(",    ")",    "\\",
+                                 "#",  "##", ">",  "-",  "- ",  "1. ", "\n", "\n",  " ",  " ",    "word", "a",
+                                 "é",  "—",  "\t", "---", "[x] ", "[ ] ", "\r", "\xFF", "\x80", "~~~", "  ", "+ "};
+  for (int round = 0; round < 400; ++round) {
+    std::string doc;
+    const size_t target = rng() % 4000;
+    while (doc.size() < target) doc += pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
+    loadBuf(buf, doc);
+    canvas.setOrientation(static_cast<Orientation>(rng() % 4));
+    md.setLayout(static_cast<int>(rng() % 5), (rng() % 2) ? 452 : 772, (rng() % 2) ? 430 : 740);
+    const PageWalk w = walkAllPages(md, canvas, buf.size());
+    CHECK(w.increasing);
+    md.open(doc.empty() ? 0 : rng() % (doc.size() + 1));
+    md.draw(canvas, 14, 40);
+    while (md.prevPage()) md.draw(canvas, 14, 40);
+    CHECK(md.page() == 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+static void testCanvasAndUi() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes + 64, 0xAA);  // guard bytes after the buffer
+  Canvas c(fb.data());
+  for (int o = 0; o < kOrientationCount; ++o) {
+    c.setOrientation(static_cast<Orientation>(o));
+    c.clear();
+    CHECK(c.width() * c.height() == 800 * 480);
+    // Out-of-bounds drawing must be clipped, not written.
+    c.fillRect(-50, -50, 2000, 2000);
+    c.invertRect(-10, -10, 3000, 3000);
+    c.pixel(-1, 0);
+    c.pixel(c.width(), 0);
+    c.pixel(0, c.height());
+    c.drawText(kFont_bold_54, c.width() - 20, c.height() + 10, "Wgy");
+    c.drawText(kFont_bold_54, -30, 5, "Wgy");
+    c.drawRect(-5, -5, 0, 0);
+    // Each corner maps to a distinct in-range bit.
+    c.clear();
+    c.pixel(0, 0);
+    c.pixel(c.width() - 1, c.height() - 1);
+    int black = 0;
+    for (size_t i = 0; i < Canvas::kBufferBytes; ++i) black += __builtin_popcount(static_cast<uint8_t>(~fb[i]));
+    CHECK(black == 2);
+
+    ui::Menu menu;
+    menu.title = "Notes";
+    for (int i = 0; i < 40; ++i) menu.add("A fairly long note name number " + std::to_string(i), i % 3 ? "" : "12 KB");
+    for (int i = 0; i < 45; ++i) {
+      menu.draw(c);
+      menu.moveDown();
+    }
+    CHECK(menu.selected == 5);
+    menu.moveUp();
+    CHECK(menu.selected == 4);
+    // Rows with a second line are taller; paging must still show every row once.
+    ui::Menu tall;
+    tall.title = "Mixed";
+    for (int i = 0; i < 23; ++i) {
+      tall.add("Row " + std::to_string(i), i % 2 ? "v" : "", i % 3 == 0,
+               i % 4 ? "312 words \xC2\xB7 saved 8:14 PM \xC2\xB7 not synced and more text than fits" : "");
+    }
+    for (int i = 0; i < 25; ++i) {
+      tall.draw(c);
+      tall.moveDown();
+    }
+    ui::Menu emptyMenu;
+    emptyMenu.moveDown();
+    emptyMenu.moveUp();
+    emptyMenu.draw(c);
+
+    ui::TextField field;
+    field.maxLen = 8;
+    for (char ch : std::string("abcdefghij")) field.insert(ch);
+    CHECK(field.text == "abcdefgh");
+    CHECK(!field.insert('\n'));
+    field.masked = true;
+    ui::drawTextEntry(c, "Wi-Fi password", "Network: Some Very Long Network Name That Wraps", field, "Wrong password");
+    field.maxLen = 200;
+    field.masked = false;
+    for (int i = 0; i < 150; ++i) field.insert('W');
+    ui::drawTextEntry(c, "Name", "", field, nullptr);
+    while (field.backspace()) {
+    }
+    CHECK(!field.backspace());
+    ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "1234 words  BT  100%");
+    ui::drawHintBar(c, "Up/Down: move   OK: select   Back: cancel   and a lot more hint text than fits");
+    {
+      const char* const labels[4] = {"Back", "A label far too long for its box", "", nullptr};
+      // Drawn only where the front buttons are under the screen.
+      CHECK(ui::drawButtonBar(c, labels) == (static_cast<Orientation>(o) == Orientation::Portrait));
+    }
+    ui::drawMessage(c, "Title", "Body line one.\n\nSupercalifragilisticexpialidociousSupercalifragilisticexpialidocious end");
+    ui::drawQr(c, "Sign in", "Scan and enter the code", "ABCD-EFGH", 33,
+               [](void*, int x, int y) { return ((x * 7 + y * 13) % 3) == 0; }, nullptr);
+  }
+  for (size_t i = Canvas::kBufferBytes; i < fb.size(); ++i) CHECK(fb[i] == 0xAA);
+}
+
+// ---------------------------------------------------------------------------
+
+static void report(HidKeyboard& kb, uint32_t now, uint8_t mods, std::initializer_list<uint8_t> keys) {
+  uint8_t r[8] = {mods, 0, 0, 0, 0, 0, 0, 0};
+  int i = 2;
+  for (uint8_t k : keys) r[i++] = k;
+  kb.feed(r, sizeof(r), now);
+}
+
+static std::string drain(HidKeyboard& kb) {
+  std::string out;
+  KeyEvent ev;
+  while (kb.pop(ev)) {
+    switch (ev.key) {
+      case Key::Char:
+        if (ev.ctrl) out += '^';
+        out += ev.ch;
+        break;
+      case Key::Backspace:
+        out += "<BS>";
+        break;
+      case Key::Enter:
+        out += "<CR>";
+        break;
+      case Key::Left:
+        out += "<L>";
+        break;
+      default:
+        out += "<?>";
+        break;
+    }
+  }
+  return out;
+}
+
+static void testHidKeyboard() {
+  const uint8_t A = 0x04, H = 0x0B, S = 0x16, T = 0x17, N1 = 0x1E, BS = 0x2A, CAPS = 0x39, LEFT = 0x50;
+  const uint8_t LSHIFT = 0x02, LCTRL = 0x01, RALT = 0x40, LGUI = 0x08;
+
+  HidKeyboard kb;
+  // Slow rollover: 't' held 300 ms, then 'h' pressed while 't' is still down.
+  // The stock decoder emitted "tth" here.
+  report(kb, 0, 0, {T});
+  kb.tick(300);
+  report(kb, 300, 0, {T, H});
+  report(kb, 350, 0, {H});
+  report(kb, 400, 0, {});
+  kb.tick(400);
+  CHECK(drain(kb) == "th");
+  CHECK(!kb.anyKeyHeld());
+
+  // Keys may move between slots without being re-emitted.
+  report(kb, 500, 0, {A, S});
+  report(kb, 510, 0, {S, A});
+  report(kb, 520, 0, {S});
+  report(kb, 530, 0, {});
+  CHECK(drain(kb) == "as");
+
+  // Shift, digits and symbols.
+  report(kb, 600, LSHIFT, {A});
+  report(kb, 610, LSHIFT, {});
+  report(kb, 620, LSHIFT, {N1});
+  report(kb, 630, 0, {});
+  CHECK(drain(kb) == "A!");
+
+  // Modifier-only reports produce nothing (the stock decoder's generic path
+  // could turn them into characters).
+  for (uint8_t m : {LSHIFT, LCTRL, RALT, LGUI, uint8_t{0x04}, uint8_t{0x20}}) {
+    report(kb, 700, m, {});
+    report(kb, 710, 0, {});
+  }
+  CHECK(drain(kb).empty());
+
+  // Caps Lock toggles letters only; Shift inverts it.
+  report(kb, 800, 0, {CAPS});
+  report(kb, 810, 0, {});
+  CHECK(kb.capsLock());
+  report(kb, 820, 0, {A});
+  report(kb, 830, 0, {});
+  report(kb, 840, LSHIFT, {A});
+  report(kb, 850, 0, {});
+  report(kb, 860, 0, {N1});
+  report(kb, 870, 0, {});
+  CHECK(drain(kb) == "Aa1");
+  // Ctrl shortcuts report the unshifted key even with Caps Lock on, and Command works as Ctrl.
+  report(kb, 880, LCTRL, {S});
+  report(kb, 890, 0, {});
+  report(kb, 900, LGUI, {S});
+  report(kb, 910, 0, {});
+  CHECK(drain(kb) == "^s^s");
+  report(kb, 920, 0, {CAPS});
+  report(kb, 930, 0, {});
+  CHECK(!kb.capsLock());
+
+  // Auto-repeat: starts after the delay, runs at the interval, stops on release.
+  report(kb, 1000, 0, {BS});
+  kb.tick(1000 + HidKeyboard::kRepeatDelayMs - 1);
+  CHECK(drain(kb) == "<BS>");
+  kb.tick(1000 + HidKeyboard::kRepeatDelayMs);
+  CHECK(drain(kb) == "<BS>");
+  kb.tick(1000 + HidKeyboard::kRepeatDelayMs + 2 * HidKeyboard::kRepeatIntervalMs);
+  CHECK(drain(kb) == "<BS><BS>");
+  report(kb, 1700, 0, {});
+  kb.tick(5000);
+  CHECK(drain(kb).empty());
+
+  // A release that is already queued when the loop wakes from a long stall must
+  // win: feed first, then tick, and nothing repeats.
+  report(kb, 6000, 0, {BS});
+  CHECK(drain(kb) == "<BS>");
+  report(kb, 6100, 0, {});  // released during the stall
+  kb.tick(7000);
+  CHECK(drain(kb).empty());
+
+  // A long stall while the key really is held yields a bounded burst, not a backlog.
+  report(kb, 8000, 0, {LEFT});
+  CHECK(drain(kb) == "<L>");
+  kb.tick(8000 + 20000);
+  const std::string burst = drain(kb);
+  CHECK(!burst.empty() && burst.size() <= 16 * 3);
+  kb.tick(8000 + 20000 + 10);
+  CHECK(drain(kb).empty());  // no catch-up owed
+  // ...and the guard stops repeating altogether after kRepeatMaxMs.
+  kb.tick(8000 + HidKeyboard::kRepeatMaxMs + 1);
+  kb.tick(8000 + HidKeyboard::kRepeatMaxMs + 500);
+  CHECK(drain(kb).empty());
+  report(kb, 50000, 0, {});
+
+  // Shortcuts never repeat, including when Ctrl goes down mid-hold.
+  report(kb, 60000, LCTRL, {S});
+  kb.tick(62000);
+  CHECK(drain(kb) == "^s");
+  report(kb, 62010, 0, {});
+  report(kb, 63000, 0, {S});
+  report(kb, 63100, LCTRL, {S});
+  kb.tick(64000);
+  CHECK(drain(kb) == "s");
+  report(kb, 64010, 0, {});
+
+  // reset() (link loss) cancels a held key.
+  report(kb, 70000, 0, {BS});
+  CHECK(drain(kb) == "<BS>");
+  kb.reset();
+  kb.tick(75000);
+  CHECK(drain(kb).empty());
+  CHECK(!kb.anyKeyHeld());
+
+  // Rollover-error reports leave the state untouched.
+  report(kb, 80000, 0, {A});
+  report(kb, 80010, 0, {1, 1, 1, 1, 1, 1});
+  report(kb, 80020, 0, {A, H});
+  report(kb, 80030, 0, {});
+  CHECK(drain(kb) == "ah");
+
+  // Other report shapes: 9 bytes with a report id, 7 bytes without the reserved byte.
+  const uint8_t r9[9] = {1, LSHIFT, 0, T, 0, 0, 0, 0, 0};
+  const uint8_t r9up[9] = {1, 0, 0, 0, 0, 0, 0, 0, 0};
+  kb.feed(r9, 9, 90000);
+  kb.feed(r9up, 9, 90010);
+  const uint8_t r7[7] = {0, H, 0, 0, 0, 0, 0};
+  const uint8_t r7up[7] = {0, 0, 0, 0, 0, 0, 0};
+  kb.feed(r7, 7, 90020);
+  kb.feed(r7up, 7, 90030);
+  CHECK(drain(kb) == "Th");
+  // Media-key and mouse-sized reports are ignored, as are null/empty inputs.
+  const uint8_t media[2] = {0x04, 0x00};
+  kb.feed(media, 2, 90040);
+  kb.feed(media, 0, 90050);
+  kb.feed(nullptr, 8, 90060);
+  CHECK(drain(kb).empty());
+
+  // Queue overflow drops events without corrupting state.
+  for (int i = 0; i < 200; ++i) {
+    report(kb, 100000 + static_cast<uint32_t>(i) * 10, 0, {A});
+    report(kb, 100005 + static_cast<uint32_t>(i) * 10, 0, {});
+  }
+  const std::string many = drain(kb);
+  CHECK(!many.empty() && many.size() < 200);
+  for (char ch : many) CHECK(ch == 'a');
+
+  // Random reports: must never crash or emit anything unprintable.
+  std::mt19937 rng(7);
+  for (int i = 0; i < 200000; ++i) {
+    uint8_t r[9];
+    for (auto& b : r) b = static_cast<uint8_t>(rng() % 3 == 0 ? rng() : 0);
+    kb.feed(r, 1 + rng() % 9, static_cast<uint32_t>(i) * 7);
+    kb.tick(static_cast<uint32_t>(i) * 7 + 3);
+    KeyEvent ev;
+    while (kb.pop(ev)) {
+      CHECK(ev.key != Key::None);
+      if (ev.key == Key::Char) CHECK(ev.ch >= 0x20 && ev.ch <= 0x7E);
+    }
+  }
+}
+
+static void testUtil() {
+  CHECK(sanitizeNoteName("Chapter 7") == "Chapter 7");
+  CHECK(sanitizeNoteName("  hello   world  ") == "hello world");
+  CHECK(sanitizeNoteName("../../etc/passwd") == "etcpasswd");
+  CHECK(sanitizeNoteName("a/b\\c:d*e?f\"g<h>i|j") == "abcdefghij");
+  CHECK(sanitizeNoteName("...") == "");
+  CHECK(sanitizeNoteName("") == "");
+  CHECK(sanitizeNoteName(" . ") == "");
+  CHECK(sanitizeNoteName("notes.") == "notes");
+  CHECK(sanitizeNoteName(".hidden") == "hidden");
+  CHECK(sanitizeNoteName("caf\xC3\xA9") == "caf");
+  CHECK(sanitizeNoteName(std::string(500, 'x')).size() == kMaxNoteNameLen);
+  CHECK(sanitizeNoteName(std::string("a\0b\nc", 5)) == "abc");
+
+  CHECK(crc32Update(0, "123456789", 9) == 0xCBF43926u);  // standard check value
+  CHECK(crc32Update(crc32Update(0, "1234", 4), "56789", 5) == 0xCBF43926u);
+  CHECK(crc32Update(0, "", 0) == 0);
+
+  CHECK(urlEncode("abc-_.~XYZ019") == "abc-_.~XYZ019");
+  CHECK(urlEncode("a b&c=d/e+f") == "a%20b%26c%3Dd%2Fe%2Bf");
+  CHECK(urlEncode("\xC3\xA9") == "%C3%A9");
+
+  CHECK(nameLess("apple", "Banana"));
+  CHECK(nameLess("Apple", "banana"));
+  CHECK(!nameLess("banana", "Apple"));
+  CHECK(nameLess("note", "note 2"));
+  CHECK(!nameLess("same", "same"));
+  CHECK(nameLess("Same", "same") != nameLess("same", "Same"));  // total order
+}
+
+int main() {
+  testUtf8();
+  testFonts();
+  testTextBuffer();
+  testEditorBasics();
+  for (uint32_t seed = 1; seed <= 6; ++seed) testEditorFuzz(true, seed);
+  for (uint32_t seed = 101; seed <= 106; ++seed) testEditorFuzz(false, seed);
+  testMarkdown();
+  for (uint32_t seed = 1; seed <= 4; ++seed) testMarkdownFuzz(seed);
+  testCanvasAndUi();
+  testHidKeyboard();
+  testUtil();
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures ? 1 : 0;
+}

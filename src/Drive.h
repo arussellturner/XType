@@ -1,0 +1,41 @@
+// Google Drive backup: OAuth device flow (approve on a phone) and one-way upload
+// of new and changed notes into a Drive folder named "XType".
+#pragma once
+#include <string>
+
+namespace drive {
+
+// Callbacks from the sync run into the UI.
+struct Ui {
+  virtual ~Ui() = default;
+  // One-line progress ("Uploading 3 of 12: Chapter one").
+  virtual void status(const char* line) = 0;
+  // Show the sign-in screen: a QR code for `url` and the code to type there.
+  virtual void showSignIn(const char* url, const char* userCode) = 0;
+  // Polled during waits; true aborts the sync.
+  virtual bool cancelled() = 0;
+};
+
+struct Result {
+  bool ok = false;
+  int uploaded = 0;
+  int unchanged = 0;
+  int failed = 0;
+  std::string message;  // what to tell the user (always set)
+};
+
+// True if /XType/config.json holds a client id and secret.
+bool configured();
+
+// Runs a full sync. Wi-Fi must be connected and the clock set.
+Result sync(Ui& ui);
+
+// Call after a note is renamed on the card: keeps its Drive file associated, and
+// has the next sync rename that file instead of uploading a second copy.
+void noteRenamed(const std::string& from, const std::string& to);
+
+// Forgets the Google sign-in (the next sync shows the QR code again).
+void signOut();
+bool signedIn();
+
+}  // namespace drive

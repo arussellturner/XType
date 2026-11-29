@@ -1,0 +1,10 @@
+{
+  "name": "xcore",
+  "version": "1.0.0",
+  "description": "XType portable core: fonts, canvas, text buffer, editor, Markdown view, UI drawing, HID keyboard decoding. No Arduino dependencies; host-tested in tests/host.",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src",
+    "srcFilter": ["+<*.cpp>", "+<fonts/*.cpp>"]
+  }
+}

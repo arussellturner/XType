@@ -1,0 +1,500 @@
+#include "Hw.h"
+
+#include <Arduino.h>
+#include <BatteryMonitor.h>
+#include <BoardConfig.h>
+#include <EInkDisplay.h>
+#include <InputManager.h>
+#include <PowerManager.h>
+#include <SDCardManager.h>
+#include <SPI.h>
+#include <XteinkDetect.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+#include <esp_sleep.h>
+
+namespace hw {
+
+namespace {
+
+// X4 wiring. The display and the SD card share one SPI bus.
+constexpr int8_t kEpdSclk = 8;
+constexpr int8_t kEpdMosi = 10;
+constexpr int8_t kEpdCs = 21;
+constexpr int8_t kEpdDc = 4;
+constexpr int8_t kEpdRst = 5;
+constexpr int8_t kEpdBusy = 6;
+constexpr int8_t kSpiMiso = 7;
+
+// Fast updates before a whole-screen change is promoted to a clean-up refresh.
+constexpr int kFastBeforeClean = 30;
+// The same for quick updates, which are far more frequent (one per keystroke).
+constexpr int kQuickBeforeClean = 250;
+constexpr uint32_t kBatteryCacheMs = 60000;
+
+EInkDisplay g_display(kEpdSclk, kEpdMosi, kEpdCs, kEpdDc, kEpdRst, kEpdBusy);
+InputManager g_input;
+xcore::Canvas g_canvas(nullptr);
+bool g_sdReady = false;
+// Starts at the threshold so the first screen after boot is drawn with a
+// clean-up refresh: the panel still shows whatever Launcher left on it.
+int g_fastCount = kFastBeforeClean;
+
+// --- Quick updates: talking to the SSD1677 directly ------------------------------
+//
+// The SDK's fast refresh runs the panel's built-in partial waveform: about half
+// a second, plus ~85 ms to cycle the panel's power rails and ~115 ms to send
+// three full frames over SPI. For typing, XType sends its own update instead:
+//
+//   * only the bytes of the region that changed are sent;
+//   * a short waveform drives only the pixels that change, for `frames` frames
+//     of 20 ms (so text appears quickly, but lighter than a full drive);
+//   * the rails stay up between updates, and are dropped after a pause;
+//   * when typing pauses, one "settle" pass nudges every pixel towards the
+//     colour it already has, which darkens recent text and clears faint ghosts.
+//
+// The controller compares its two memories pixel by pixel to pick a waveform
+// row: RED RAM is what the panel shows now, BW RAM is what it should show. The
+// SDK keeps RED equal to the last frame it displayed, and so does this code.
+//
+// Waveform tables are in the 110-byte layout of the controller's LUT register:
+// five rows of ten voltage-select bytes (row = old/new pairing; two bits per
+// phase, 01 = black voltage, 10 = white voltage), ten timing groups of five
+// bytes, five frame-rate bytes, then VGH/VSH1/VSH2/VSL/VCOM. The voltages are
+// the X4's own, taken from its grayscale table in the SDK.
+constexpr uint8_t kCmdGateVoltage = 0x03;
+constexpr uint8_t kCmdSourceVoltage = 0x04;
+constexpr uint8_t kCmdDataEntry = 0x11;
+constexpr uint8_t kCmdActivate = 0x20;
+constexpr uint8_t kCmdUpdateCtrl1 = 0x21;
+constexpr uint8_t kCmdUpdateCtrl2 = 0x22;
+constexpr uint8_t kCmdWriteBw = 0x24;
+constexpr uint8_t kCmdWriteRed = 0x26;
+constexpr uint8_t kCmdVcom = 0x2C;
+constexpr uint8_t kCmdWriteLut = 0x32;
+constexpr uint8_t kCmdBorder = 0x3C;
+constexpr uint8_t kCmdRamXRange = 0x44;
+constexpr uint8_t kCmdRamYRange = 0x45;
+constexpr uint8_t kCmdRamXCounter = 0x4E;
+constexpr uint8_t kCmdRamYCounter = 0x4F;
+// Update-control-2 sequences: bit 7 clock on, bit 6 analog on, bits 3..2 display
+// using RED as the old image, bits 1..0 analog and clock off.
+constexpr uint8_t kSeqPowerOnAndShow = 0xCC;
+constexpr uint8_t kSeqShow = 0x0C;
+constexpr uint8_t kSeqPowerOff = 0x03;
+constexpr uint8_t kBorderParked = 0x80;  // the SDK's value before powering the rails down
+constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
+constexpr uint32_t kEpdSpiHz = 20000000;  // the controller's rated write clock
+constexpr uint32_t kBusyTimeoutMs = 3000;
+constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settle pass
+constexpr uint32_t kRailsOffAfterMs = 8000;  // pause before the rails are dropped
+
+enum class Lut : uint8_t { None, Type, Settle };
+
+int g_fastFrames = 0;
+bool g_cleanDone = false;   // a clean-up refresh has run since power-up
+bool g_railsOn = false;     // we powered the panel's rails and have not dropped them
+Lut g_lutLoaded = Lut::None;
+bool g_settlePending = false;
+uint32_t g_lastQuickMs = 0;
+
+void epdWrite(uint8_t command, const uint8_t* data = nullptr, size_t len = 0) {
+  SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
+  digitalWrite(kEpdDc, LOW);
+  digitalWrite(kEpdCs, LOW);
+  SPI.transfer(command);
+  if (len > 0) {
+    digitalWrite(kEpdDc, HIGH);
+    SPI.writeBytes(data, len);
+  }
+  digitalWrite(kEpdCs, HIGH);
+  SPI.endTransaction();
+}
+
+void epdWrite1(uint8_t command, uint8_t value) { epdWrite(command, &value, 1); }
+
+// False if the panel stayed busy past the timeout (it is then left alone).
+bool epdWaitIdle() {
+  const uint32_t start = millis();
+  delay(1);  // BUSY rises a moment after the command
+  while (digitalRead(kEpdBusy) == HIGH) {
+    if (millis() - start > kBusyTimeoutMs) return false;
+    delay(1);
+  }
+  return true;
+}
+
+void epdLoadLut(Lut which) {
+  if (g_lutLoaded == which) return;
+  uint8_t lut[110] = {};
+  if (which == Lut::Type) {
+    lut[10] = 0x80;  // black -> white: phase A at the white voltage
+    lut[20] = 0x40;  // white -> black: phase A at the black voltage
+    lut[50] = static_cast<uint8_t>(g_fastFrames);  // phase A length, frames
+  } else {
+    lut[0] = 0x50;   // black stays black: phases A and B at the black voltage
+    lut[30] = 0xA0;  // white stays white: phases A and B at the white voltage
+    lut[50] = 1;
+    lut[51] = 1;
+  }
+  for (int i = 100; i < 105; ++i) lut[i] = 0x22;  // 20 ms frames
+  lut[105] = 0x17;
+  lut[106] = 0x41;
+  lut[107] = 0xA8;
+  lut[108] = 0x32;
+  lut[109] = 0x30;
+  epdWrite(kCmdWriteLut, lut, 105);
+  epdWrite(kCmdGateVoltage, &lut[105], 1);
+  epdWrite(kCmdSourceVoltage, &lut[106], 3);
+  epdWrite(kCmdVcom, &lut[109], 1);
+  g_lutLoaded = which;
+}
+
+// Points the controller's RAM cursor at a window (panel coordinates; x and w
+// in pixels, multiples of 8). Same addressing as the SDK: X counts up, Y counts
+// down, and the gate order is reversed on this panel.
+void epdSetWindow(int x, int y, int w, int h) {
+  const int xEnd = x + w - 1;
+  const int yFlipped = xcore::Canvas::kPanelH - y - h;
+  const int yTop = yFlipped + h - 1;
+  epdWrite1(kCmdDataEntry, 0x01);
+  const uint8_t xr[4] = {static_cast<uint8_t>(x & 0xFF), static_cast<uint8_t>(x >> 8), static_cast<uint8_t>(xEnd & 0xFF),
+                         static_cast<uint8_t>(xEnd >> 8)};
+  epdWrite(kCmdRamXRange, xr, 4);
+  const uint8_t yr[4] = {static_cast<uint8_t>(yTop & 0xFF), static_cast<uint8_t>(yTop >> 8),
+                         static_cast<uint8_t>(yFlipped & 0xFF), static_cast<uint8_t>(yFlipped >> 8)};
+  epdWrite(kCmdRamYRange, yr, 4);
+  epdWrite(kCmdRamXCounter, xr, 2);
+  epdWrite(kCmdRamYCounter, yr, 2);
+}
+
+// Sends the window's rows of the framebuffer into one of the controller's RAMs.
+void epdSendWindow(uint8_t ramCommand, const uint8_t* fb, int col0, int row0, int cols, int rows) {
+  SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
+  digitalWrite(kEpdDc, LOW);
+  digitalWrite(kEpdCs, LOW);
+  SPI.transfer(ramCommand);
+  digitalWrite(kEpdDc, HIGH);
+  for (int r = row0; r < row0 + rows; ++r) {
+    SPI.writeBytes(fb + r * xcore::Canvas::kPanelStride + col0, static_cast<uint32_t>(cols));
+  }
+  digitalWrite(kEpdCs, HIGH);
+  SPI.endTransaction();
+}
+
+bool epdActivate() {
+  // Coming from powered-down rails the border is parked; give it back the value
+  // the SDK's refreshes leave it with, so the screen edge is not driven.
+  if (!g_railsOn) epdWrite1(kCmdBorder, kBorderActive);
+  epdWrite1(kCmdUpdateCtrl1, 0x00);  // compare BW against RED
+  epdWrite1(kCmdUpdateCtrl2, g_railsOn ? kSeqShow : kSeqPowerOnAndShow);
+  epdWrite(kCmdActivate);
+  g_railsOn = true;
+  return epdWaitIdle();
+}
+
+void epdRailsOff() {
+  if (!g_railsOn) return;
+  epdWrite1(kCmdBorder, kBorderParked);
+  epdWrite1(kCmdUpdateCtrl2, kSeqPowerOff);
+  epdWrite(kCmdActivate);
+  epdWaitIdle();
+  g_railsOn = false;
+}
+
+// Shows the window's new contents with the typing waveform.
+bool epdQuickUpdate(const uint8_t* fb, int col0, int row0, int cols, int rows) {
+  epdLoadLut(Lut::Type);
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
+  const bool ok = epdActivate();
+  // The panel now shows the new contents: write them to BOTH memories, as the
+  // SDK does. Writing only RED is not enough: after an update the controller
+  // no longer has the new contents behind the BW write address for this
+  // window, and the next update then drags the region back towards what it
+  // showed two updates ago (old menu rows reappearing over a new screen).
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteRed, fb, col0, row0, cols, rows);
+  return ok;
+}
+
+// After an SDK refresh the controller has reloaded its own waveform and, for the
+// clean-up sequences, switched its rails off.
+void epdAfterSdkRefresh() {
+  g_lutLoaded = Lut::None;
+  g_railsOn = false;
+  g_settlePending = false;
+}
+
+// Hashes of what the panel currently shows, per panel row and per byte column.
+// Comparing them with the new frame gives the bounding box of the change, so a
+// keystroke sends a few hundred bytes to the panel instead of the whole frame.
+constexpr int kRows = xcore::Canvas::kPanelH;
+constexpr int kCols = xcore::Canvas::kPanelStride;
+uint32_t g_rowHash[kRows];
+uint32_t g_colHash[kCols];
+bool g_hashValid = false;
+// A window larger than this is sent as a whole frame (the driver copies the
+// window into a temporary buffer of this size).
+constexpr uint32_t kMaxWindowBytes = 8192;
+
+struct Dirty {
+  int r0 = kRows, r1 = -1, c0 = kCols, c1 = -1;
+  bool any() const { return r1 >= 0; }
+};
+
+// Hashes the frame into the tables and reports which rows/columns differ from
+// what the tables held.
+Dirty rehash(const uint8_t* fb) {
+  static uint32_t cols[kCols];
+  for (int c = 0; c < kCols; ++c) cols[c] = 2166136261u;
+  Dirty d;
+  for (int r = 0; r < kRows; ++r) {
+    const uint8_t* row = fb + r * kCols;
+    uint32_t h = 2166136261u;
+    for (int c = 0; c < kCols; ++c) {
+      h = (h ^ row[c]) * 16777619u;
+      cols[c] = (cols[c] ^ row[c]) * 16777619u;
+    }
+    if (h != g_rowHash[r]) {
+      if (r < d.r0) d.r0 = r;
+      d.r1 = r;
+      g_rowHash[r] = h;
+    }
+  }
+  for (int c = 0; c < kCols; ++c) {
+    if (cols[c] != g_colHash[c]) {
+      if (c < d.c0) d.c0 = c;
+      d.c1 = c;
+      g_colHash[c] = cols[c];
+    }
+  }
+  return d;
+}
+
+struct ButtonMap {
+  uint8_t index;
+  xcore::Key key;
+};
+constexpr ButtonMap kButtons[] = {
+    {InputManager::BTN_BACK, xcore::Key::BtnBack},     {InputManager::BTN_CONFIRM, xcore::Key::BtnConfirm},
+    {InputManager::BTN_LEFT, xcore::Key::BtnLeft},     {InputManager::BTN_RIGHT, xcore::Key::BtnRight},
+    {InputManager::BTN_UP, xcore::Key::BtnUp},         {InputManager::BTN_DOWN, xcore::Key::BtnDown},
+    {InputManager::BTN_POWER, xcore::Key::BtnPower},
+};
+constexpr int kButtonCount = sizeof(kButtons) / sizeof(kButtons[0]);
+
+// Buttons are sampled by their own task every 10 ms and presses are queued, so
+// a press made while the main loop is busy (a screen update, a save) is still
+// seen, and several quick presses are all counted.
+constexpr int kButtonQueueLen = 16;
+constexpr uint32_t kButtonSampleMs = 10;
+QueueHandle_t g_buttonQueue = nullptr;
+
+// The power and OK buttons each have two meanings: a short press is reported
+// when the button is released, a long press as soon as it has been held this
+// long (without waiting for the release). The other buttons report on press.
+constexpr uint32_t kLongPressMs = 700;
+
+struct HoldButton {
+  uint8_t index;
+  xcore::Key shortKey;
+  xcore::Key longKey;
+  bool armed;  // false until seen released once (see buttonTask)
+  bool down = false;
+  bool longSent = false;
+  uint32_t downAt = 0;
+};
+
+void buttonTask(void*) {
+  auto send = [](xcore::Key k) {
+    const auto key = static_cast<uint8_t>(k);
+    xQueueSend(g_buttonQueue, &key, 0);  // queue full: the press is dropped
+  };
+  // The press that woke the device must not count as a new press (it would put
+  // the device straight back to sleep), so the power button is ignored until it
+  // has been seen released once.
+  HoldButton holds[] = {
+      {InputManager::BTN_POWER, xcore::Key::BtnPower, xcore::Key::BtnPowerLong, false},
+      {InputManager::BTN_CONFIRM, xcore::Key::BtnConfirm, xcore::Key::BtnConfirmLong, true},
+  };
+  for (;;) {
+    g_input.update();
+    for (HoldButton& b : holds) {
+      const bool pressed = g_input.isPressed(b.index);
+      if (!b.armed) {
+        if (!pressed) b.armed = true;
+      } else if (pressed && !b.down) {
+        b.down = true;
+        b.longSent = false;
+        b.downAt = millis();
+      } else if (pressed && !b.longSent && millis() - b.downAt >= kLongPressMs) {
+        b.longSent = true;
+        send(b.longKey);
+      } else if (!pressed && b.down) {
+        b.down = false;
+        if (!b.longSent) send(b.shortKey);
+      }
+    }
+    for (int i = 0; i < kButtonCount; ++i) {
+      const xcore::Key key = kButtons[i].key;
+      if (key == xcore::Key::BtnPower || key == xcore::Key::BtnConfirm) continue;  // handled above
+      if (g_input.wasPressed(kButtons[i].index)) send(key);
+    }
+    vTaskDelay(pdMS_TO_TICKS(kButtonSampleMs));
+  }
+}
+
+}  // namespace
+
+bool begin() {
+  Serial.begin(115200);
+
+  // X4 production batches use different panel controllers; identify this one
+  // before SPI takes over the display pins.
+  freeink::applyXteinkDisplayController();
+  SPI.begin(kEpdSclk, kSpiMiso, kEpdMosi, kEpdCs);
+
+  g_input.begin();
+  g_buttonQueue = xQueueCreate(kButtonQueueLen, sizeof(uint8_t));
+  if (g_buttonQueue) xTaskCreate(buttonTask, "buttons", 3072, nullptr, 3, nullptr);
+  g_sdReady = SdMan.begin();
+  g_display.begin();
+  g_canvas.setFramebuffer(g_display.getFrameBuffer());
+  g_canvas.clear();
+  return g_sdReady;
+}
+
+bool sdReady() { return g_sdReady; }
+
+xcore::Canvas& canvas() { return g_canvas; }
+
+const uint8_t* frameBuffer() { return g_display.getFrameBuffer(); }
+
+void show(Refresh mode) {
+  const bool quick = g_fastFrames > 0;
+  bool clean = mode == Refresh::Clean || !g_cleanDone;
+  if (mode == Refresh::Page && g_fastCount >= (quick ? kQuickBeforeClean : kFastBeforeClean)) clean = true;
+  const uint32_t start = millis();
+  const uint8_t* fb = g_display.getFrameBuffer();
+  const Dirty dirty = rehash(fb);
+  const bool hadBaseline = g_hashValid;
+  g_hashValid = true;
+  if (clean) {
+    g_display.displayBuffer(EInkDisplay::HALF_REFRESH);
+    epdAfterSdkRefresh();
+    g_fastCount = 0;
+    g_cleanDone = true;
+    Serial.printf("[epd] clean %u ms\n", static_cast<unsigned>(millis() - start));
+    return;
+  }
+  if (hadBaseline && !dirty.any()) return;  // the panel already shows exactly this
+
+  const int cols = dirty.c1 - dirty.c0 + 1;
+  const int rows = dirty.r1 - dirty.r0 + 1;
+  const uint32_t windowBytes = static_cast<uint32_t>(cols) * static_cast<uint32_t>(rows);
+  ++g_fastCount;
+  if (quick) {
+    if (!epdQuickUpdate(fb, dirty.c0, dirty.r0, cols, rows)) {
+      // The panel did not answer in time: fall back to a full clean refresh so
+      // the screen and the controller's memories are known to agree again.
+      Serial.println("[epd] quick update timed out; cleaning");
+      g_display.displayBuffer(EInkDisplay::HALF_REFRESH);
+      epdAfterSdkRefresh();
+      g_fastCount = 0;
+      return;
+    }
+    g_settlePending = true;
+    g_lastQuickMs = millis();
+    Serial.printf("[epd] quick %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
+                  static_cast<unsigned>(windowBytes));
+    return;
+  }
+  // Panel's own waveform, through the SDK; small changes as a window.
+  const bool window = windowBytes <= kMaxWindowBytes && largestFreeBlock() > windowBytes + 4096;
+  if (window) {
+    g_display.displayWindow(static_cast<uint16_t>(dirty.c0 * 8), static_cast<uint16_t>(dirty.r0),
+                            static_cast<uint16_t>(cols * 8), static_cast<uint16_t>(rows));
+  } else {
+    g_display.displayBuffer(EInkDisplay::FAST_REFRESH);
+  }
+  epdAfterSdkRefresh();
+  Serial.printf("[epd] fast %s %u ms (%u bytes)\n", window ? "window" : "frame",
+                static_cast<unsigned>(millis() - start), static_cast<unsigned>(window ? windowBytes : kRows * kCols));
+}
+
+void idle() {
+  if (!g_railsOn) return;
+  const uint32_t since = millis() - g_lastQuickMs;
+  if (g_settlePending && since >= kSettleAfterMs) {
+    g_settlePending = false;
+    epdLoadLut(Lut::Settle);
+    epdActivate();
+    g_lastQuickMs = millis() - kSettleAfterMs;  // keep the rails-off timer measuring from the last real update
+  }
+  if (since >= kRailsOffAfterMs) epdRailsOff();
+}
+
+void setFastFrames(int frames) {
+  if (frames < 0) frames = 0;
+  if (frames > 60) frames = 60;
+  if (frames != g_fastFrames) g_lutLoaded = Lut::None;
+  g_fastFrames = frames;
+  if (frames == 0) epdRailsOff();
+}
+
+int fastFrames() { return g_fastFrames; }
+
+bool pollButton(xcore::KeyEvent& ev) {
+  uint8_t key = 0;
+  if (!g_buttonQueue || xQueueReceive(g_buttonQueue, &key, 0) != pdTRUE) return false;
+  ev = xcore::KeyEvent{};
+  ev.key = static_cast<xcore::Key>(key);
+  return true;
+}
+
+int batteryPercent() {
+  static const BatteryMonitor battery;
+  static uint32_t readAt = 0;
+  static int cached = -1;
+  const uint32_t now = millis();
+  if (cached < 0 || now - readAt > kBatteryCacheMs) {
+    cached = static_cast<int>(battery.readPercentage());
+    if (cached > 100) cached = 100;
+    readAt = now;
+  }
+  return cached;
+}
+
+uint32_t freeHeap() { return ESP.getFreeHeap(); }
+
+uint32_t largestFreeBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+
+void deepSleep() {
+  epdRailsOff();
+  SdMan.shutdown();
+  g_display.deepSleep();
+  freeink::PowerManager::deepSleepUntilPowerButton();
+}
+
+void restart() {
+  SdMan.shutdown();
+  ESP.restart();
+  for (;;) {
+  }
+}
+
+void exitToLauncher() {
+  epdRailsOff();
+  SdMan.shutdown();
+  esp_sleep_enable_timer_wakeup(200 * 1000ULL);
+  esp_deep_sleep_start();
+  for (;;) {
+  }
+}
+
+}  // namespace hw

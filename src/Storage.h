@@ -1,0 +1,136 @@
+// Notes on the SD card, app settings, and secrets.
+//
+//   /XType/notes/<name>.md   the notes (plain UTF-8 Markdown)
+//   /XType/settings.json     font size, orientation, last note and cursor
+//   /XType/config.json       Google OAuth client id/secret (written by the user)
+//   /XType/sync.json         Drive file ids and checksums of what was uploaded
+//   /XType/index.json        per-note word counts and save/sync times, for the menus
+//
+// Wi-Fi passwords and the Google refresh token are kept in the chip's NVS
+// instead, so they do not travel with the removable card.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "xcore/Canvas.h"
+#include "xcore/TextBuffer.h"
+
+namespace storage {
+
+inline constexpr const char* kRootDir = "/XType";
+inline constexpr const char* kNotesDir = "/XType/notes";
+inline constexpr const char* kConfigPath = "/XType/config.json";
+inline constexpr const char* kSyncPath = "/XType/sync.json";
+
+// Creates the folders if needed. False if the card cannot be written.
+bool begin();
+
+// Card self-test: `cycles` rounds of verified file writes and folder
+// create/remove under /XType, the same operations saving a note uses.
+struct SelfTest {
+  int cycles = 0;
+  int writeFailures = 0;
+  int dirFailures = 0;
+  uint32_t elapsedMs = 0;
+};
+SelfTest selfTest(int cycles);
+
+// --- Notes -------------------------------------------------------------------
+std::vector<std::string> listNotes();  // names without ".md", sorted
+std::string notePath(const std::string& name);
+bool noteExists(const std::string& name);
+
+enum class LoadResult { Ok, NotFound, TooLarge, ReadError };
+// Replaces the buffer's contents with the note. Carriage returns are dropped.
+// On any failure the buffer is left empty.
+LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf);
+// Writes the note via a temporary file so a power cut cannot leave a half-written
+// note in place of the previous version.
+bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
+
+// --- Clock -------------------------------------------------------------------------
+// The X4 has no battery-backed clock. The time is taken from the internet
+// during a sync. From then on it is carried by the chip's low-power counter,
+// which keeps running through sleep and restarts, and is lost only when the
+// battery runs flat; the time is then unknown until the next sync. Between
+// syncs it can drift by a few minutes a day.
+bool clockValid();
+uint32_t now();  // seconds since 1970, or 0 while the time is not known
+// Call once the system time has just been set from the network.
+void clockSynced();
+// Call now and then (and before sleeping): notes how far the counter has run,
+// which is how a later start tells that power was not lost in between.
+void clockCheckpoint();
+// Time zone as a POSIX TZ string, from "timezone" in config.json ("UTC0" if unset).
+std::string timezone();
+void applyTimezone();
+bool setTimezone(const std::string& tz);
+// "8:14 PM" for a time today, "Nov 27" otherwise (compact), or
+// "Nov 28, 8:14 PM" (full). Empty for 0.
+std::string formatWhen(uint32_t when, bool compact);
+
+// --- Per-note facts for the menus ----------------------------------------------------
+struct NoteInfo {
+  uint32_t words = 0;
+  uint32_t savedAt = 0;      // 0: not known (saved while the clock was not set)
+  uint32_t syncedAt = 0;     // 0: never synced
+  uint32_t syncedWords = 0;  // word count of the copy that was uploaded
+};
+// One entry per name, in order. A note with no recorded word count has its
+// words counted from the file, and the result is remembered.
+std::vector<NoteInfo> noteInfos(const std::vector<std::string>& names);
+bool recordSaved(const std::string& name, uint32_t words, uint32_t when);
+struct SyncRecord {
+  std::string name;
+  uint32_t words;
+  uint32_t when;
+};
+bool recordSynced(const std::vector<SyncRecord>& records);
+// Renames the note's file and its index entry. False if the file could not be renamed.
+bool renameNote(const std::string& from, const std::string& to);
+
+// --- config.json ---------------------------------------------------------------------
+// Sets the Google client values, keeping any other keys in the file.
+bool setGoogleClient(const std::string& id, const std::string& secret);
+
+// --- Settings (SD card) --------------------------------------------------------
+// Screen-update speed levels, as frames of the quick waveform's main phase
+// (20 ms each). 0 selects the panel's built-in partial waveform.
+inline constexpr int kSpeedFrames[] = {0, 6, 3};
+inline constexpr const char* const kSpeedNames[] = {"Crisp", "Fast", "Fastest"};
+inline constexpr int kSpeedCount = 3;
+inline constexpr int kDefaultFastFrames = 6;  // "Fast"
+inline constexpr int kMaxFastFrames = 40;
+
+inline constexpr size_t kMaxRecent = 5;
+
+struct Settings {
+  int fontSize = 2;  // 0 = XS .. 4 = XL
+  int fontFamily = 0;  // index into xcore's font families (0 = serif)
+  xcore::Orientation orientation = xcore::Orientation::Portrait;
+  std::string lastNote;
+  uint32_t cursor = 0;
+  // Names of recently opened notes, most recent first (at most kMaxRecent).
+  std::vector<std::string> recent;
+  // Frames of the quick typing waveform; 0 = the panel's own (slower, crisper) one.
+  int fastFrames = kDefaultFastFrames;
+};
+Settings loadSettings();
+bool saveSettings(const Settings& s);
+
+// --- Secrets (NVS) -------------------------------------------------------------
+struct WifiCredential {
+  std::string ssid;
+  std::string password;
+};
+inline constexpr int kMaxWifiNetworks = 4;
+std::vector<WifiCredential> loadWifi();
+// Adds or updates a network and moves it to the front; the oldest is dropped
+// when the list is full.
+void rememberWifi(const WifiCredential& cred);
+
+std::string loadRefreshToken();
+void saveRefreshToken(const std::string& token);  // "" erases it
+
+}  // namespace storage

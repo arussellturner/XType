@@ -1,0 +1,197 @@
+#include "Console.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <BleKeyboardHost.h>
+#include <SDCardManager.h>
+#include <mbedtls/base64.h>
+
+#include "Hw.h"
+#include "Storage.h"
+
+namespace console {
+
+namespace {
+
+using xcore::Key;
+using xcore::KeyEvent;
+
+constexpr size_t kMaxLine = 400;
+constexpr int kQueueLen = 96;
+
+char g_line[kMaxLine + 1];
+size_t g_len = 0;
+bool g_overlong = false;
+
+KeyEvent g_queue[kQueueLen];
+int g_head = 0;
+int g_tail = 0;
+
+bool push(const KeyEvent& ev) {
+  const int next = (g_head + 1) % kQueueLen;
+  if (next == g_tail) return false;
+  g_queue[g_head] = ev;
+  g_head = next;
+  return true;
+}
+
+struct NamedKey {
+  const char* name;
+  Key key;
+  char ch;
+  bool ctrl;
+};
+constexpr NamedKey kKeys[] = {
+    {"enter", Key::Enter, 0, false},        {"esc", Key::Escape, 0, false},
+    {"bksp", Key::Backspace, 0, false},     {"del", Key::Delete, 0, false},
+    {"tab", Key::Tab, 0, false},            {"up", Key::Up, 0, false},
+    {"down", Key::Down, 0, false},          {"left", Key::Left, 0, false},
+    {"right", Key::Right, 0, false},        {"home", Key::Home, 0, false},
+    {"end", Key::End, 0, false},            {"pgup", Key::PageUp, 0, false},
+    {"pgdn", Key::PageDown, 0, false},      {"ctrl-home", Key::Home, 0, true},
+    {"ctrl-end", Key::End, 0, true},        {"ctrl-left", Key::Left, 0, true},
+    {"ctrl-right", Key::Right, 0, true},    {"ctrl-bksp", Key::Backspace, 0, true},
+    {"ctrl-p", Key::Char, 'p', true},       {"ctrl-s", Key::Char, 's', true},
+    {"ctrl-l", Key::Char, 'l', true},
+    {"ctrl-plus", Key::Char, '=', true},    {"ctrl-minus", Key::Char, '-', true},
+    {"btn-back", Key::BtnBack, 0, false},   {"btn-ok", Key::BtnConfirm, 0, false},
+    {"btn-ok-long", Key::BtnConfirmLong, 0, false}, {"ctrl-i", Key::Char, 'i', true},
+    {"btn-left", Key::BtnLeft, 0, false},   {"btn-right", Key::BtnRight, 0, false},
+    {"btn-up", Key::BtnUp, 0, false},       {"btn-down", Key::BtnDown, 0, false},
+    {"btn-power", Key::BtnPower, 0, false}, {"btn-power-long", Key::BtnPowerLong, 0, false},
+};
+
+void cmdConfig(char* args) {
+  char* id = strtok(args, " ");
+  char* secret = strtok(nullptr, " ");
+  if (!id || !secret || strtok(nullptr, " ")) {
+    Serial.println("ERR usage: xt config <client_id> <client_secret>");
+    return;
+  }
+  Serial.println(storage::setGoogleClient(id, secret) ? "OK config saved" : "ERR could not write /XType/config.json");
+}
+
+void cmdInfo() {
+  Serial.printf("OK free=%u largest=%u battery=%d%% sd=%d ble_running=%d ble_connected=%d ble_paired=%u\n",
+                static_cast<unsigned>(hw::freeHeap()), static_cast<unsigned>(hw::largestFreeBlock()),
+                hw::batteryPercent(), hw::sdReady() ? 1 : 0, BleHid.isRunning() ? 1 : 0, BleHid.isConnected() ? 1 : 0,
+                static_cast<unsigned>(BleHid.pairedCount()));
+}
+
+void cmdType(const char* text) {
+  int queued = 0;
+  for (const char* p = text; *p; ++p) {
+    KeyEvent ev;
+    char c = *p;
+    if (c == '\\' && p[1] == 'n') {
+      ev.key = Key::Enter;
+      ++p;
+    } else {
+      if (c == '\\' && p[1] == '\\') ++p;
+      if (c < 0x20 || c > 0x7E) continue;
+      ev.key = Key::Char;
+      ev.ch = c;
+    }
+    if (!push(ev)) {
+      Serial.printf("ERR queue full after %d keys\n", queued);
+      return;
+    }
+    ++queued;
+  }
+  Serial.printf("OK %d keys\n", queued);
+}
+
+void cmdKey(const char* name) {
+  for (const NamedKey& k : kKeys) {
+    if (strcmp(k.name, name) != 0) continue;
+    KeyEvent ev;
+    ev.key = k.key;
+    ev.ch = k.ch;
+    ev.ctrl = k.ctrl;
+    Serial.println(push(ev) ? "OK" : "ERR queue full");
+    return;
+  }
+  Serial.println("ERR unknown key");
+}
+
+void cmdScreen() {
+  const uint8_t* fb = hw::frameBuffer();
+  if (!fb) {
+    Serial.println("ERR no framebuffer");
+    return;
+  }
+  const size_t total = xcore::Canvas::kBufferBytes;
+  Serial.printf("SCREEN %d %d %d\n", xcore::Canvas::kPanelW, xcore::Canvas::kPanelH,
+                static_cast<int>(hw::canvas().orientation()));
+  unsigned char out[80];
+  for (size_t off = 0; off < total; off += 57) {
+    const size_t n = total - off < 57 ? total - off : 57;
+    size_t written = 0;
+    mbedtls_base64_encode(out, sizeof(out), &written, fb + off, n);
+    Serial.write(out, written);
+    Serial.write('\n');
+  }
+  Serial.println("END");
+}
+
+void run(char* line) {
+  if (strncmp(line, "xt ", 3) != 0) return;  // not for us (boot noise, stray input)
+  char* cmd = line + 3;
+  if (strncmp(cmd, "config ", 7) == 0) {
+    cmdConfig(cmd + 7);
+  } else if (strcmp(cmd, "info") == 0) {
+    cmdInfo();
+  } else if (strncmp(cmd, "type ", 5) == 0) {
+    cmdType(cmd + 5);
+  } else if (strncmp(cmd, "key ", 4) == 0) {
+    cmdKey(cmd + 4);
+  } else if (strcmp(cmd, "screen") == 0) {
+    cmdScreen();
+  } else if (strncmp(cmd, "tz ", 3) == 0) {
+    Serial.println(storage::setTimezone(cmd + 3) ? "OK time zone saved" : "ERR could not write /XType/config.json");
+  } else if (strcmp(cmd, "time") == 0) {
+    Serial.printf("OK clock %s: %s (tz %s)\n", storage::clockValid() ? "set" : "not set",
+                  storage::formatWhen(storage::now(), false).c_str(), storage::timezone().c_str());
+  } else if (strncmp(cmd, "lut ", 4) == 0) {
+    hw::setFastFrames(atoi(cmd + 4));
+    Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strncmp(cmd, "sdtest ", 7) == 0) {
+    int cycles = atoi(cmd + 7);
+    if (cycles < 1) cycles = 1;
+    if (cycles > 500) cycles = 500;
+    const storage::SelfTest r = storage::selfTest(cycles);
+    Serial.printf("OK sdtest cycles=%d write_failures=%d dir_failures=%d ms=%u\n", r.cycles, r.writeFailures,
+                  r.dirFailures, static_cast<unsigned>(r.elapsedMs));
+  } else {
+    Serial.println("ERR unknown command");
+  }
+}
+
+}  // namespace
+
+bool poll(KeyEvent& ev) {
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c < 0) break;
+    if (c == '\n' || c == '\r') {
+      if (g_overlong) {
+        Serial.println("ERR line too long");
+      } else if (g_len > 0) {
+        g_line[g_len] = '\0';
+        run(g_line);
+      }
+      g_len = 0;
+      g_overlong = false;
+    } else if (g_len < kMaxLine) {
+      g_line[g_len++] = static_cast<char>(c);
+    } else {
+      g_overlong = true;  // discard the whole line rather than run a truncated command
+    }
+  }
+  if (g_tail == g_head) return false;
+  ev = g_queue[g_tail];
+  g_tail = (g_tail + 1) % kQueueLen;
+  return true;
+}
+
+}  // namespace console

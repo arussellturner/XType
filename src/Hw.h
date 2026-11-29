@@ -1,0 +1,55 @@
+// Board glue for the Xteink X4: display, buttons, SD card, battery, sleep.
+#pragma once
+#include <cstdint>
+
+#include "xcore/Canvas.h"
+#include "xcore/HidKeyboard.h"
+
+namespace hw {
+
+// Brings up serial, buttons, SD card and the display. Returns false when no SD
+// card could be mounted (the display still works, to say so).
+bool begin();
+bool sdReady();
+
+xcore::Canvas& canvas();
+// The panel-layout framebuffer behind the canvas (for the console's screen dump).
+const uint8_t* frameBuffer();
+
+enum class Refresh {
+  Fast,   // quick black/white update; leaves faint ghosting that accumulates
+  Page,   // whole-screen change: cleans up if enough fast updates have piled up
+  Clean,  // always a flashing clean-up refresh
+};
+// Pushes the canvas to the panel. Blocks until the panel has finished.
+void show(Refresh mode = Refresh::Fast);
+
+// Fast updates normally use the panel's built-in partial waveform (about half a
+// second). With frames > 0 they use XType's own quick update instead, which
+// drives only the pixels that changed, for that many 20 ms frames: much quicker,
+// with lighter blacks and more ghosting until the next clean-up refresh.
+void setFastFrames(int frames);
+int fastFrames();
+// Call often while waiting for input: runs the settle pass after a pause in
+// quick updates, and powers the panel's rails down after a longer one.
+void idle();
+
+// Polls the device buttons; returns true and fills `ev` for one press edge.
+bool pollButton(xcore::KeyEvent& ev);
+
+// 0..100, cached for a minute at a time.
+int batteryPercent();
+
+uint32_t freeHeap();
+uint32_t largestFreeBlock();
+
+// Puts the panel and the chip to sleep until the power button is pressed.
+// The caller draws the sleep screen first. Does not return.
+[[noreturn]] void deepSleep();
+[[noreturn]] void restart();
+// Hands control back to Launcher. Launcher's bootloader starts Launcher after a
+// power-on or a deep-sleep wake and the installed app after any other reset, so
+// this takes a 0.2 s deep sleep rather than a plain restart. Does not return.
+[[noreturn]] void exitToLauncher();
+
+}  // namespace hw

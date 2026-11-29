@@ -1,0 +1,207 @@
+#include "xcore/HidKeyboard.h"
+
+#include <cstring>
+
+namespace xcore {
+
+namespace {
+
+// HID keyboard usages 0x04..0x38 on a US layout.
+constexpr char kBase[] = {
+    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',
+    'u', 'v', 'w', 'x', 'y', 'z', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0 /*Enter*/, 0 /*Esc*/,
+    0 /*Backspace*/, 0 /*Tab*/, ' ', '-', '=', '[', ']', '\\', 0 /*non-US #*/, ';', '\'', '`', ',', '.', '/'};
+constexpr char kShift[] = {
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
+    'U', 'V', 'W', 'X', 'Y', 'Z', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', 0, 0,
+    0, 0, ' ', '_', '+', '{', '}', '|', 0, ':', '"', '~', '<', '>', '?'};
+static_assert(sizeof(kBase) == 0x39 - 0x04, "usage table must cover 0x04..0x38");
+static_assert(sizeof(kShift) == sizeof(kBase), "tables must match");
+
+// Keypad usages 0x54..0x63 (NumLock assumed on).
+constexpr char kKeypad[] = {'/', '*', '-', '+', 0 /*Enter*/, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '.'};
+
+constexpr uint8_t kUsageCapsLock = 0x39;
+constexpr uint8_t kModCtrl = 0x11;
+constexpr uint8_t kModShift = 0x22;
+constexpr uint8_t kModAlt = 0x44;
+constexpr uint8_t kModGui = 0x88;
+
+bool isErrorCode(uint8_t usage) { return usage >= 0x01 && usage <= 0x03; }
+
+bool contains(const uint8_t keys[6], uint8_t usage) {
+  for (int i = 0; i < 6; ++i) {
+    if (keys[i] == usage) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+void HidKeyboard::reset() {
+  std::memset(prev_, 0, sizeof(prev_));
+  mods_ = 0;
+  repeatUsage_ = 0;
+  head_ = tail_ = 0;
+  // Caps Lock is a toggle the user set deliberately; keep it across reconnects.
+}
+
+bool HidKeyboard::anyKeyHeld() const {
+  for (int i = 0; i < 6; ++i) {
+    if (prev_[i]) return true;
+  }
+  return false;
+}
+
+void HidKeyboard::push(const KeyEvent& ev) {
+  const int next = (head_ + 1) % kQueueLen;
+  if (next == tail_) return;  // full: drop the newest rather than corrupt the queue
+  queue_[head_] = ev;
+  head_ = next;
+}
+
+bool HidKeyboard::pop(KeyEvent& out) {
+  if (tail_ == head_) return false;
+  out = queue_[tail_];
+  tail_ = (tail_ + 1) % kQueueLen;
+  return true;
+}
+
+bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev) const {
+  ev = KeyEvent{};
+  ev.ctrl = mods & (kModCtrl | kModGui);
+  ev.alt = mods & kModAlt;
+  ev.shift = mods & kModShift;
+  switch (usage) {
+    case 0x28:
+    case 0x58:
+      ev.key = Key::Enter;
+      return true;
+    case 0x29:
+      ev.key = Key::Escape;
+      return true;
+    case 0x2A:
+      ev.key = Key::Backspace;
+      return true;
+    case 0x2B:
+      ev.key = Key::Tab;
+      return true;
+    case 0x4C:
+      ev.key = Key::Delete;
+      return true;
+    case 0x4A:
+      ev.key = Key::Home;
+      return true;
+    case 0x4B:
+      ev.key = Key::PageUp;
+      return true;
+    case 0x4D:
+      ev.key = Key::End;
+      return true;
+    case 0x4E:
+      ev.key = Key::PageDown;
+      return true;
+    case 0x4F:
+      ev.key = Key::Right;
+      return true;
+    case 0x50:
+      ev.key = Key::Left;
+      return true;
+    case 0x51:
+      ev.key = Key::Down;
+      return true;
+    case 0x52:
+      ev.key = Key::Up;
+      return true;
+    default:
+      break;
+  }
+  char ch = 0;
+  if (usage >= 0x04 && usage <= 0x38) {
+    const int i = usage - 0x04;
+    const bool letter = usage <= 0x1D;
+    // Caps Lock affects letters only; Shift then gives lowercase again.
+    const bool upper = letter ? (ev.shift != caps_) : ev.shift;
+    ch = upper ? kShift[i] : kBase[i];
+    // Shortcuts are matched on the unshifted key so Ctrl+S works with Caps Lock on.
+    if (ev.ctrl || ev.alt) ch = kBase[i];
+  } else if (usage >= 0x54 && usage <= 0x63) {
+    ch = kKeypad[usage - 0x54];
+  }
+  if (ch == 0) return false;
+  ev.key = Key::Char;
+  ev.ch = ch;
+  return true;
+}
+
+void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
+  if (!data) return;
+  uint8_t mods;
+  const uint8_t* keys;
+  if (len == 8) {  // [mods][reserved][6 keys]
+    mods = data[0];
+    keys = data + 2;
+  } else if (len == 9) {  // [report id][mods][reserved][6 keys]
+    mods = data[1];
+    keys = data + 3;
+  } else if (len == 7) {  // [mods][6 keys]
+    mods = data[0];
+    keys = data + 1;
+  } else {
+    return;  // media keys, mouse reports, ...
+  }
+  // Rollover overflow: the keyboard cannot report its real state. Keep ours.
+  for (int i = 0; i < 6; ++i) {
+    if (isErrorCode(keys[i])) return;
+  }
+
+  mods_ = mods;
+  for (int i = 0; i < 6; ++i) {
+    const uint8_t usage = keys[i];
+    if (usage == 0 || contains(prev_, usage)) continue;
+    if (usage == kUsageCapsLock) {
+      caps_ = !caps_;
+      continue;
+    }
+    KeyEvent ev;
+    if (!translate(usage, mods, ev)) continue;
+    push(ev);
+    // The newest key takes over auto-repeat; shortcuts (Ctrl+letter) never repeat.
+    if (ev.key == Key::Char && ev.ctrl) {
+      repeatUsage_ = 0;
+    } else {
+      repeatUsage_ = usage;
+      repeatStartMs_ = nowMs;
+      repeatNextMs_ = nowMs + kRepeatDelayMs;
+    }
+  }
+  if (repeatUsage_ && !contains(keys, repeatUsage_)) repeatUsage_ = 0;  // released
+  std::memcpy(prev_, keys, sizeof(prev_));
+}
+
+void HidKeyboard::tick(uint32_t nowMs) {
+  if (!repeatUsage_) return;
+  if (nowMs - repeatStartMs_ > kRepeatMaxMs) {
+    repeatUsage_ = 0;
+    return;
+  }
+  // Signed distance so millis() wrap-around is harmless.
+  int emitted = 0;
+  while (static_cast<int32_t>(nowMs - repeatNextMs_) >= 0 && emitted < 16) {
+    KeyEvent ev;
+    // A modifier pressed mid-hold can turn the repeating key into a shortcut;
+    // shortcuts never repeat.
+    if (!translate(repeatUsage_, mods_, ev) || (ev.key == Key::Char && ev.ctrl)) {
+      repeatUsage_ = 0;
+      return;
+    }
+    ev.repeat = true;
+    push(ev);
+    repeatNextMs_ += kRepeatIntervalMs;
+    ++emitted;
+  }
+  // After a long stall (a screen refresh), do not owe a burst of catch-up repeats.
+  if (static_cast<int32_t>(nowMs - repeatNextMs_) >= 0) repeatNextMs_ = nowMs + kRepeatIntervalMs;
+}
+
+}  // namespace xcore
