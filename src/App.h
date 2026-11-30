@@ -35,7 +35,6 @@ class App : private drive::Ui {
   void openNoteMenu();
   void fontSettingsMenu();
   void timezoneMenu();
-  void markdownHelp();
   // Details of the open note, and renaming it. Returns true to exit to Home screen.
   bool noteSettings();
   void renameNote();
@@ -65,8 +64,7 @@ class App : private drive::Ui {
   // Shows a message without waiting (progress during blocking work). Clean-up
   // refresh by default so the screen does not sit grey while work runs.
   void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Clean);
-  void drawStatus(const char* left, xcore::ui::ViewIcon icon = xcore::ui::ViewIcon::None,
-                  const char* page = nullptr, bool kbButton = false, bool kbActive = false,
+  void drawStatus(const char* left, const char* page = nullptr, bool kbButton = false, bool kbActive = false,
                   bool backArrow = false);
 
   // --- Note handling -------------------------------------------------------------
@@ -81,10 +79,13 @@ class App : private drive::Ui {
   void rememberPosition();
   // Moves a note to the front of the recently-opened list (in memory only).
   void noteRecent(const std::string& name);
-  void applyLayout();
+  // viewOnly: only the height in view changed (the selection bar came or
+  // went); the view stays where it is if the cursor is still in it.
+  void applyLayout(bool viewOnly = false);
   // Free the note's memory for radio-heavy work, and bring it back afterwards.
   void suspendNote();
   void resumeNote();
+  void backlightOverlay();
 
   // --- drive::Ui -------------------------------------------------------------------
   void status(const char* line) override;
@@ -96,6 +97,9 @@ class App : private drive::Ui {
   xcore::Editor editor_;
   xcore::ui::TouchKeyboard osk_;
   bool oskVisible_ = false;
+  bool selBarVisible_ = false;  // the selection bar is up: the text area ends above it
+  bool inBacklight_ = false;
+  std::string clipboard_;
 
   std::string noteName_;        // empty: no note open
   bool wantEditor_ = false;     // run() shows the editor rather than the menu

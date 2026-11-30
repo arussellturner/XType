@@ -8,6 +8,7 @@ FreeType's monochrome hinter rather than anti-aliased. Output goes to
 lib/xcore/src/fonts/ as C++ sources plus lib/xcore/include/xcore/FontData.h.
 """
 import argparse
+import ctypes
 import sys
 from pathlib import Path
 
@@ -24,19 +25,19 @@ SIZES = [20, 24, 28, 33, 39, 46, 54]
 BODY_SIZES = SIZES[:5]
 MONO_SCALE = 0.86  # JetBrains Mono runs wide; shrink so code matches body text
 
-# family -> style -> (file, weight). Weight only matters for variable fonts.
+# family -> style -> (file, weight, (embolden_x_frac, embolden_y_frac)). Weight only matters for variable fonts.
 FAMILIES = {
     "serif": {
-        "regular": ("Literata.ttf", 400),
-        "bold": ("Literata.ttf", 700),
-        "italic": ("Literata-Italic.ttf", 400),
-        "bolditalic": ("Literata-Italic.ttf", 700),
+        "regular": ("Literata.ttf", 400, (0.0, 0.0)),
+        "bold": ("Literata.ttf", 700, (0.0, 0.0)),
+        "italic": ("Literata-Italic.ttf", 400, (0.0, 0.0)),
+        "bolditalic": ("Literata-Italic.ttf", 700, (0.0, 0.0)),
     },
     "sans": {
-        "regular": ("AtkinsonHyperlegible-Regular.ttf", 400),
-        "bold": ("AtkinsonHyperlegible-Bold.ttf", 700),
-        "italic": ("AtkinsonHyperlegible-Italic.ttf", 400),
-        "bolditalic": ("AtkinsonHyperlegible-BoldItalic.ttf", 700),
+        "regular": ("AtkinsonHyperlegible-Regular.ttf", 400, (0.022, 0.014)),
+        "bold": ("AtkinsonHyperlegible-Bold.ttf", 700, (0.025, 0.016)),
+        "italic": ("AtkinsonHyperlegible-Italic.ttf", 400, (0.022, 0.014)),
+        "bolditalic": ("AtkinsonHyperlegible-BoldItalic.ttf", 700, (0.025, 0.016)),
     },
 }
 FAMILY_LABELS = {"serif": "Serif", "sans": "Sans"}
@@ -74,9 +75,13 @@ def load_face(filename, weight, px):
     return face
 
 
-def render_font(filename, weight, px, codepoints=None):
+def render_font(filename, weight, px, codepoints=None, embolden=(0.0, 0.0)):
     face = load_face(filename, weight, px)
-    flags = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO
+    embolden_x, embolden_y = embolden
+    do_embolden = embolden_x > 0.0 or embolden_y > 0.0
+    xs = int(round(px * embolden_x * 64))
+    ys = int(round(px * embolden_y * 64))
+    flags = freetype.FT_LOAD_TARGET_MONO if do_embolden else (freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO)
     glyphs = []
     missing = []
     for cp in (CODEPOINTS if codepoints is None else codepoints):
@@ -84,6 +89,12 @@ def render_font(filename, weight, px, codepoints=None):
             missing.append(cp)
             continue
         face.load_char(cp, flags)
+        if do_embolden:
+            slot = face.glyph._FT_GlyphSlot
+            if slot.contents.outline.n_points > 0:
+                freetype.raw.FT_Outline_EmboldenXY(ctypes.byref(slot.contents.outline), xs, ys)
+                slot.contents.advance.x += xs
+            freetype.raw.FT_Render_Glyph(slot, freetype.FT_RENDER_MODE_MONO)
         g = face.glyph
         bm = g.bitmap
         rows = []
@@ -189,9 +200,9 @@ def main():
     fonts = {}
     for family, styles in FAMILIES.items():
         for style in STYLE_ORDER:
-            filename, weight = styles[style]
+            filename, weight, embolden = styles[style]
             for px in SIZES:
-                fonts[font_name(family, style, px)] = render_font(filename, weight, px)
+                fonts[font_name(family, style, px)] = render_font(filename, weight, px, embolden=embolden)
     for px in BODY_SIZES:
         fonts[f"mono_{px}"] = render_font(MONO[0], MONO[1], round(px * MONO_SCALE))
     fonts["logo"] = render_font(LOGO[0], LOGO[1], LOGO[2], sorted(set(map(ord, LOGO[3]))))

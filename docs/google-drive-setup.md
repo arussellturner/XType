@@ -83,7 +83,7 @@ weekly sign-in expiry comes round.
 
 ## What sync does and does not do
 
-- One way: device to Drive. Each note is a `.md` file in the `XType` folder; a
+- One way: device to Drive. Each note is a Rich Text (`.rtf`) file in the `XType` folder; a
   changed note replaces its Drive copy (Drive keeps earlier versions under
   **Manage versions**).
 - Edits you make in Drive are **not** brought back to the device, and are

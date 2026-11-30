@@ -27,7 +27,8 @@ constexpr const char* kFilesUrl = "https://www.googleapis.com/drive/v3/files";
 constexpr const char* kUploadUrl = "https://www.googleapis.com/upload/drive/v3/files";
 constexpr const char* kFolderName = "XType";
 constexpr const char* kFolderMime = "application/vnd.google-apps.folder";
-constexpr const char* kNoteMime = "text/markdown";
+constexpr const char* kNoteMime = "application/rtf";
+constexpr const char* kNoteFormat = "rtf";  // what the files recorded in the manifest hold
 constexpr const char* kForm = "application/x-www-form-urlencoded";
 constexpr const char* kJson = "application/json; charset=UTF-8";
 constexpr int kMaxPollNetworkErrors = 5;
@@ -344,8 +345,6 @@ bool fileChecksum(const std::string& path, uint32_t& crc, uint32_t& size, uint32
   char chunk[512];
   crc = 0;
   size = 0;
-  words = 0;
-  bool inWord = false;
   for (;;) {
     const int n = f.read(chunk, sizeof(chunk));
     if (n < 0) {
@@ -355,14 +354,9 @@ bool fileChecksum(const std::string& path, uint32_t& crc, uint32_t& size, uint32
     if (n == 0) break;
     crc = xcore::crc32Update(crc, chunk, static_cast<size_t>(n));
     size += static_cast<uint32_t>(n);
-    for (int i = 0; i < n; ++i) {
-      const char ch = chunk[i];
-      const bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
-      if (!space && !inWord) ++words;
-      inWord = !space;
-    }
   }
   f.close();
+  words = storage::countWordsInFile(path);
   return true;
 }
 
@@ -393,7 +387,7 @@ void loadManifest(JsonDocument& manifest) {
 // Uploads one note. Returns true on success and records it in the manifest.
 bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, const std::string& name, uint32_t crc,
                 uint32_t size, std::string& err) {
-  const String driveName = String(name.c_str()) + ".md";
+  const String driveName = String(name.c_str()) + ".rtf";
   JsonObject files = manifest["files"].as<JsonObject>();
   String id = files[name.c_str()]["id"] | "";
 
@@ -500,6 +494,12 @@ Result sync(Ui& ui) {
   if (!folderId.length()) {
     res.message = err.empty() ? "Could not create the Drive folder." : err;
     return res;
+  }
+  if (String(manifest["format"] | "") != kNoteFormat) {
+    // The records are of the Markdown files of earlier versions. Those stay in
+    // Drive as they are; the notes go up again as new Rich Text files.
+    manifest["files"].to<JsonObject>();
+    manifest["format"] = kNoteFormat;
   }
   if (String(manifest["folderId"] | "") != folderId) {
     // A different folder means the recorded file ids belong to the old one.

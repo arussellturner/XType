@@ -14,6 +14,8 @@
 #include <functional>
 
 #include "xcore/Font.h"
+#include "xcore/RichText.h"
+#include "xcore/Rtf.h"
 #include "xcore/Util.h"
 
 namespace storage {
@@ -22,7 +24,8 @@ namespace {
 
 constexpr const char* kSettingsPath = "/XType/settings.json";
 constexpr const char* kNvsNamespace = "xtype";
-constexpr const char* kExt = ".md";
+constexpr const char* kExt = ".rtf";
+constexpr const char* kOldExt = ".md";  // notes of earlier versions, converted once (convertMarkdownNotes)
 constexpr const char* kIndexPath = "/XType/index.json";
 constexpr time_t kPlausibleEpoch = 1700000000;  // Nov 2023: any real clock is later
 constexpr const char* kDefaultTz = "UTC0";
@@ -151,24 +154,78 @@ bool updateIndex(const std::function<bool(JsonObject)>& change) {
   return writeJson(kIndexPath, doc);
 }
 
-uint32_t countWordsInFile(const std::string& path) {
-  FsFile f = SdMan.open(path.c_str(), O_RDONLY);
-  if (!f) return 0;
-  char chunk[512];
+// Counts the words of a note's text as it comes out of the Rich Text reader.
+struct WordCounter {
   uint32_t words = 0;
   bool inWord = false;
-  for (;;) {
-    const int n = f.read(chunk, sizeof(chunk));
-    if (n <= 0) break;
-    for (int i = 0; i < n; ++i) {
-      const char ch = chunk[i];
-      const bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
-      if (!space && !inWord) ++words;
-      inWord = !space;
-    }
+};
+
+void countWords(WordCounter& w, const char* data, size_t len) {
+  for (size_t i = 0; i < len; ++i) {
+    const char ch = data[i];
+    if (xcore::rt::isCode(ch)) continue;  // formatting, not text
+    const bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
+    if (!space && !w.inWord) ++w.words;
+    w.inWord = !space;
   }
-  f.close();
-  return words;
+}
+
+void countSink(void* ctx, const char* data, size_t len) { countWords(*static_cast<WordCounter*>(ctx), data, len); }
+
+uint32_t wordsIn(const xcore::TextBuffer& buf) {
+  WordCounter w;
+  for (size_t pos = 0;;) {
+    const xcore::TextBuffer::Span sp = buf.span(pos);
+    if (sp.len == 0) break;
+    countWords(w, sp.data, sp.len);
+    pos += sp.len;
+  }
+  return w.words;
+}
+
+// Writes the note as Rich Text to a temporary file, reads it back to check it,
+// and only then puts it in place of the previous version.
+struct RtfFile {
+  FsFile* f;
+  uint32_t crc = 0;
+  size_t size = 0;
+  bool ok = true;
+};
+
+void rtfFileSink(void* ctx, const char* data, size_t len) {
+  auto* w = static_cast<RtfFile*>(ctx);
+  if (!w->ok) return;
+  w->crc = xcore::crc32Update(w->crc, data, len);
+  w->size += len;
+  w->ok = writeAll(*w->f, data, len);
+}
+
+bool writeNoteVerified(const std::string& path, const xcore::TextBuffer& buf) {
+  const std::string tmp = path + ".tmp";
+  FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+  if (!f) return false;
+  RtfFile w{&f};
+  xcore::rtf::write(buf, rtfFileSink, &w);
+  bool ok = w.ok && f.sync();
+  ok = f.close() && ok;
+  uint32_t got = 0;
+  size_t size = 0;
+  ok = ok && fileCrc(tmp.c_str(), got, size) && size == w.size && got == w.crc;
+  if (!ok) {
+    SdMan.remove(tmp.c_str());
+    return false;
+  }
+  return SdMan.replaceFile(tmp.c_str(), path.c_str());
+}
+
+struct LoadCtx {
+  xcore::TextBuffer* buf;
+  bool full = false;
+};
+
+void loadSink(void* ctx, const char* data, size_t len) {
+  auto* l = static_cast<LoadCtx*>(ctx);
+  if (!l->full && !l->buf->insert(l->buf->size(), data, len)) l->full = true;
 }
 
 // Gives files real modification dates on the card whenever the clock is known.
@@ -340,7 +397,7 @@ bool recordSaved(const std::string& name, uint32_t words, uint32_t when) {
     JsonObject e = notes[name.c_str()].as<JsonObject>();
     if (e.isNull()) e = notes[name.c_str()].to<JsonObject>();
     e["w"] = words;
-    e["s"] = when;
+    if (when != 0 || e["s"].isNull()) e["s"] = when;
     return true;
   });
 }
@@ -352,6 +409,7 @@ bool recordSynced(const std::vector<SyncRecord>& records) {
       JsonObject e = notes[r.name.c_str()].as<JsonObject>();
       if (e.isNull()) e = notes[r.name.c_str()].to<JsonObject>();
       if (e["w"].isNull()) e["w"] = r.words;
+      if ((e["s"] | 0u) == 0u && r.when != 0u) e["s"] = r.when;
       e["y"] = r.when;
       e["yw"] = r.words;
     }
@@ -412,6 +470,22 @@ SelfTest selfTest(int cycles) {
   return r;
 }
 
+uint32_t countWordsInFile(const std::string& path) {
+  FsFile f = SdMan.open(path.c_str(), O_RDONLY);
+  if (!f) return 0;
+  WordCounter w;
+  xcore::rtf::Reader reader(countSink, &w);
+  char chunk[512];
+  for (;;) {
+    const int n = f.read(chunk, sizeof(chunk));
+    if (n <= 0) break;
+    reader.feed(chunk, static_cast<size_t>(n));
+  }
+  reader.finish();
+  f.close();
+  return w.words;
+}
+
 std::string notePath(const std::string& name) { return std::string(kNotesDir) + "/" + name + kExt; }
 
 bool noteExists(const std::string& name) { return SdMan.exists(notePath(name).c_str()); }
@@ -444,10 +518,8 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
   SdMan.recoverWrittenFile(path.c_str());
   FsFile f = SdMan.open(path.c_str(), O_RDONLY);
   if (!f) return LoadResult::NotFound;
-  if (f.fileSize() > buf.capacity()) {
-    f.close();
-    return LoadResult::TooLarge;
-  }
+  LoadCtx ctx{&buf};
+  xcore::rtf::Reader reader(loadSink, &ctx);
   char chunk[512];
   LoadResult result = LoadResult::Ok;
   for (;;) {
@@ -457,17 +529,13 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
       break;
     }
     if (n == 0) break;
-    // Drop carriage returns (and NULs, which no text file should contain).
-    int kept = 0;
-    for (int i = 0; i < n; ++i) {
-      if (chunk[i] != '\r' && chunk[i] != '\0') chunk[kept++] = chunk[i];
-    }
-    if (!buf.insert(buf.size(), chunk, static_cast<size_t>(kept))) {
-      result = LoadResult::TooLarge;
-      break;
-    }
+    reader.feed(chunk, static_cast<size_t>(n));
+    if (ctx.full) break;
   }
+  reader.finish();
   f.close();
+  if (result == LoadResult::Ok && ctx.full) result = LoadResult::TooLarge;
+  if (result == LoadResult::Ok && !reader.sawRtf()) result = LoadResult::ReadError;  // not a Rich Text file
   if (result != LoadResult::Ok) buf.clear();
   return result;
 }
@@ -476,10 +544,84 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   const std::string path = notePath(name);
   // One immediate retry: card errors on this shared bus are usually transient.
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (writeVerified(path, buf)) return true;
+    if (writeNoteVerified(path, buf)) return true;
     Serial.printf("[sd] saving %s failed (attempt %d)\n", path.c_str(), attempt + 1);
   }
   return false;
+}
+
+namespace {
+std::vector<std::string> listMarkdownNotes() {
+  std::vector<std::string> names;
+  FsFile dir = SdMan.open(kNotesDir);
+  if (!dir || !dir.isDirectory()) return names;
+  FsFile f;
+  char name[160];
+  while (f.openNext(&dir, O_RDONLY)) {
+    const bool isDir = f.isDirectory();
+    const size_t len = f.getName(name, sizeof(name));
+    f.close();
+    if (isDir || len == 0 || name[0] == '.') continue;
+    std::string s(name);
+    if (!endsWith(s, kOldExt)) continue;
+    s.resize(s.size() - strlen(kOldExt));
+    if (!s.empty()) names.push_back(std::move(s));
+  }
+  dir.close();
+  return names;
+}
+}  // namespace
+
+bool hasMarkdownNotes() { return !listMarkdownNotes().empty(); }
+
+int convertMarkdownNotes(xcore::TextBuffer& buf) {
+  int converted = 0;
+  for (const std::string& name : listMarkdownNotes()) {
+    const std::string oldPath = std::string(kNotesDir) + "/" + name + kOldExt;
+    const std::string newPath = notePath(name);
+    if (SdMan.exists(newPath.c_str())) {
+      Serial.printf("[notes] %s: a Rich Text note of that name exists; the .md is left alone\n", name.c_str());
+      continue;
+    }
+    // The Markdown text, as earlier versions loaded it.
+    buf.clear();
+    FsFile f = SdMan.open(oldPath.c_str(), O_RDONLY);
+    if (!f) continue;
+    bool ok = true;
+    char chunk[512];
+    for (;;) {
+      const int n = f.read(chunk, sizeof(chunk));
+      if (n < 0) ok = false;
+      if (n <= 0) break;
+      int kept = 0;
+      for (int i = 0; i < n; ++i) {
+        if (chunk[i] != '\r' && chunk[i] != '\0') chunk[kept++] = chunk[i];
+      }
+      if (!buf.insert(buf.size(), chunk, static_cast<size_t>(kept))) {
+        ok = false;
+        break;
+      }
+    }
+    f.close();
+    if (!ok) {
+      Serial.printf("[notes] %s: could not be read to convert; left as it is\n", name.c_str());
+      continue;
+    }
+    xcore::importMarkdown(buf);
+    const uint32_t words = wordsIn(buf);
+    // The original goes only once the new file has been written and read back
+    // with every word in it.
+    if (!saveNote(name, buf) || loadNote(name, buf) != LoadResult::Ok || wordsIn(buf) != words) {
+      SdMan.remove(newPath.c_str());
+      Serial.printf("[notes] %s: conversion did not check out; the .md is kept\n", name.c_str());
+      continue;
+    }
+    SdMan.remove(oldPath.c_str());
+    ++converted;
+    Serial.printf("[notes] %s: converted to Rich Text (%u words)\n", name.c_str(), static_cast<unsigned>(words));
+  }
+  buf.clear();
+  return converted;
 }
 
 Settings loadSettings() {
@@ -503,10 +645,12 @@ Settings loadSettings() {
     const char* name = v | "";
     if (*name && s.recent.size() < kMaxRecent) s.recent.emplace_back(name);
   }
-  // "quickFrames" replaced an earlier key whose default was the slow waveform.
-  const int frames = doc["quickFrames"] | kDefaultFastFrames;
-  if (frames >= 0 && frames <= kMaxFastFrames) s.fastFrames = frames;
-  s.rendered = doc["rendered"] | false;
+  // An older "quickFrames" key (a refresh-speed choice) may be present; it is ignored.
+  s.backlightOn = doc["backlightOn"] | false;
+  const int bri = doc["backlightBrightness"] | s.backlightBrightness;
+  s.backlightBrightness = bri < 0 ? 0 : (bri > 100 ? 100 : bri);
+  const int warm = doc["backlightWarmth"] | s.backlightWarmth;
+  s.backlightWarmth = warm < 0 ? 0 : (warm > 100 ? 100 : warm);
   return s;
 }
 
@@ -518,9 +662,10 @@ bool saveSettings(const Settings& s) {
   doc["cursor"] = s.cursor;
   JsonArray recent = doc["recent"].to<JsonArray>();
   for (const std::string& name : s.recent) recent.add(name);
-  doc["quickFrames"] = s.fastFrames;
-  doc["rendered"] = s.rendered;
   doc["fontFamily"] = s.fontFamily;
+  doc["backlightOn"] = s.backlightOn;
+  doc["backlightBrightness"] = s.backlightBrightness;
+  doc["backlightWarmth"] = s.backlightWarmth;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

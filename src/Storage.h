@@ -1,6 +1,6 @@
 // Notes on the SD card, app settings, and secrets.
 //
-//   /XType/notes/<name>.md   the notes (plain UTF-8 Markdown)
+//   /XType/notes/<name>.rtf  the notes (Rich Text)
 //   /XType/settings.json     font size, orientation, last note and cursor
 //   /XType/config.json       Google OAuth client id/secret (written by the user)
 //   /XType/sync.json         Drive file ids and checksums of what was uploaded
@@ -37,17 +37,26 @@ struct SelfTest {
 SelfTest selfTest(int cycles);
 
 // --- Notes -------------------------------------------------------------------
-std::vector<std::string> listNotes();  // names without ".md", sorted
+std::vector<std::string> listNotes();  // names without ".rtf", sorted
 std::string notePath(const std::string& name);
 bool noteExists(const std::string& name);
 
 enum class LoadResult { Ok, NotFound, TooLarge, ReadError };
-// Replaces the buffer's contents with the note. Carriage returns are dropped.
-// On any failure the buffer is left empty.
+// Replaces the buffer's contents with the note, read from its Rich Text file
+// (the text with its formatting codes, see xcore/RichText.h). On any failure
+// the buffer is left empty.
 LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf);
-// Writes the note via a temporary file so a power cut cannot leave a half-written
-// note in place of the previous version.
+// Writes the note as Rich Text, via a temporary file so a power cut cannot leave
+// a half-written note in place of the previous version.
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
+// Words in a note file.
+uint32_t countWordsInFile(const std::string& path);
+// Notes of earlier versions were Markdown (.md) files. Converts each to Rich
+// Text and removes the .md once the new file has been written and read back;
+// one that cannot be converted is left as it is. `buf` is working space (a
+// note's worth). Returns how many were converted.
+bool hasMarkdownNotes();
+int convertMarkdownNotes(xcore::TextBuffer& buf);
 
 // --- Clock -------------------------------------------------------------------------
 // The X4 has no battery-backed clock. The time is taken from the internet
@@ -94,13 +103,10 @@ bool renameNote(const std::string& from, const std::string& to);
 bool setGoogleClient(const std::string& id, const std::string& secret);
 
 // --- Settings (SD card) --------------------------------------------------------
-// Screen-update speed levels, as frames of the quick waveform's main phase
-// (20 ms each). 0 selects the panel's built-in partial waveform.
-inline constexpr int kSpeedFrames[] = {0, 6, 3};
-inline constexpr const char* const kSpeedNames[] = {"Crisp", "Fast", "Fastest"};
-inline constexpr int kSpeedCount = 3;
-inline constexpr int kDefaultFastFrames = 6;  // "Fast"
-inline constexpr int kMaxFastFrames = 40;
+// Frames of the quick typing waveform's main phase (20 ms each): what the
+// original X4 has always used, and the shorter one chosen for the X4 Pro.
+inline constexpr int kTypingFramesX4 = 6;
+inline constexpr int kTypingFramesPro = 3;
 
 inline constexpr size_t kMaxRecent = 5;
 
@@ -112,10 +118,10 @@ struct Settings {
   uint32_t cursor = 0;
   // Names of recently opened notes, most recent first (at most kMaxRecent).
   std::vector<std::string> recent;
-  // Frames of the quick typing waveform; 0 = the panel's own (slower, crisper) one.
-  int fastFrames = kDefaultFastFrames;
-  // Notes are edited rendered (Markdown shown as it reads) rather than as plain text.
-  bool rendered = false;
+  // Backlight (frontlight) state on hardware that supports it (X4 Pro).
+  bool backlightOn = false;
+  int backlightBrightness = 50;  // 0..100
+  int backlightWarmth = 50;      // 0..100 (0 = cool, 100 = warm)
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

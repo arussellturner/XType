@@ -37,6 +37,7 @@ enum class Key : uint8_t {
   BtnDown,
   BtnPower,      // short press
   BtnPowerLong,  // held
+  BtnLight,      // open/toggle backlight overlay (console/touch)
 };
 
 struct KeyEvent {

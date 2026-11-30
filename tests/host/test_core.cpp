@@ -1,5 +1,6 @@
 // Host tests for the portable core. Build and run with tests/host/run.sh
 // (AddressSanitizer + UBSan are on, so memory errors fail the run).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,8 +14,8 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/HidKeyboard.h"
-#include "xcore/Markdown.h"
-#include "xcore/MarkdownView.h"
+#include "xcore/RichText.h"
+#include "xcore/Rtf.h"
 #include "xcore/TextBuffer.h"
 #include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
@@ -521,6 +522,8 @@ static void testEditorFuzz(bool validUtf8, uint32_t seed) {
         if (!validUtf8 && rng() % 5 == 0) {
           ins.push_back(static_cast<char>(rng() % 256 ? rng() % 256 : 0x80));
           if (ins.back() == '\0') ins.back() = '\xFF';
+          // Control characters cannot be typed, and some are formatting codes.
+          if (static_cast<unsigned char>(ins.back()) < 0x20) ins.back() = '~';
         } else {
           ins += pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
         }
@@ -601,268 +604,15 @@ static void testEditorFuzz(bool validUtf8, uint32_t seed) {
 
 // ---------------------------------------------------------------------------
 
-struct PageWalk {
-  int pages = 0;
-  bool increasing = true;
-};
-
-static PageWalk walkAllPages(MarkdownView& md, Canvas& canvas, size_t size) {
-  PageWalk r;
-  md.open(0);
-  size_t last = md.pageOffset();
-  CHECK(last == 0);
-  r.pages = 1;
-  md.draw(canvas, 14, 40);
-  while (md.nextPage()) {
-    const size_t off = md.pageOffset();
-    if (off <= last) r.increasing = false;
-    CHECK(off <= size);
-    last = off;
-    md.draw(canvas, 14, 40);
-    if (++r.pages > 100000) {
-      std::printf("pagination did not terminate\n");
-      CHECK(false);
-      break;
-    }
-  }
-  CHECK(md.isLastPage());
-  return r;
-}
-
-static void loadBuf(TextBuffer& buf, const std::string& s) {
-  buf.clear();
-  CHECK(buf.insert(0, s.data(), s.size()));
-}
-
-static void testMarkdown() {
-  std::vector<uint8_t> fb(Canvas::kBufferBytes);
-  Canvas canvas(fb.data());
-  canvas.setOrientation(Orientation::Portrait);
-  TextBuffer buf;
-  CHECK(buf.allocate(70000));
-  MarkdownView md(buf);
-  md.setLayout(2, 452, 740);
-
-  // Empty note: one empty page.
-  loadBuf(buf, "");
-  PageWalk w = walkAllPages(md, canvas, buf.size());
-  CHECK(w.pages == 1);
-  CHECK(!md.prevPage());
-
-  // A document long enough for several pages; pages must advance and the page
-  // opened for an offset must contain it.
-  std::string doc = "# Title\n\nIntro with **bold**, *italic*, `code`, ~~gone~~ and a [link](http://x.y).\n\n";
-  for (int i = 0; i < 60; ++i) {
-    doc += "- item " + std::to_string(i) + " with some words to wrap around the line nicely\n";
-    doc += std::to_string(i + 1) + ". numbered entry\n";
-    doc += "> quoted line that is long enough to need wrapping onto a second line for sure\n";
-    if (i % 7 == 0) doc += "```\nint x = 1;   // code\n```\n---\n- [x] done\n- [ ] todo\n## Section\n";
-  }
-  loadBuf(buf, doc);
-  w = walkAllPages(md, canvas, buf.size());
-  CHECK(w.pages > 5);
-  CHECK(w.increasing);
-
-  std::vector<size_t> starts;
-  md.open(0);
-  starts.push_back(md.pageOffset());
-  while (md.nextPage()) starts.push_back(md.pageOffset());
-  for (size_t target : {size_t{0}, doc.size() / 3, doc.size() / 2, doc.size() - 1, doc.size()}) {
-    md.open(target);
-    const size_t p = static_cast<size_t>(md.page());
-    CHECK(p < starts.size());
-    CHECK(md.pageOffset() == starts[p]);
-    CHECK(starts[p] <= target);
-    if (p + 1 < starts.size()) CHECK(target < starts[p + 1]);
-    // Paging back and forth lands on the same offsets.
-    if (md.prevPage()) {
-      CHECK(md.pageOffset() == starts[p - 1]);
-      CHECK(md.nextPage());
-      CHECK(md.pageOffset() == starts[p]);
-    }
-  }
-
-  // Pathological lines must stay fast: unmatched / repeatedly matched markers
-  // on a single 64 KB line.
-  const char* patterns[] = {"*a", "**a ", "[", "`", "~~a", "_a_", "*a*", "\\*", "](", "a*", "[a](", "__a"};
-  for (const char* pat : patterns) {
-    std::string big;
-    while (big.size() + std::strlen(pat) <= 64000) big += pat;
-    loadBuf(buf, big);
-    const auto t0 = std::chrono::steady_clock::now();
-    w = walkAllPages(md, canvas, buf.size());
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    CHECK(w.increasing);
-    // Sanitizer build on a fast host; the device is far slower, so keep this tight.
-    if (std::getenv("XTYPE_TEST_TIMING")) std::printf("pattern '%s': %.1f ms, %d pages\n", pat, ms, w.pages);
-    if (ms > 400.0) {
-      std::printf("SLOW pattern '%s': %.1f ms for %d pages\n", pat, ms, w.pages);
-      std::printf("pathological markdown line is too slow\n");
-      CHECK(false);
-    }
-  }
-
-  // Worst case for the page table: 64 KB of blank lines.
-  loadBuf(buf, std::string(64000, '\n'));
-  w = walkAllPages(md, canvas, buf.size());
-  CHECK(w.increasing && w.pages > 100);
-}
-
-static void testMarkdownFuzz(uint32_t seed) {
-  std::mt19937 rng(seed);
-  std::vector<uint8_t> fb(Canvas::kBufferBytes);
-  Canvas canvas(fb.data());
-  TextBuffer buf;
-  CHECK(buf.allocate(5000));
-  MarkdownView md(buf);
-  static const char* pieces[] = {"*",  "**", "_",  "__", "`",   "```", "~~", "[",   "]",  "(",    ")",    "\\",
-                                 "#",  "##", ">",  "-",  "- ",  "1. ", "\n", "\n",  " ",  " ",    "word", "a",
-                                 "é",  "—",  "\t", "---", "[x] ", "[ ] ", "\r", "\xFF", "\x80", "~~~", "  ", "+ "};
-  for (int round = 0; round < 400; ++round) {
-    std::string doc;
-    const size_t target = rng() % 4000;
-    while (doc.size() < target) doc += pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
-    loadBuf(buf, doc);
-    canvas.setOrientation(static_cast<Orientation>(rng() % 4));
-    md.setLayout(static_cast<int>(rng() % 5), (rng() % 2) ? 452 : 772, (rng() % 2) ? 430 : 740);
-    const PageWalk w = walkAllPages(md, canvas, buf.size());
-    CHECK(w.increasing);
-    md.open(doc.empty() ? 0 : rng() % (doc.size() + 1));
-    md.draw(canvas, 14, 40);
-    while (md.prevPage()) md.draw(canvas, 14, 40);
-    CHECK(md.page() == 0);
-  }
-}
-
 // --- Rendered editing ----------------------------------------------------------------
 
-static bool bruteInFence(const std::string& s, size_t lineStart) {
-  bool in = false;
-  size_t ls = 0;
-  while (ls < lineStart) {
-    size_t i = ls;
-    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
-    if (i + 2 < s.size() && (s[i] == '`' || s[i] == '~') && s[i + 1] == s[i] && s[i + 2] == s[i]) in = !in;
-    const size_t nl = s.find('\n', ls);
-    if (nl == std::string::npos) break;
-    ls = nl + 1;
-  }
-  return in;
-}
-
-static std::vector<size_t> lineStarts(const std::string& s) {
-  std::vector<size_t> out{0};
-  for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i] == '\n') out.push_back(i + 1);
-  }
-  return out;
-}
-
-static const char* const kMdPieces[] = {"*",  "**", "_",  "__",  "`",    "```",  "~~", "[",    "]",    "(",   ")",  "\\",
+static const char* const kSymbolPieces[] = {"*",  "**", "_",  "__",  "`",    "```",  "~~", "[",    "]",    "(",   ")",  "\\",
                                         "#",  "## ", ">", "-",   "- ",   "1. ",  "\n", "\n",   " ",    " ",   "word", "a",
                                         "é",  "—",  "\t", "---", "[x] ", "[ ] ", "\r", "~~~",  "  ",   "+ ",  "# ", "the "};
-static const size_t kMdPieceCount = sizeof(kMdPieces) / sizeof(kMdPieces[0]);
+static const size_t kSymbolPieceCount = sizeof(kSymbolPieces) / sizeof(kSymbolPieces[0]);
 
 // The parser's two forms of a line. Revealed must return every byte in order;
 // hidden must return a subset of the same characters in the same styles.
-static void testMarkdownReveal(uint32_t seed) {
-  std::mt19937 rng(seed);
-  TextBuffer buf;
-  CHECK(buf.allocate(5000));
-  md::Parser parser(buf);
-  struct Shown {
-    uint32_t cp;
-    uint8_t style;
-  };
-  for (int round = 0; round < 300; ++round) {
-    std::string doc;
-    const size_t target = rng() % 1500;
-    while (doc.size() < target) {
-      doc += (seed % 2 && rng() % 40 == 0) ? "\xFF" : kMdPieces[rng() % kMdPieceCount];
-    }
-    loadBuf(buf, doc);
-    parser.reset();
-    parser.setSize(static_cast<int>(rng() % 5));
-    const std::vector<size_t> starts = lineStarts(doc);
-
-    // Fence state, asked for in a random order.
-    for (int q = 0; q < 12; ++q) {
-      const size_t ls = starts[rng() % starts.size()];
-      CHECK(parser.inFenceAt(ls) == bruteInFence(doc, ls));
-    }
-
-    for (size_t ls : starts) {
-      const md::Block b = parser.parseBlock(ls, bruteInFence(doc, ls));
-      CHECK(b.lineStart == ls && b.contentStart >= ls && b.contentStart <= b.contentEnd && b.contentEnd <= b.lineEnd);
-
-      std::vector<Shown> at(b.contentEnd - ls + 1, Shown{0, 0});
-      md::Pos p = parser.start(b, true);
-      CHECK(p.off == ls);
-      int guard = 0;
-      for (;;) {
-        const size_t before = p.off;
-        const md::Token t = parser.nextToken(p, b, true);
-        if (t.eol) break;
-        // The token is the character at the place the parser stood: nothing skipped.
-        size_t i = before;
-        const uint32_t cp = utf8Next(doc.data(), b.contentEnd, i);
-        CHECK(t.cp == cp && p.off == i);
-        if (before - ls < at.size()) at[before - ls] = Shown{t.cp, t.style};
-        if (p.off <= before || ++guard > 100000) {
-          CHECK(false);
-          break;
-        }
-      }
-      CHECK(p.off == b.contentEnd);
-
-      const bool allMarkup = b.kind == md::Kind::Rule || b.kind == md::Kind::FenceMarker || b.kind == md::Kind::Blank;
-      if (allMarkup) continue;  // not tokenised when hidden
-      p = parser.start(b, false);
-      CHECK(p.off == b.contentStart);
-      size_t last = b.contentStart;
-      for (;;) {
-        const md::Token t = parser.nextToken(p, b, false);
-        if (t.eol) break;
-        // Find where this character came from: it ends at p.off.
-        bool found = false;
-        for (size_t len = 1; len <= 4 && len <= p.off - ls && !found; ++len) {
-          size_t i = p.off - len;
-          if (i < last) break;
-          if (utf8Next(doc.data(), b.contentEnd, i) != t.cp || i != p.off) continue;
-          const Shown& shown = at[p.off - len - ls];
-          CHECK(shown.cp == t.cp);
-          CHECK((shown.style & ~md::kMark) == t.style);  // styled alike in both forms
-          found = true;
-        }
-        CHECK(found);
-        CHECK(!(t.style & md::kMark));
-        last = p.off;
-      }
-    }
-
-    // Edits made through keepFenceBefore / fenceEdited keep the fence answers right.
-    for (int e = 0; e < 25; ++e) {
-      const size_t at = doc.empty() ? 0 : rng() % (doc.size() + 1);
-      parser.keepFenceBefore(at);
-      if (rng() % 3 == 0 && at < doc.size()) {
-        const size_t n = 1 + rng() % 5;
-        buf.erase(at, n);
-        doc.erase(at, n);
-      } else {
-        const std::string ins = kMdPieces[rng() % kMdPieceCount];
-        if (buf.insert(at, ins.data(), ins.size())) doc.insert(at, ins);
-      }
-      parser.fenceEdited();
-      const std::vector<size_t> now = lineStarts(doc);
-      for (int q = 0; q < 4; ++q) {
-        const size_t ls = now[rng() % now.size()];
-        CHECK(parser.inFenceAt(ls) == bruteInFence(doc, ls));
-      }
-    }
-    CHECK(contents(buf) == doc);
-  }
-}
-
 static int diffBits(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
   int n = 0;
   for (size_t i = 0; i < a.size(); ++i) n += __builtin_popcount(static_cast<unsigned>(a[i] ^ b[i]));
@@ -896,231 +646,6 @@ static void checkEditorDraw(Editor& ed, Canvas& canvas, std::vector<uint8_t>& fb
   CHECK(bits <= 2 * 120);   // and is one bar, not two
 }
 
-static void testLiveEditor() {
-  std::vector<uint8_t> fb(Canvas::kBufferBytes);
-  Canvas canvas(fb.data());
-  canvas.setOrientation(Orientation::Portrait);
-  TextBuffer buf;
-  CHECK(buf.allocate(60000));
-  Editor ed(buf);
-  ed.setLiveLayout(2, 452, 700);
-  ed.reset();
-  CHECK(ed.live());
-  checkEditorDraw(ed, canvas, fb);  // empty note
-
-  // Typing a note key by key, drawing after each, as the device does.
-  const std::string typed = "# Title\n\nSome **bold**, *italic*, `code`, ~~gone~~ and a [link](http://x.y) here.\n"
-                            "- item one\n  - nested\n1. first\n> quoted\n- [ ] todo\n- [x] done\n---\n```\nint x;\n```\n"
-                            "## Second\nlast line";
-  for (char ch : typed) {
-    CHECK(ed.insert(&ch, 1));
-    checkEditorDraw(ed, canvas, fb);
-  }
-  CHECK(contents(buf) == typed);
-
-  // Walking the cursor through every position, both ways.
-  ed.docStart();
-  for (size_t i = 0; i <= typed.size(); ++i) {
-    CHECK(ed.cursor() == i);
-    checkEditorDraw(ed, canvas, fb);
-    ed.right();
-  }
-  // Down from the top reaches the last line, always moving forward; Up returns.
-  ed.docStart();
-  for (int n = 0;; ++n) {
-    const size_t before = ed.cursor();
-    ed.down();
-    checkEditorDraw(ed, canvas, fb);
-    if (ed.cursor() == before) break;
-    CHECK(ed.cursor() > before);
-    if (n > 1000) {
-      CHECK(false);
-      break;
-    }
-  }
-  CHECK(ed.cursor() >= typed.rfind('\n') + 1);
-  for (int n = 0;; ++n) {
-    const size_t before = ed.cursor();
-    ed.up();
-    checkEditorDraw(ed, canvas, fb);
-    if (ed.cursor() == before) break;
-    CHECK(ed.cursor() < before);
-    if (n > 1000) {
-      CHECK(false);
-      break;
-    }
-  }
-  CHECK(ed.cursor() <= typed.find('\n'));
-
-  // Home and End work on the line as shown.
-  ed.docStart();
-  ed.lineEnd();
-  CHECK(ed.cursor() == 7);  // after "# Title"
-  ed.lineStart();
-  CHECK(ed.cursor() == 0);
-
-  // A heading is drawn larger and bolder than the same words as plain text,
-  // whether or not the cursor is on it.
-  auto inkOf = [&](const std::string& text, size_t cursor) {
-    loadBuf(buf, text);
-    ed.reset(cursor);
-    canvas.clear();
-    ed.draw(canvas, 14, 40, false);
-    int black = 0;
-    for (uint8_t byte : fb) black += __builtin_popcount(static_cast<unsigned>(static_cast<uint8_t>(~byte)));
-    return black;
-  };
-  const int plainInk = inkOf("Title\n\nx", 8);
-  const int headingInk = inkOf("# Title\n\nx", 10);
-  const int headingRevealed = inkOf("# Title\n\nx", 3);
-  CHECK(headingInk > plainInk * 3 / 2);
-  CHECK(headingRevealed > headingInk);  // the "# " is shown too
-
-  // Lines the cursor is not on are drawn as the reading view draws them. (No
-  // blank lines or fences here: the editor gives those a full line each.)
-  const std::string same = "# Head\n**bold** and *it* `code` ~~s~~ [l](u) wraps around onto a second line of the screen\n"
-                           "- item one\n  - nested item\n1. first\n> quote\n- [x] done\n- [ ] todo\n---\nplain last line";
-  loadBuf(buf, same);
-  ed.reset(same.size());
-  canvas.clear();
-  ed.draw(canvas, 14, 40, false);
-  const std::vector<uint8_t> live = fb;
-  MarkdownView view(buf);
-  view.setLayout(2, 452, 700);
-  view.open(0);
-  canvas.clear();
-  view.draw(canvas, 14, 40);
-  CHECK(fb == live);
-
-  // Moving the cursor onto a line shows its markup; moving off hides it again.
-  loadBuf(buf, "**bold**\nplain");
-  ed.reset(9);
-  canvas.clear();
-  ed.draw(canvas, 14, 40, false);
-  const std::vector<uint8_t> hidden = fb;
-  ed.up();
-  canvas.clear();
-  ed.draw(canvas, 14, 40, false);
-  CHECK(fb != hidden);
-  ed.down();
-  canvas.clear();
-  ed.draw(canvas, 14, 40, false);
-  CHECK(fb == hidden);
-
-  // Scrolling: typing past the bottom keeps the cursor on screen, and a jump
-  // shows the text that leads up to it.
-  loadBuf(buf, "");
-  ed.reset();
-  for (int i = 0; i < 120; ++i) {
-    const std::string line = (i % 9 == 0 ? "## Section " : "line ") + std::to_string(i) + "\n";
-    CHECK(ed.insert(line.data(), line.size()));
-    if (i % 5 == 0) checkEditorDraw(ed, canvas, fb);
-  }
-  checkEditorDraw(ed, canvas, fb);
-  CHECK(ed.top() > 0);
-  // Half pages in the rendered layout: the start of the note is 0, typing to
-  // the end got well past it, and walking down from the start never goes back.
-  {
-    const int atEnd = ed.halfPage();
-    CHECK(atEnd >= 6);
-    ed.docStart();
-    checkEditorDraw(ed, canvas, fb);
-    CHECK(ed.halfPage() == 0 && ed.top() == 0);
-    int last = 0;
-    for (int i = 0; i < 400; ++i) {
-      const size_t at = ed.cursor();
-      ed.down();
-      checkEditorDraw(ed, canvas, fb);
-      CHECK(ed.halfPage() >= last && ed.halfPage() <= last + 1);
-      last = ed.halfPage();
-      if (ed.cursor() == at) break;
-    }
-    CHECK(last == atEnd);
-    // Page Up moves the view exactly half a page each time, headings on screen
-    // or not, until the start of the note is in view; then only the cursor moves.
-    for (int k = atEnd - 1; k >= 0; --k) {
-      ed.pageUp();
-      checkEditorDraw(ed, canvas, fb);
-      CHECK(ed.halfPage() == k);
-    }
-    CHECK(ed.top() == 0);
-    for (int i = 0; i < 6; ++i) {
-      ed.pageUp();
-      checkEditorDraw(ed, canvas, fb);
-    }
-    CHECK(ed.halfPage() == 0 && ed.cursor() < 20);
-    // Page Down the same, to the end.
-    for (int k = 1; k <= atEnd; ++k) {
-      ed.pageDown();
-      checkEditorDraw(ed, canvas, fb);
-      CHECK(ed.halfPage() == k);
-    }
-    for (int i = 0; i < 6; ++i) {
-      ed.pageDown();
-      checkEditorDraw(ed, canvas, fb);
-    }
-    CHECK(ed.halfPage() == atEnd && ed.cursor() >= buf.size() - 10);
-    ed.docEnd();
-  }
-  ed.docStart();
-  checkEditorDraw(ed, canvas, fb);
-  CHECK(ed.top() == 0);
-  ed.docEnd();
-  checkEditorDraw(ed, canvas, fb);
-  const size_t jumpTop = ed.top();
-  CHECK(jumpTop > 0 && jumpTop < buf.size());
-  for (int i = 0; i < 40; ++i) {
-    ed.pageUp();
-    checkEditorDraw(ed, canvas, fb);
-  }
-  CHECK(ed.cursor() < 40);
-  for (int i = 0; i < 40; ++i) {
-    ed.pageDown();
-    checkEditorDraw(ed, canvas, fb);
-  }
-  CHECK(ed.cursor() >= buf.size() - 10);
-
-  // Switching between the two layouts keeps the cursor and the text.
-  const size_t keep = ed.cursor();
-  ed.setLayout(&kFont_regular_28, 452, 20);
-  CHECK(!ed.live() && ed.cursor() == keep);
-  checkEditorDraw(ed, canvas, fb);
-  canvas.setOrientation(Orientation::Landscape);
-  ed.setLiveLayout(4, 772, 400);
-  CHECK(ed.live() && ed.cursor() == keep);
-  checkEditorDraw(ed, canvas, fb);
-  canvas.setOrientation(Orientation::Portrait);
-
-  // Speed: a keystroke and its redraw at the end of a full-size note, and in the
-  // worst case of one enormous paragraph.
-  for (int shape = 0; shape < 2; ++shape) {
-    std::string big;
-    while (big.size() < 47000) {
-      big += shape == 0 ? "Some **bold** words and *more* of them in a line that goes on for a while, as prose does.\n"
-                        : "word **b** ";
-      if (shape == 0 && big.size() % 7 == 0) big += "\n## Heading\n\n- item\n";
-    }
-    loadBuf(buf, big);
-    ed.setLiveLayout(0, 452, 740);
-    ed.reset(buf.size());
-    canvas.clear();
-    ed.draw(canvas, 14, 40);
-    const auto t0 = std::chrono::steady_clock::now();
-    const int keys = 20;
-    for (int k = 0; k < keys; ++k) {
-      CHECK(ed.insert("x", 1));
-      canvas.clear();
-      ed.draw(canvas, 14, 40);
-    }
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / keys;
-    if (std::getenv("XTYPE_TEST_TIMING")) std::printf("rendered editing, shape %d: %.2f ms per key\n", shape, ms);
-    if (ms > 60.0) {
-      std::printf("rendered editing is too slow: %.1f ms per key (shape %d)\n", ms, shape);
-      CHECK(false);
-    }
-  }
-}
-
 static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
   std::mt19937 rng(seed);
   TextBuffer buf;
@@ -1144,8 +669,10 @@ static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
         if (!validUtf8 && rng() % 5 == 0) {
           ins.push_back(static_cast<char>(rng() % 256 ? rng() % 256 : 0x80));
           if (ins.back() == '\0') ins.back() = '\xFF';
+          // Control characters cannot be typed, and some are formatting codes.
+          if (static_cast<unsigned char>(ins.back()) < 0x20) ins.back() = '~';
         } else {
-          ins += kMdPieces[rng() % kMdPieceCount];
+          ins += kSymbolPieces[rng() % kSymbolPieceCount];
         }
       }
       const bool fits = model.size() + ins.size() <= 3000;
@@ -1377,26 +904,16 @@ static void testCanvasAndUi() {
     }
     // The view marks and notices sit left of the battery level and never run into
     // the title, however little room is left; the two marks differ.
-    for (ui::ViewIcon icon : {ui::ViewIcon::None, ui::ViewIcon::Markdown, ui::ViewIcon::Rendered}) {
+    {
       for (const char* notices : {static_cast<const char*>(nullptr), "", "CAPS", "NOT SAVED   CAPS   No keyboard",
                                   "a notice far too long for the bar, longer than the whole width of the screen"}) {
-        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%", icon,
+        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%",
                           notices);
-        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%", icon,
+        ui::drawStatusBar(c, "A very long note title that cannot possibly fit in the bar at all, really", "100%",
                           notices, "1234 of 5678");
-        ui::drawStatusBar(c, "", "", icon, notices, "");
-        ui::drawStatusBar(c, nullptr, nullptr, icon, notices, "2 of 7");
+        ui::drawStatusBar(c, "", "", notices, "");
+        ui::drawStatusBar(c, nullptr, nullptr, notices, "2 of 7");
       }
-    }
-    {
-      std::vector<uint8_t> shots[3];
-      int k = 0;
-      for (ui::ViewIcon icon : {ui::ViewIcon::None, ui::ViewIcon::Markdown, ui::ViewIcon::Rendered}) {
-        c.clear();
-        ui::drawStatusBar(c, "u", "90%", icon);
-        shots[k++] = fb;
-      }
-      CHECK(shots[0] != shots[1] && shots[1] != shots[2] && shots[0] != shots[2]);
     }
     ui::drawHintBar(c, "Up/Down: move   OK: select   Back: cancel   and a lot more hint text than fits");
     {
@@ -1761,9 +1278,6 @@ static void testTouchKeyboard() {
     CHECK(ui::hitTestKeyboardToggle(c, c.width() - 20, 10));
     CHECK(!ui::hitTestKeyboardToggle(c, 20, 10));
     CHECK(!ui::hitTestKeyboardToggle(c, c.width() - 20, c.height() / 2));
-    CHECK(ui::hitTestViewToggle(c, c.width() - 120, 10));
-    CHECK(!ui::hitTestViewToggle(c, c.width() - 20, 10));
-    CHECK(!ui::hitTestViewToggle(c, 20, 10));
 
     ui::TouchKeyboard kb;
     CHECK(kb.height(c) > 180 && kb.height(c) < c.height() / 2 + 80);
@@ -1771,7 +1285,7 @@ static void testTouchKeyboard() {
 
     // Draws cleanly with kb toggle in status bar and across all 3 layers.
     c.clear();
-    ui::drawStatusBar(c, "Note", "90%", ui::ViewIcon::Markdown, nullptr, "Page 1", true, true);
+    ui::drawStatusBar(c, "Note", "90%", nullptr, "Page 1", true, true);
     kb.draw(c);
 
     // Out-of-bounds tap above keyboard returns None.
@@ -1779,7 +1293,7 @@ static void testTouchKeyboard() {
 
     // Verify all 95 printable ASCII characters (0x20..0x7E) plus all special actions are reachable.
     bool seenAscii[128] = {};
-    bool seenBs = false, seenEnter = false, seenTab = false, seenLeft = false, seenRight = false, seenHide = false;
+    bool seenBs = false, seenEnter = false, seenTab = false, seenLeft = false, seenRight = false;
     const ui::TouchKeyboard::Layer layers[] = {
         ui::TouchKeyboard::Layer::Letters,
         ui::TouchKeyboard::Layer::Numbers,
@@ -1809,8 +1323,6 @@ static void testTouchKeyboard() {
               seenLeft = true;
             } else if (res.action == ui::OskAction::Right) {
               seenRight = true;
-            } else if (res.action == ui::OskAction::Hide) {
-              seenHide = true;
             }
           }
         }
@@ -1820,7 +1332,7 @@ static void testTouchKeyboard() {
       if (!seenAscii[ch]) std::printf("Missing ASCII 0x%02X (%c) in orientation %d\n", ch, ch, o);
       CHECK(seenAscii[ch]);
     }
-    CHECK(seenBs && seenEnter && seenTab && seenLeft && seenRight && seenHide);
+    CHECK(seenBs && seenEnter && seenTab && seenLeft && seenRight);
   }
 
   // Interactive Shift & Caps state machine + layer toggle in Portrait.
@@ -1855,8 +1367,8 @@ static void testTouchKeyboard() {
   CHECK(kb.hitTest(c, 24, row0Y).ch == '[');
   CHECK(kb.hitTest(c, 30, row3Y).action == ui::OskAction::StateChanged);
   CHECK(kb.layer() == ui::TouchKeyboard::Layer::Letters);
-  // Tap Hide -> Hide
-  CHECK(kb.hitTest(c, c.width() - 24, row3Y).action == ui::OskAction::Hide);
+  // No key hides the keyboard (the top bar's button does): the bottom-right key is Enter.
+  CHECK(kb.hitTest(c, c.width() - 24, row3Y).action == ui::OskAction::Enter);
 
   // Touch menu row hit-testing and paging across all 4 orientations.
   ui::Menu menu;
@@ -1955,10 +1467,8 @@ static void testTouchKeyboard() {
   // Infographic MenuStat card sits above clickable rows, isn't hit-tested, and keeps 5 touch rows on 1 page.
   ui::Menu noteCardMenu;
   noteCardMenu.title = "Hello from X4 Pro";
-  noteCardMenu.addStat("Words", "17");
-  noteCardMenu.addStat("Synced words", "17");
-  noteCardMenu.addStat("Last saved", "11/29/26 1:42 PM");
-  noteCardMenu.addStat("Last synced", "11/29/26 1:31 PM");
+  noteCardMenu.addStat("Last saved", "17 words", "Nov 29, 1:42 PM");
+  noteCardMenu.addStat("Last synced", "17 words", "Nov 29, 1:31 PM");
   noteCardMenu.add("Save / Sync");
   noteCardMenu.add("Rename", {}, false, {}, true);
   noteCardMenu.add("On-screen keyboard", "Shown");
@@ -1971,8 +1481,1049 @@ static void testTouchKeyboard() {
   const ui::MenuLayout ncl = noteCardMenu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
   CHECK(ncl.pages == 1);
   CHECK(ncl.rows.size() == 5);
-  CHECK(ncl.rows[0].y > ncl.titleY + ncl.titleH + 100);
+  CHECK(ncl.rows[0].y > ncl.titleY + ncl.titleH + 70);
   CHECK(ncl.hitTestRow(ncl.area.x + 20, ncl.rows[0].y - 10) == -1);
+}
+
+static size_t countBlack(const std::vector<uint8_t>& fb) {
+  size_t black = 0;
+  for (uint8_t b : fb) {
+    uint8_t inv = static_cast<uint8_t>(~b);
+    while (inv) {
+      inv &= static_cast<uint8_t>(inv - 1);
+      ++black;
+    }
+  }
+  return black;
+}
+
+static void testEditorSelection() {
+  for (bool live : {false, true}) {
+    TextBuffer b;
+    CHECK(b.allocate(4096));
+    const char* sample = "Hello **world** today\nSecond paragraph line one and line two";
+    CHECK(b.insert(0, sample, std::strlen(sample)));
+
+    Editor ed(b);
+    const Font& f = face(Face::Regular, 2);
+    if (live) {
+      ed.setLiveLayout(2, 432, 600);
+    } else {
+      ed.setLayout(&f, 432, 20);
+    }
+    ed.reset(0);
+    CHECK(!ed.hasSelection());
+
+    // Double-tap selects whole word ("today" is at the end of paragraph 1).
+    const int xToday = live ? (f.textWidth("Hello ") + face(Face::Bold, 2).textWidth("world") + f.textWidth(" tod"))
+                            : f.textWidth("Hello **world** tod");
+    CHECK(ed.selectWordAt(xToday, 4));
+    CHECK(ed.hasSelection());
+    const std::string picked = contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart());
+    CHECK(picked == "today");
+
+    // Highlighted canvas has significantly more inverted black pixels than unhighlighted.
+    std::vector<uint8_t> fbSel(Canvas::kBufferBytes, 0xFF);
+    std::vector<uint8_t> fbPlain(Canvas::kBufferBytes, 0xFF);
+    Canvas cSel(fbSel.data());
+    Canvas cPlain(fbPlain.data());
+    cSel.setOrientation(Orientation::Portrait);
+    cPlain.setOrientation(Orientation::Portrait);
+    cSel.clear();
+    ed.draw(cSel, 24, 40);
+    CHECK(ed.tap(2, 4));  // single tap clears highlight and puts cursor at start
+    CHECK(!ed.hasSelection());
+    CHECK(ed.cursor() == 0);
+    cPlain.clear();
+    ed.draw(cPlain, 24, 40);
+    CHECK(countBlack(fbSel) > countBlack(fbPlain) + 100);
+
+    // Triple-tap highlights the whole paragraph.
+    CHECK(ed.selectParagraphAt(20, 4));
+    CHECK(contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart()) == "Hello **world** today");
+    // Left collapses to start, Right collapses to end.
+    ed.left();
+    CHECK(!ed.hasSelection());
+    CHECK(ed.cursor() == 0);
+    CHECK(ed.selectParagraphAt(20, 4));
+    ed.right();
+    CHECK(!ed.hasSelection());
+    CHECK(ed.cursor() == std::strlen("Hello **world** today"));
+
+    // Hold-select + forward and backward drag (note: in live mode, cursor moves down first so paragraph 1 is unrevealed).
+    if (live) ed.down();
+    const int xHoldToday = live ? (f.textWidth("Hello ") + face(Face::Bold, 2).textWidth("world") + f.textWidth(" tod"))
+                                : f.textWidth("Hello **world** tod");
+    CHECK(ed.beginHoldSelect(xHoldToday, 4));
+    CHECK(contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart()) == "today");
+    const int line2Y = ed.lineAdvance() + 4;
+    CHECK(ed.updateHoldSelect(f.textWidth("Second"), line2Y));
+    CHECK(contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart()) == "today\nSecond");
+    CHECK(ed.updateHoldSelect(f.textWidth(live ? "Hel" : "Hello **wor"), 4));
+    CHECK(ed.selStart() < ed.selEnd());
+
+    // Quadruple-tap / selectAll highlights entire note and preserves view on multi-page doc.
+    CHECK(ed.selectAll());
+    CHECK(ed.selStart() == 0);
+    CHECK(ed.selEnd() == b.size());
+
+    // Double-tap-and-drag flow: tap -> beginHoldSelect highlights word -> updateHoldSelect extends forward & back;
+    // chaining tap -> beginHoldSelect -> selectParagraphAt -> selectAll (1x -> 2x touch-down -> 3x -> 4x).
+    ed.tap(xHoldToday, 4);
+    CHECK(!ed.hasSelection());
+    CHECK(ed.beginHoldSelect(xToday, 4));
+    CHECK(contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart()) == "today");
+    CHECK(ed.updateHoldSelect(f.textWidth("Second par"), line2Y));
+    CHECK(ed.selStart() < ed.selEnd());
+    CHECK(ed.updateHoldSelect(f.textWidth(live ? "Hel" : "Hello **wor"), 4));
+    CHECK(ed.selStart() < ed.selEnd());
+    ed.tap(xToday, 4);
+    CHECK(!ed.hasSelection());
+    CHECK(ed.beginHoldSelect(xToday, 4));
+    CHECK(ed.selectParagraphAt(xToday, 4));
+    CHECK(contents(b).substr(ed.selStart(), ed.selEnd() - ed.selStart()) == "Hello **world** today");
+    CHECK(ed.selectAll());
+    CHECK(ed.selStart() == 0);
+    CHECK(ed.selEnd() == b.size());
+
+    // Editing replaces/deletes active selection.
+    CHECK(ed.insert("Fresh", 5));
+    CHECK(!ed.hasSelection());
+    CHECK(contents(b) == "Fresh");
+    CHECK(ed.selectWordAt(10, 4));
+    CHECK(ed.backspace());
+    CHECK(contents(b).empty());
+    CHECK(!ed.hasSelection());
+  }
+
+  // Multi-page selectAll keeps top() anchored cleanly.
+  TextBuffer longBuf;
+  CHECK(longBuf.allocate(8192));
+  for (int i = 0; i < 40; ++i) {
+    CHECK(longBuf.insert(longBuf.size(), "Line of text\n", 13));
+  }
+  Editor longEd(longBuf);
+  const Font& f = face(Face::Regular, 2);
+  longEd.setLayout(&f, 400, 10);
+  longEd.reset(0);
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  longEd.draw(c, 0, 0);
+  const size_t topBefore = longEd.top();
+  CHECK(longEd.selectAll());
+  longEd.draw(c, 0, 0);
+  CHECK(longEd.top() == topBefore);
+}
+
+static void testBacklightPanel() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  for (Orientation o : {Orientation::Portrait, Orientation::Landscape}) {
+    c.setOrientation(o);
+    c.clear();
+    const ui::BacklightLayout bl = ui::drawBacklightPanel(c, true, 60, 40, true);
+    CHECK(bl.panelW > 200);
+    CHECK(bl.panelY + bl.panelH < c.height());
+    CHECK(bl.hitTest(bl.toggleX + bl.toggleW / 2, bl.toggleY + bl.toggleH / 2).action == ui::BacklightAction::Toggle);
+    const ui::BacklightHit bm = bl.hitTest(bl.briMinusX + bl.btnW / 2, bl.briRowY + bl.briRowH / 2);
+    CHECK(bm.action == ui::BacklightAction::BrightnessDelta && bm.value == -10);
+    const ui::BacklightHit bp = bl.hitTest(bl.briPlusX + bl.btnW / 2, bl.briRowY + bl.briRowH / 2);
+    CHECK(bp.action == ui::BacklightAction::BrightnessDelta && bp.value == 10);
+    const ui::BacklightHit bs = bl.hitTest(bl.briBarX + bl.briBarW / 2, bl.briRowY + bl.briRowH / 2);
+    CHECK(bs.action == ui::BacklightAction::BrightnessSet && bs.value == 50);
+    const ui::BacklightHit wm = bl.hitTest(bl.warmMinusX + bl.btnW / 2, bl.warmRowY + bl.warmRowH / 2);
+    CHECK(wm.action == ui::BacklightAction::WarmthDelta && wm.value == -10);
+    const ui::BacklightHit wp = bl.hitTest(bl.warmPlusX + bl.btnW / 2, bl.warmRowY + bl.warmRowH / 2);
+    CHECK(wp.action == ui::BacklightAction::WarmthDelta && wp.value == 10);
+    const ui::BacklightHit ws = bl.hitTest(bl.warmBarX + bl.warmBarW, bl.warmRowY + bl.warmRowH / 2);
+    CHECK(ws.action == ui::BacklightAction::WarmthSet && ws.value == 100);
+    CHECK(bl.hitTest(bl.panelX + 20, bl.panelY + bl.panelH + 20).action == ui::BacklightAction::Close);
+    CHECK(bl.sliderAt(bl.briBarX + bl.briBarW / 2, bl.briRowY + bl.briRowH / 2) == ui::BacklightAction::BrightnessSet);
+    CHECK(bl.sliderAt(bl.warmBarX + bl.warmBarW / 2, bl.warmRowY + bl.warmRowH / 2) == ui::BacklightAction::WarmthSet);
+    CHECK(bl.sliderAt(bl.briMinusX + bl.btnW / 2, bl.briRowY + bl.briRowH / 2) == ui::BacklightAction::None);
+    CHECK(bl.sliderAt(bl.briPlusX + bl.btnW / 2, bl.briRowY + bl.briRowH / 2) == ui::BacklightAction::None);
+    CHECK(bl.sliderAt(bl.toggleX + bl.toggleW / 2, bl.toggleY + bl.toggleH / 2) == ui::BacklightAction::None);
+    CHECK(bl.sliderAt(bl.panelX + 20, bl.panelY + bl.panelH + 20) == ui::BacklightAction::None);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, bl.briBarX, 1) == 0);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, bl.briBarX - 20, 1) == 0);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, bl.briBarX + bl.briBarW, 1) == 100);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, bl.briBarX + bl.briBarW + 20, 1) == 100);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, bl.briBarX + bl.briBarW / 2, 1) == 50);
+    const int fineX = bl.briBarX + (bl.briBarW * 37) / 100;
+    const int fineVal = bl.sliderValue(ui::BacklightAction::BrightnessSet, fineX, 1);
+    CHECK(fineVal >= 36 && fineVal <= 38);
+    CHECK(bl.sliderValue(ui::BacklightAction::BrightnessSet, fineX, 5) % 5 == 0);
+    CHECK(bl.sliderValue(ui::BacklightAction::WarmthSet, bl.warmBarX + bl.warmBarW / 4, 1) >= 24);
+  }
+  c.setOrientation(Orientation::Landscape);
+  c.clear();
+  const ui::BacklightLayout offBl = ui::drawBacklightPanel(c, false, 0, 95, true);
+  auto isWhite = [&](int x, int y) {
+    return (fb[static_cast<size_t>(y) * Canvas::kPanelStride + x / 8] & (0x80 >> (x & 7))) != 0;
+  };
+  CHECK(isWhite(offBl.toggleX, offBl.toggleY));
+  CHECK(isWhite(offBl.toggleX + 2, offBl.toggleY + 2));
+  CHECK(isWhite(offBl.toggleX + offBl.toggleW - 1, offBl.toggleY));
+  CHECK(isWhite(offBl.toggleX + offBl.toggleW - 3, offBl.toggleY + 2));
+  CHECK(isWhite(offBl.toggleX, offBl.toggleY + offBl.toggleH - 1));
+  CHECK(isWhite(offBl.toggleX + 2, offBl.toggleY + offBl.toggleH - 3));
+  CHECK(isWhite(offBl.toggleX + offBl.toggleW - 1, offBl.toggleY + offBl.toggleH - 1));
+  CHECK(isWhite(offBl.toggleX + offBl.toggleW - 3, offBl.toggleY + offBl.toggleH - 3));
+  CHECK(!isWhite(offBl.toggleX + offBl.toggleW / 2, offBl.toggleY));
+  CHECK(isWhite(offBl.toggleX + offBl.toggleW - 10, offBl.toggleY + offBl.toggleH / 2));
+}
+
+static void testHomeScreen() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::HomeState st;
+  st.recent = {
+      {"Morning Pages", "312 words \xC2\xB7 saved 11/29/26 8:14 AM \xC2\xB7 synced 11/29/26 8:15 AM"},
+      {"Ideas", "42 words \xC2\xB7 saved 11/28/26 6:00 PM \xC2\xB7 not synced"},
+      {"Shopping List", "18 words \xC2\xB7 not synced"},
+  };
+  st.showOtherApp = true;
+  for (Orientation o : {Orientation::Landscape, Orientation::Portrait}) {
+    c.setOrientation(o);
+    for (bool hasBl : {true, false}) {
+      st.hasBacklight = hasBl;
+      const bool reserveBar = !hasBl;
+      for (int cs = 0; cs < 3; ++cs) {
+        st.keyboard = static_cast<ui::ConnState>(cs);
+        st.wifi = cs == 2 ? ui::ConnState::Connected : ui::ConnState::Disconnected;
+        st.backlightOn = cs == 2;
+        st.selected = cs;
+        st.showFocus = !reserveBar && cs == 1;
+        c.clear();
+        const ui::HomeLayout hl = ui::drawHomeScreen(c, st, reserveBar);
+        const size_t expectedBtns = hasBl ? 7u : 6u;
+        CHECK(hl.targets.size() >= expectedBtns + 2);
+        bool sawBacklight = false;
+        bool sawOtherApp = false;
+        int recentCount = 0;
+        for (size_t i = 0; i < hl.targets.size(); ++i) {
+          const ui::HomeTarget& t = hl.targets[i];
+          CHECK(t.w > 0 && t.h > 0);
+          CHECK(t.x >= 0 && t.y >= 0 && t.x + t.w <= c.width() && t.y + t.h <= c.height());
+          CHECK(hl.hitTest(t.x + t.w / 2, t.y + t.h / 2) == static_cast<int>(i));
+          if (t.action == ui::HomeAction::Backlight) sawBacklight = true;
+          if (t.action == ui::HomeAction::OtherApp) sawOtherApp = true;
+          if (t.action == ui::HomeAction::RecentNote) {
+            ++recentCount;
+            if (o == Orientation::Portrait) {
+              const int px = t.y;
+              const int py = Canvas::kPanelH - 1 - t.x;
+              const size_t idx = static_cast<size_t>(py) * Canvas::kPanelStride + static_cast<size_t>(px) / 8;
+              const uint8_t mask = static_cast<uint8_t>(0x80u >> (px & 7));
+              CHECK((fb[idx] & mask) != 0);  // rounded card corner stays white
+            }
+          }
+        }
+        CHECK(recentCount >= 2);
+        if (o == Orientation::Portrait) CHECK(recentCount == 3);
+        CHECK(sawBacklight == hasBl);
+        CHECK(sawOtherApp);
+        // Toolbar buttons must not overlap each other.
+        for (size_t a = 0; a < expectedBtns; ++a) {
+          for (size_t b = a + 1; b < expectedBtns; ++b) {
+            const ui::HomeTarget& ta = hl.targets[a];
+            const ui::HomeTarget& tb = hl.targets[b];
+            const bool overlap = ta.x < tb.x + tb.w && ta.x + ta.w > tb.x && ta.y < tb.y + tb.h && ta.y + ta.h > tb.y;
+            CHECK(!overlap);
+          }
+        }
+      }
+    }
+  }
+}
+
+static void testNoteSettingsScreen() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::NoteSettingsState st;
+  st.title = "Morning Pages";
+  st.savedWords = "312 words";
+  st.savedWhen = "Nov 29, 6:26 PM";
+  st.syncedWords = "312 words";
+  st.syncedWhen = "Nov 29, 6:25 PM";
+  st.note = "When you're viewing a note, a short press opens note settings.";
+  for (Orientation o : {Orientation::Landscape, Orientation::Portrait}) {
+    c.setOrientation(o);
+    for (bool reserveBar : {false, true}) {
+      for (bool hasBl : {false, true}) {
+        st.hasBacklight = hasBl;
+        st.backlightOn = hasBl;
+        const size_t expected = hasBl ? 5u : 4u;
+        const int maxSel = hasBl ? 5 : 4;
+        for (int sel = 0; sel < maxSel; ++sel) {
+          st.selected = sel;
+          st.showFocus = reserveBar || sel == 1;
+          c.clear();
+          const ui::NoteSettingsLayout nl = ui::drawNoteSettingsScreen(c, st, reserveBar);
+          CHECK(nl.targets.size() == expected);
+          for (size_t i = 0; i < nl.targets.size(); ++i) {
+            const ui::NoteSettingsTarget& t = nl.targets[i];
+            CHECK(t.w > 0 && t.h > 0);
+            CHECK(t.x >= 0 && t.y >= 0 && t.x + t.w <= c.width() && t.y + t.h <= c.height());
+            CHECK(nl.hitTest(t.x + t.w / 2, t.y + t.h / 2) == static_cast<int>(i));
+          }
+          CHECK(nl.targets[0].action == ui::NoteSettingsAction::Sync);
+          CHECK(nl.targets[1].action == ui::NoteSettingsAction::Rename);
+          CHECK(nl.targets[2].action == ui::NoteSettingsAction::Home);
+          CHECK(nl.targets[3].action == ui::NoteSettingsAction::Back);
+          CHECK(nl.targets[0].y == nl.targets[3].y);
+          CHECK(nl.targets[0].x > nl.targets[3].x);
+          if (hasBl) {
+            CHECK(nl.targets[4].action == ui::NoteSettingsAction::Backlight);
+            CHECK(nl.targets[4].y == nl.targets[3].y);
+            CHECK(nl.targets[4].x > nl.targets[3].x);
+            CHECK(nl.targets[4].x + nl.targets[4].w < nl.targets[0].x);
+          }
+          for (size_t a = 0; a < nl.targets.size(); ++a) {
+            for (size_t b = a + 1; b < nl.targets.size(); ++b) {
+              const ui::NoteSettingsTarget& ta = nl.targets[a];
+              const ui::NoteSettingsTarget& tb = nl.targets[b];
+              const bool overlap =
+                  ta.x < tb.x + tb.w && ta.x + ta.w > tb.x && ta.y < tb.y + tb.h && ta.y + ta.h > tb.y;
+              CHECK(!overlap);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+static void testSettingsScreen() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::SettingsState st;
+  st.fontFamily = 1;
+  st.fontSize = 3;
+  st.orientation = 1;
+  st.timezoneShort = "Pacific";
+  for (Orientation o : {Orientation::Landscape, Orientation::Portrait}) {
+    c.setOrientation(o);
+    for (bool reserveBar : {false, true}) {
+      for (int row = 0; row < 5; ++row) {
+        st.focusedRow = row;
+        st.showFocus = reserveBar || row == 2;
+        c.clear();
+        const ui::SettingsLayout sl = ui::drawSettingsScreen(c, st, reserveBar);
+        // Back (1) + Font (2) + Size (5) + Orientation (4) + Timezone (1) = 13 targets
+        CHECK(sl.targets.size() == 13u);
+        for (size_t i = 0; i < sl.targets.size(); ++i) {
+          const ui::SettingsTarget& t = sl.targets[i];
+          CHECK(t.w > 0 && t.h == 44);
+          CHECK(t.x >= 0 && t.y >= 0 && t.x + t.w <= c.width() && t.y + t.h <= c.height());
+          CHECK(sl.hitTest(t.x + t.w / 2, t.y + t.h / 2) == static_cast<int>(i));
+        }
+        CHECK(sl.targets[0].action == ui::SettingsAction::Back);
+        auto findFirst = [&](ui::SettingsAction a) -> ui::SettingsTarget {
+          for (const auto& t : sl.targets) {
+            if (t.action == a) return t;
+          }
+          return {};
+        };
+        auto findLast = [&](ui::SettingsAction a) -> ui::SettingsTarget {
+          ui::SettingsTarget res;
+          for (const auto& t : sl.targets) {
+            if (t.action == a) res = t;
+          }
+          return res;
+        };
+        const auto fontT = findFirst(ui::SettingsAction::FontFamily);
+        const auto sizeT = findFirst(ui::SettingsAction::FontSize);
+        const auto orientFirst = findFirst(ui::SettingsAction::Orientation);
+        const auto orientLast = findLast(ui::SettingsAction::Orientation);
+        const auto tzT = findFirst(ui::SettingsAction::Timezone);
+        CHECK(tzT.x == fontT.x);
+        CHECK(tzT.x == orientFirst.x);
+        CHECK(tzT.x + tzT.w == orientLast.x + orientLast.w);
+        CHECK(sizeT.y - fontT.y == orientFirst.y - sizeT.y);
+        CHECK(tzT.y - orientFirst.y == sizeT.y - fontT.y);
+        for (size_t a = 0; a < sl.targets.size(); ++a) {
+          for (size_t b = a + 1; b < sl.targets.size(); ++b) {
+            const ui::SettingsTarget& ta = sl.targets[a];
+            const ui::SettingsTarget& tb = sl.targets[b];
+            const bool overlap = ta.x < tb.x + tb.w && ta.x + ta.w > tb.x && ta.y < tb.y + tb.h && ta.y + ta.h > tb.y;
+            CHECK(!overlap);
+          }
+        }
+      }
+    }
+  }
+}
+
+static void testSelectionMenu() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::TouchKeyboard osk;
+  for (Orientation o : {Orientation::Portrait, Orientation::Landscape, Orientation::PortraitFlipped,
+                        Orientation::LandscapeFlipped}) {
+    c.setOrientation(o);
+    for (int bottomY : {c.height(), osk.top(c)}) {
+      // 1. Touch screen, selection active, empty clipboard -> 9 buttons ending with Copy, Cut, Delete.
+      ui::SelectionMenuState st;
+      st.hasSelection = true;
+      st.hasClipboard = false;
+      st.bold = true;
+      st.headingLevel = 2;
+      c.clear();
+      const ui::SelectionMenuLayout cutLay = ui::drawSelectionMenu(c, st, bottomY);
+      CHECK(cutLay.targets.size() == 9u);
+      CHECK(cutLay.targets[0].action == ui::SelectionAction::Bold);
+      CHECK(cutLay.targets[1].action == ui::SelectionAction::Italic);
+      CHECK(cutLay.targets[2].action == ui::SelectionAction::Underline);
+      CHECK(cutLay.targets[3].action == ui::SelectionAction::Heading1);
+      CHECK(cutLay.targets[4].action == ui::SelectionAction::Heading2);
+      CHECK(cutLay.targets[5].action == ui::SelectionAction::Heading3);
+      CHECK(cutLay.targets[6].action == ui::SelectionAction::Copy);
+      CHECK(cutLay.targets[7].action == ui::SelectionAction::Cut);
+      CHECK(cutLay.targets[8].action == ui::SelectionAction::Delete);
+      CHECK(cutLay.barH == ui::selectionBarHeight(c, false) && cutLay.barY == bottomY - cutLay.barH);
+      CHECK(cutLay.contains(cutLay.barX + cutLay.barW / 2, cutLay.barY + cutLay.barH / 2));
+      CHECK(!cutLay.contains(cutLay.barX + cutLay.barW / 2, cutLay.barY - 2));
+      for (size_t i = 0; i < cutLay.targets.size(); ++i) {
+        const auto& t = cutLay.targets[i];
+        CHECK(t.x >= 0 && t.y >= cutLay.barY && t.x + t.w <= c.width() && t.y + t.h <= bottomY);
+        CHECK(cutLay.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+        for (size_t j = i + 1; j < cutLay.targets.size(); ++j) {
+          const auto& u = cutLay.targets[j];
+          CHECK(!(t.x < u.x + u.w && t.x + t.w > u.x && t.y < u.y + u.h && t.y + t.h > u.y));
+        }
+      }
+
+      // 2. Selection active, non-empty clipboard -> Paste takes Delete's place; Copy and Cut stay.
+      st.hasClipboard = true;
+      const ui::SelectionMenuLayout pasteSelLay = ui::drawSelectionMenu(c, st, bottomY);
+      CHECK(pasteSelLay.targets.size() == 9u);
+      CHECK(pasteSelLay.targets[6].action == ui::SelectionAction::Copy);
+      CHECK(pasteSelLay.targets[7].action == ui::SelectionAction::Cut);
+      CHECK(pasteSelLay.targets[8].action == ui::SelectionAction::Paste);
+
+      // 3. No touch screen: the key commands as text, nothing to tap, and room left above for the note.
+      ui::SelectionMenuState helpSt;
+      helpSt.hasSelection = true;
+      helpSt.helpOnly = true;
+      c.clear();
+      const ui::SelectionMenuLayout helpLay = ui::drawSelectionMenu(c, helpSt, c.height());
+      CHECK(helpLay.targets.empty());
+      CHECK(helpLay.barH == ui::selectionBarHeight(c, true));
+      CHECK(helpLay.barH >= 40 && helpLay.barH < c.height() / 3);
+      CHECK(helpLay.barY == c.height() - helpLay.barH && helpLay.barW == c.width());
+
+      // 4. No selection, clipboard present -> 2-part pill (Paste | DismissClipboard).
+      ui::SelectionMenuState floatSt;
+      floatSt.hasSelection = false;
+      floatSt.hasClipboard = true;
+      const ui::SelectionMenuLayout floatLay = ui::drawSelectionMenu(c, floatSt, bottomY);
+      CHECK(floatLay.targets.size() == 2u);
+      CHECK(floatLay.targets[0].action == ui::SelectionAction::Paste);
+      CHECK(floatLay.targets[1].action == ui::SelectionAction::DismissClipboard);
+      CHECK(floatLay.targets[0].y == floatLay.targets[1].y);
+      CHECK(floatLay.targets[0].x + floatLay.targets[0].w == floatLay.targets[1].x);
+      CHECK(floatLay.targets[0].h == 44 && floatLay.targets[1].h == 44);
+      CHECK(floatLay.barX >= 0 && floatLay.barX + floatLay.barW <= c.width() && floatLay.barY >= 0 &&
+            floatLay.barY + floatLay.barH <= bottomY);
+      for (const auto& t : floatLay.targets) {
+        CHECK(floatLay.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+      }
+
+      // 5. Empty state -> hidden.
+      const ui::SelectionMenuLayout emptyLay = ui::drawSelectionMenu(c, ui::SelectionMenuState{}, bottomY);
+      CHECK(emptyLay.targets.empty());
+      CHECK(!emptyLay.contains(10, bottomY - 10));
+    }
+  }
+}
+
+static void testTextEntryActions() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::TextField field;
+  field.text = "Untitled 1";
+  for (Orientation o : {Orientation::Portrait, Orientation::Landscape}) {
+    c.setOrientation(o);
+    for (bool kbActive : {false, true}) {
+      c.clear();
+      const ui::TextEntryLayout tel =
+          ui::drawTextEntry(c, nullptr, "Type a name and press Enter.", field, nullptr, /*reserveButtonBar=*/false);
+      const ui::TextEntryActionsLayout al =
+          ui::drawTextEntryActions(c, tel.actionsY + 4, "Create", kbActive, /*reserveButtonBar=*/false);
+      CHECK(al.targets.size() == 3u);
+      CHECK(al.targets[0].action == ui::TextEntryAction::Cancel);
+      CHECK(al.targets[1].action == ui::TextEntryAction::Confirm);
+      CHECK(al.targets[2].action == ui::TextEntryAction::Keyboard);
+      CHECK(al.targets[0].x == tel.boxX);
+      CHECK(al.targets[2].x + al.targets[2].w + 4 == tel.boxX + tel.boxW);
+      CHECK(al.targets[2].w == al.targets[2].h);
+      for (size_t i = 0; i < al.targets.size(); ++i) {
+        const auto& t = al.targets[i];
+        CHECK(al.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+        for (size_t j = i + 1; j < al.targets.size(); ++j) {
+          const auto& u = al.targets[j];
+          CHECK(!(t.x < u.x + u.w && t.x + t.w > u.x && t.y < u.y + u.h && t.y + t.h > u.y));
+        }
+      }
+    }
+  }
+}
+
+static void testNoteTopBarAndPageNav() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+
+  for (int o = 0; o < kOrientationCount; ++o) {
+    c.setOrientation(static_cast<Orientation>(o));
+    CHECK(ui::noteTextArea(c, true).y > ui::noteTextArea(c, false).y);
+
+    for (bool kb : {false, true}) {
+      {
+        c.clear();
+        const ui::NoteBarLayout bar = ui::drawNoteTopBar(c, "My long sample note title", "1.5", kb);
+        CHECK(bar.targets.size() == 3u);
+        // Right-to-left order: PageDown (>), PageUp (<), Keyboard.
+        CHECK(bar.targets[0].action == ui::NoteBarAction::PageDown);
+        CHECK(bar.targets[1].action == ui::NoteBarAction::PageUp);
+        CHECK(bar.targets[2].action == ui::NoteBarAction::Keyboard);
+        CHECK(bar.targets[0].x > bar.targets[1].x);
+        CHECK(bar.targets[1].x > bar.targets[2].x);
+        for (size_t i = 0; i < bar.targets.size(); ++i) {
+          const auto& t = bar.targets[i];
+          CHECK(bar.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+          for (size_t j = i + 1; j < bar.targets.size(); ++j) {
+            const auto& u = bar.targets[j];
+            CHECK(!(t.x < u.x + u.w && t.x + t.w > u.x && t.y < u.y + u.h && t.y + t.h > u.y));
+          }
+        }
+      }
+    }
+
+    // No keyboard connected: a pill that leads to the keyboard page, clear of the other buttons.
+    c.clear();
+    const ui::NoteBarLayout nokb =
+        ui::drawNoteTopBar(c, "My long sample note title", "12.5", false, "CAPS", true);
+    CHECK(nokb.targets.size() == 4u);
+    CHECK(nokb.targets[3].action == ui::NoteBarAction::KeyboardSetup);
+    for (size_t i = 0; i < nokb.targets.size(); ++i) {
+      const auto& t = nokb.targets[i];
+      CHECK(t.x >= 0 && t.x + t.w <= c.width());
+      CHECK(nokb.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+      for (size_t j = i + 1; j < nokb.targets.size(); ++j) {
+        const auto& u = nokb.targets[j];
+        CHECK(!(t.x < u.x + u.w && t.x + t.w > u.x && t.y < u.y + u.h && t.y + t.h > u.y));
+      }
+    }
+
+    c.clear();
+    const ui::PageNavLayout nav = ui::drawPageNav(c, c.width() - ui::kMargin, 40, 0, 5);
+    CHECK(nav.prevW > 0 && nav.nextW > 0);
+    CHECK(nav.nextX > nav.prevX + nav.prevW);
+    CHECK(nav.hitTest(nav.prevX + nav.prevW / 2, nav.prevY + nav.prevH / 2) == -1);
+    CHECK(nav.hitTest(nav.nextX + nav.nextW / 2, nav.nextY + nav.nextH / 2) == 1);
+    CHECK(nav.hitTest(nav.prevX + nav.prevW + 10, nav.prevY + nav.prevH / 2) == 0);
+  }
+
+  // Multi-page Menu populates pageNav in touch mode.
+  c.setOrientation(Orientation::Portrait);
+  ui::Menu menu;
+  menu.title = "Time zone";
+  for (int i = 0; i < 20; ++i) menu.add("Zone " + std::to_string(i));
+  c.clear();
+  const ui::MenuLayout ml = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  CHECK(ml.pages > 1);
+  CHECK(ml.pageNav.hitTest(ml.pageNav.nextX + ml.pageNav.nextW / 2, ml.pageNav.nextY + ml.pageNav.nextH / 2) == 1);
+  CHECK(ml.pageNav.hitTest(ml.pageNav.prevX + ml.pageNav.prevW / 2, ml.pageNav.prevY + ml.pageNav.prevH / 2) == -1);
+
+  auto isWhitePortrait = [&](int lx, int ly) {
+    const int px = ly;
+    const int py = Canvas::kPanelH - 1 - lx;
+    const size_t idx = static_cast<size_t>(py) * Canvas::kPanelStride + static_cast<size_t>(px) / 8;
+    const uint8_t mask = static_cast<uint8_t>(0x80u >> (px & 7));
+    return (fb[idx] & mask) != 0;
+  };
+
+  // Backlight panel outer corner is rounded (panelX, panelY remains white / 1).
+  c.clear();
+  const ui::BacklightLayout bl = ui::drawBacklightPanel(c, true, 60, 40, true);
+  CHECK(bl.panelW > 200);
+  CHECK(isWhitePortrait(bl.panelX, bl.panelY));
+
+  // All notes page renders rounded note cards with metadata, paginates, and hit-tests cleanly.
+  ui::Menu allNotes;
+  allNotes.title = "All notes";
+  for (int i = 0; i < 12; ++i) {
+    allNotes.add("Note " + std::to_string(i), {}, true,
+                 "42 words \xC2\xB7 saved 11/29/26 8:14 PM \xC2\xB7 not synced");
+  }
+  c.setOrientation(Orientation::Portrait);
+  c.clear();
+  const ui::MenuLayout anLay = allNotes.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  CHECK(anLay.pages > 1);
+  CHECK(anLay.rows.size() >= 4u);
+  CHECK(anLay.pageNav.hitTest(anLay.pageNav.nextX + anLay.pageNav.nextW / 2,
+                              anLay.pageNav.nextY + anLay.pageNav.nextH / 2) == 1);
+  for (const ui::MenuRowHit& r : anLay.rows) {
+    CHECK(r.h >= 56);
+    CHECK(anLay.hitTestRow(anLay.area.x + 40, r.y + r.h / 2) == r.index);
+    CHECK(isWhitePortrait(anLay.area.x, r.y));  // rounded card corner remains white
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting: the codes of RichText.h, applied by the editor's commands.
+
+static std::string S(uint8_t bits) { return std::string(1, rt::styleCode(bits)); }
+static std::string K(rt::Kind k) { return std::string(1, rt::kindCode(k)); }
+static const uint8_t kB = rt::kBold, kI = rt::kItalic, kU = rt::kUnderline;
+
+static std::string visible(const std::string& s) {
+  std::string out;
+  for (char c : s) {
+    if (!rt::isCode(c)) out.push_back(c);
+  }
+  return out;
+}
+
+// The caret rests right after a character, ahead of any codes, or after the
+// codes a paragraph starts with; and a kind code is only ever a paragraph's first byte.
+static void checkFormatInvariants(const Editor& ed, const TextBuffer& b) {
+  const std::string s = contents(b);
+  const size_t pos = ed.cursor();
+  CHECK(pos <= s.size());
+  if (!ed.hasSelection()) {
+    size_t back = pos;
+    while (back > 0 && rt::isCode(s[back - 1])) --back;
+    const bool atParaStart = back == 0 || s[back - 1] == '\n';
+    if (back < pos) CHECK(atParaStart);                            // codes behind it only at a paragraph's start
+    if (atParaStart && pos < s.size()) CHECK(!rt::isCode(s[pos]));  // and then none ahead of it
+  }
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (rt::isKindCode(s[i])) CHECK(i == 0 || s[i - 1] == '\n');
+  }
+}
+
+static void setText(TextBuffer& b, Editor& ed, const std::string& s, size_t cursor) {
+  b.clear();
+  CHECK(b.insert(0, s.data(), s.size()));
+  ed.reset(cursor);
+}
+
+static void testFormatting() {
+  TextBuffer b;
+  CHECK(b.allocate(1024));
+  Editor ed(b);
+  ed.setLiveLayout(2, 420, 300);
+  ed.reset(0);
+  auto typeStr = [&](const char* s) {
+    for (const char* p = s; *p; ++p) CHECK(ed.type(p, 1));
+  };
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas canvas(fb.data());
+
+  // What is typed is shown as typed: nothing typed turns into formatting.
+  typeStr("# *x* **y** - 1. <u>z</u>");
+  CHECK(contents(b) == "# *x* **y** - 1. <u>z</u>");
+  CHECK(!ed.typingFormat().bold && !ed.typingFormat().italic && !ed.typingFormat().underline);
+  {
+    rt::Parser p(b);
+    CHECK(p.parseBlock(0).kind == rt::Kind::Para);
+  }
+
+  // A style chosen before typing writes nothing until a character is typed.
+  setText(b, ed, "", 0);
+  typeStr("a ");
+  CHECK(ed.toggleStyle(kB));
+  CHECK(ed.toggleStyle(kU));
+  CHECK(!ed.toggleStyle(8));
+  CHECK(contents(b) == "a ");
+  CHECK(ed.typingFormat().bold && ed.typingFormat().underline && !ed.typingFormat().italic);
+  typeStr("next w");
+  CHECK(contents(b) == "a " + S(kB | kU) + "next w");
+  CHECK(ed.typingFormat().bold && ed.typingFormat().underline);
+  // Turning bold off: underline carries on.
+  CHECK(ed.toggleStyle(kB));
+  CHECK(!ed.typingFormat().bold && ed.typingFormat().underline);
+  typeStr("x");
+  CHECK(contents(b) == "a " + S(kB | kU) + "next w" + S(kU) + "x");
+  CHECK(ed.toggleStyle(kU));
+  typeStr("!");
+  CHECK(contents(b) == "a " + S(kB | kU) + "next w" + S(kU) + "x" + S(0) + "!");
+  // Asked for and taken back: nothing is written.
+  CHECK(ed.toggleStyle(kI));
+  CHECK(ed.typingFormat().italic);
+  CHECK(ed.toggleStyle(kI));
+  CHECK(!ed.typingFormat().italic);
+  typeStr("z");
+  CHECK(contents(b) == "a " + S(kB | kU) + "next w" + S(kU) + "x" + S(0) + "!z");
+  CHECK(ed.wordCount() == 3);  // "a", "next", "wx!z"
+  checkFormatInvariants(ed, b);
+
+  // Left and right step over one character that shows at a time, whatever codes lie between.
+  {
+    const size_t shown = visible(contents(b)).size();
+    size_t steps = 0;
+    while (ed.cursor() > 0) {
+      const size_t at = ed.cursor();
+      ed.left();
+      checkFormatInvariants(ed, b);
+      if (ed.cursor() == at) break;
+      ++steps;
+    }
+    CHECK(steps == shown);
+    steps = 0;
+    for (;;) {
+      const size_t at = ed.cursor();
+      ed.right();
+      checkFormatInvariants(ed, b);
+      if (ed.cursor() == at) break;
+      ++steps;
+    }
+    CHECK(steps == shown);
+    // Typing in the middle of styled text takes that style.
+    ed.left();
+    ed.left();
+    ed.left();
+    ed.left();  // after "next w", which is bold and underlined
+    CHECK(ed.typingFormat().bold && ed.typingFormat().underline);
+  }
+
+  // Bold on a selection, and off again.
+  setText(b, ed, "hello world", 6);
+  for (int k = 0; k < 5; ++k) ed.right(true);
+  CHECK(!ed.selectionFormat().bold);
+  CHECK(ed.toggleStyle(kB));
+  CHECK(contents(b) == "hello " + S(kB) + "world");
+  CHECK(ed.hasSelection() && ed.selectionFormat().bold);
+  CHECK(ed.selectedText() == S(kB) + "world");
+  const std::string copied = ed.selectedText();
+  CHECK(ed.toggleStyle(kB));
+  CHECK(contents(b) == "hello world");
+  CHECK(ed.hasSelection() && visible(ed.selectedText()) == "world");
+  // Partly bold already: the whole selection becomes bold; then all of it plain.
+  CHECK(ed.toggleStyle(kB));
+  ed.reset(3);
+  for (int k = 0; k < 6; ++k) ed.right(true);  // "lo wor"
+  CHECK(visible(ed.selectedText()) == "lo wor");
+  CHECK(!ed.selectionFormat().bold);
+  CHECK(ed.toggleStyle(kB));
+  CHECK(contents(b) == "hel" + S(kB) + "lo world");
+  CHECK(ed.selectionFormat().bold);
+  CHECK(ed.toggleStyle(kB));
+  CHECK(contents(b) == "hello wor" + S(kB) + "ld");
+  // Italic over text that is partly bold keeps the bold.
+  CHECK(ed.toggleStyle(kI));
+  ed.selectAll();
+  CHECK(ed.toggleStyle(kI));  // not all italic yet: all of it becomes italic
+  CHECK(contents(b) == S(kI) + "hello wor" + S(kB | kI) + "ld");
+  CHECK(ed.selectionFormat().italic && !ed.selectionFormat().bold);
+
+  // Pasting what was copied brings its style, and what follows keeps its own.
+  setText(b, ed, "x", 0);
+  CHECK(ed.paste(copied.data(), copied.size()));
+  CHECK(contents(b) == S(kB) + "world" + S(0) + "x");
+  checkFormatInvariants(ed, b);
+  // Deleting styled text leaves no codes behind.
+  ed.reset(0);
+  for (int k = 0; k < 5; ++k) ed.right(true);
+  CHECK(ed.backspace());
+  CHECK(contents(b) == "x");
+
+  // Headings and lists are the kind of a paragraph.
+  setText(b, ed, "one\ntwo\nthree", 5);
+  CHECK(!ed.toggleHeading(0) && !ed.toggleHeading(4));
+  CHECK(ed.toggleHeading(2));
+  CHECK(contents(b) == "one\n" + K(rt::Kind::Heading2) + "two\nthree");
+  checkFormatInvariants(ed, b);
+  CHECK(ed.toggleHeading(1));
+  CHECK(contents(b) == "one\n" + K(rt::Kind::Heading1) + "two\nthree");
+  CHECK(ed.toggleHeading(1));
+  CHECK(contents(b) == "one\ntwo\nthree");
+  ed.reset(5);
+  ed.down(true);  // into "three"
+  CHECK(ed.toggleList(false));
+  CHECK(contents(b) == "one\n" + K(rt::Kind::Bullet) + "two\n" + K(rt::Kind::Bullet) + "three");
+  CHECK(ed.toggleList(true));
+  CHECK(contents(b) == "one\n" + K(rt::Kind::Numbered) + "two\n" + K(rt::Kind::Numbered) + "three");
+  {
+    rt::Parser p(b);
+    CHECK(p.parseBlock(0).number == 0);
+    CHECK(p.parseBlock(4).number == 1);
+    CHECK(p.parseBlock(9).number == 2);
+    CHECK(p.parseBlock(9).indent > 0);
+  }
+  CHECK(ed.toggleList(true));
+  CHECK(contents(b) == "one\ntwo\nthree");
+
+  // Enter in a list starts the next item; on an empty item it ends the list.
+  setText(b, ed, K(rt::Kind::Bullet) + "item", 5);
+  typeStr("\n");
+  CHECK(contents(b) == K(rt::Kind::Bullet) + "item\n" + K(rt::Kind::Bullet));
+  checkFormatInvariants(ed, b);
+  typeStr("\n");
+  CHECK(contents(b) == K(rt::Kind::Bullet) + "item\n");
+  typeStr("x");
+  CHECK(contents(b) == K(rt::Kind::Bullet) + "item\nx");
+  // Enter in the middle of bold text: both halves stay bold.
+  setText(b, ed, "a" + S(kB) + "bcd", 3);
+  typeStr("\n");
+  CHECK(contents(b) == "a" + S(kB) + "b\n" + S(kB) + "cd");
+  // Enter at the end of bold text: the new paragraph carries on bold.
+  setText(b, ed, S(kB) + "ab", 3);
+  typeStr("\n");
+  CHECK(ed.typingFormat().bold);
+  typeStr("c");
+  CHECK(contents(b) == S(kB) + "ab\n" + S(kB) + "c");
+  // Enter at the end of a heading: a plain paragraph follows.
+  setText(b, ed, K(rt::Kind::Heading1) + "Title", 6);
+  typeStr("\n");
+  typeStr("t");
+  CHECK(contents(b) == K(rt::Kind::Heading1) + "Title\nt");
+
+  // Backspace at the start of a heading or list item makes it a plain paragraph;
+  // at the start of a plain one it joins the paragraph above, each part keeping its style.
+  setText(b, ed, K(rt::Kind::Heading1) + "Title", 0);
+  CHECK(ed.cursor() == 1);
+  CHECK(ed.backspace());
+  CHECK(contents(b) == "Title");
+  CHECK(!ed.backspace());
+  setText(b, ed, "a" + S(kB) + "b\ncd", 4);
+  CHECK(ed.backspace());
+  CHECK(contents(b) == "a" + S(kB) + "b" + S(0) + "cd");
+  setText(b, ed, "ab\n" + S(kB) + "cd", 3);
+  CHECK(ed.cursor() == 4);
+  CHECK(ed.backspace());
+  CHECK(contents(b) == "ab" + S(kB) + "cd");
+  // Delete at the end of a paragraph joins the next one, whose kind goes.
+  setText(b, ed, "ab\n" + K(rt::Kind::Bullet) + "cd", 2);
+  CHECK(ed.del());
+  CHECK(contents(b) == "abcd");
+  CHECK(ed.cursor() == 2);
+  // Deleting a selection across styles leaves the text after it as it was.
+  setText(b, ed, "a" + S(kB) + "bc" + S(kI) + "de", 1);
+  ed.right(true);
+  ed.right(true);
+  ed.right(true);  // "bcd"
+  CHECK(ed.del());
+  CHECK(contents(b) == "a" + S(kI) + "e");
+
+  // Laid out and drawn in every kind, at every caret position.
+  setText(b, ed,
+          K(rt::Kind::Heading1) + "Big " + S(kI) + "title\n" + K(rt::Kind::Heading2) + "Sub\n" + K(rt::Kind::Heading3) +
+              "Third\n" + K(rt::Kind::Bullet) + "a bullet that is long enough to wrap onto the next line of the page\n" +
+              K(rt::Kind::Numbered) + "first " + S(kB | kU) + "bold\n" + K(rt::Kind::Numbered) + "\n\nplain",
+          0);
+  for (;;) {
+    canvas.clear();
+    ed.draw(canvas, 14, 40);
+    checkFormatInvariants(ed, b);
+    const size_t at = ed.cursor();
+    ed.right();
+    if (ed.cursor() == at) break;
+  }
+  for (int k = 0; k < 12; ++k) {
+    ed.up(k % 2 == 0);
+    canvas.clear();
+    ed.draw(canvas, 14, 40);
+    checkFormatInvariants(ed, b);
+  }
+}
+
+// Random formatting and editing: the invariants hold, the commands that only
+// format never change the text that shows, and nothing trips the sanitizers.
+static void testFormattingFuzz(uint32_t seed) {
+  std::mt19937 rng(seed);
+  TextBuffer b;
+  CHECK(b.allocate(2000));
+  Editor ed(b);
+  ed.setLiveLayout(1 + static_cast<int>(seed % 3), 452, 500);
+  ed.reset(0);
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas canvas(fb.data());
+  std::string clip;
+  static const char* pieces[] = {"a", "b", " ", " ", "\n", "word", "the ", "\xC3\xA9", "*", "#", "W", "."};
+  for (int step = 0; step < 4000; ++step) {
+    const int op = static_cast<int>(rng() % 26);
+    const std::string before = visible(contents(b));
+    bool formatOnly = false;
+    if (op < 8) {
+      const char* p = pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
+      if (b.size() + 8 < 2000) ed.type(p, strlen(p));
+    } else if (op < 10) {
+      ed.backspace();
+    } else if (op == 10) {
+      ed.del();
+    } else if (op == 11) {
+      ed.deleteWordBack();
+    } else if (op < 16) {
+      const bool sel = rng() % 3 == 0;
+      switch (rng() % 8) {
+        case 0: ed.left(sel); break;
+        case 1: ed.right(sel); break;
+        case 2: ed.up(sel); break;
+        case 3: ed.down(sel); break;
+        case 4: ed.wordLeft(sel); break;
+        case 5: ed.wordRight(sel); break;
+        case 6: ed.lineStart(sel); break;
+        default: ed.lineEnd(sel); break;
+      }
+    } else if (op < 19) {
+      formatOnly = ed.hasSelection();  // without a selection it only sets what is typed next
+      ed.toggleStyle(static_cast<uint8_t>(1u << (rng() % 3)));
+      if (!formatOnly) CHECK(visible(contents(b)) == before);
+    } else if (op == 19) {
+      formatOnly = true;
+      if (b.size() + 64 < 2000) ed.toggleHeading(1 + static_cast<int>(rng() % 3));
+    } else if (op == 20) {
+      formatOnly = true;
+      if (b.size() + 64 < 2000) ed.toggleList(rng() % 2);
+    } else if (op == 21) {
+      if (ed.hasSelection()) clip = ed.selectedText();
+    } else if (op == 22) {
+      if (!clip.empty() && b.size() + clip.size() + 8 < 2000) ed.paste(clip.data(), clip.size());
+    } else if (op == 23) {
+      if (rng() % 4 == 0) ed.selectAll();
+    } else if (op == 24) {
+      ed.tap(static_cast<int>(rng() % 452), static_cast<int>(rng() % 500));
+    } else {
+      canvas.setOrientation(static_cast<Orientation>(rng() % 4));
+      ed.draw(canvas, 14, 40);
+    }
+    if (formatOnly) CHECK(visible(contents(b)) == before);
+    checkFormatInvariants(ed, b);
+    if (step % 41 == 0) ed.draw(canvas, 14, 40);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rich Text files.
+
+static void appendSink(void* ctx, const char* data, size_t len) { static_cast<std::string*>(ctx)->append(data, len); }
+
+static std::string toRtf(const std::string& text) {
+  TextBuffer b;
+  CHECK(b.allocate(text.size() + 16));
+  if (!text.empty()) CHECK(b.insert(0, text.data(), text.size()));
+  std::string out;
+  rtf::write(b, appendSink, &out);
+  return out;
+}
+
+static std::string fromRtf(const std::string& doc, size_t chunk = 0, bool* sawRtf = nullptr) {
+  std::string out;
+  rtf::Reader r(appendSink, &out);
+  if (chunk == 0) {
+    r.feed(doc.data(), doc.size());
+  } else {
+    for (size_t i = 0; i < doc.size(); i += chunk) r.feed(doc.data() + i, std::min(chunk, doc.size() - i));
+  }
+  r.finish();
+  if (sawRtf) *sawRtf = r.sawRtf();
+  return out;
+}
+
+static void testRtf() {
+  // A note with everything in it comes back exactly.
+  const std::string note = K(rt::Kind::Heading1) + "Title with " + S(kI) + "italic\n" + K(rt::Kind::Heading2) + "Sub\n" +
+                           K(rt::Kind::Heading3) + "Third\n" + "plain " + S(kB) + "bold" + S(kB | kI | kU) + " all" +
+                           S(0) + " none \\ { } \t tab\n" + "\n" + K(rt::Kind::Bullet) + "one\n" + K(rt::Kind::Bullet) +
+                           S(kU) + "two\n" + K(rt::Kind::Bullet) + "\n" + K(rt::Kind::Numbered) + "first\n" +
+                           K(rt::Kind::Numbered) + "second\n" + "caf\xC3\xA9 \xE2\x80\x94 \xF0\x9F\x98\x80 1. not a list\n" +
+                           K(rt::Kind::Numbered) + "again";
+  const std::string doc = toRtf(note);
+  CHECK(doc.rfind("{\\rtf1", 0) == 0);
+  CHECK(doc.find("\\pard\\s1") != std::string::npos);
+  CHECK(doc.find("{\\bullet\\tab one}") != std::string::npos);
+  CHECK(doc.find("{1.\\tab first}") != std::string::npos);
+  CHECK(doc.find("{2.\\tab second}") != std::string::npos);
+  CHECK(doc.find("{1.\\tab again}") != std::string::npos);  // a new list starts at 1
+  CHECK(doc.find("\\b bold") != std::string::npos);
+  CHECK(doc.find("\\u233?") != std::string::npos);
+  CHECK(doc.find("\\u8212?") != std::string::npos);
+  CHECK(doc.find("\\\\ \\{ \\} \\tab ") != std::string::npos);
+  for (char c : doc) CHECK(static_cast<unsigned char>(c) < 0x80);  // plain ASCII, as RTF is
+  bool saw = false;
+  CHECK(fromRtf(doc, 0, &saw) == note);
+  CHECK(saw);
+  CHECK(fromRtf(doc, 1) == note);
+  CHECK(fromRtf(doc, 7) == note);
+
+  // Edge cases: empty, a single line break, a trailing empty list item.
+  for (const std::string& s : {std::string(), std::string("\n"), std::string("a\n"), K(rt::Kind::Bullet),
+                               "x\n" + K(rt::Kind::Numbered), std::string("\n\n\n"), S(kB) + "b"}) {
+    CHECK(fromRtf(toRtf(s)) == s);
+    CHECK(fromRtf(toRtf(s), 3) == s);
+  }
+
+  // Rich Text from another program keeps its text and styles.
+  const std::string foreign =
+      "{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\froman Times;}}{\\colortbl;\\red0\\green0\\blue0;}{\\*\\generator Other 1.0;}"
+      "\\f0\\fs24 Hello {\\b bold} and {\\i it}\\par\r\n\\pard\\s4 Second \\'e9 \\u8212- {\\ul under\\ulnone  not}\\line last \\{x\\}}";
+  CHECK(fromRtf(foreign) == "Hello " + S(kB) + "bold" + S(0) + " and " + S(kI) + "it\nSecond \xC3\xA9 \xE2\x80\x94 " + S(kU) +
+                                "under" + S(0) + " not\nlast {x}");
+  CHECK(fromRtf(foreign, 5) == fromRtf(foreign));
+  bool sawPlain = true;
+  fromRtf("just some text, not a document", 0, &sawPlain);
+  CHECK(!sawPlain);
+
+  // Random notes round-trip.
+  std::mt19937 rng(7);
+  static const char* words[] = {"a", "word", " ", " ", "caf\xC3\xA9", "\\", "{", "}", "\t", "1.", "\xE2\x80\x9C", "x y"};
+  for (int doc_i = 0; doc_i < 300; ++doc_i) {
+    std::string s;
+    const int paras = 1 + static_cast<int>(rng() % 6);
+    for (int p = 0; p < paras; ++p) {
+      if (p) s += '\n';
+      const int kind = rng() % 3 == 0 ? 1 + static_cast<int>(rng() % 5) : 0;
+      if (kind) s += static_cast<char>(kind);
+      uint8_t style = 0;
+      const int runs = static_cast<int>(rng() % 5);
+      for (int r = 0; r < runs; ++r) {
+        uint8_t next = static_cast<uint8_t>(rng() % 8);
+        if (kind >= 1 && kind <= 3) next = static_cast<uint8_t>(next & ~kB);  // a heading is bold as a whole
+        if (next != style) {
+          s += rt::styleCode(next);
+          style = next;
+        }
+        s += words[rng() % (sizeof(words) / sizeof(words[0]))];
+      }
+    }
+    const std::string rt1 = fromRtf(toRtf(s), 1 + rng() % 9);
+    if (rt1 != s) {
+      CHECK(rt1 == s);
+      break;
+    }
+  }
+}
+
+static void testImportMarkdown() {
+  const std::string md =
+      "# Title\n## **Sub** *it*\r\n### Third\n#### Four\n- item **b**\n* star item\n1. first\n2) second\n"
+      "plain *it* and **bold** and <u>under</u> and ***both***\n<u>**next w**x</u>!\n2 * 3 * 4 and a_b_c\n"
+      "\\*literal\\* and `code` and [link](url)\n  indented stays\n\x01\x11 stray controls\n";
+  const std::string want = K(rt::Kind::Heading1) + "Title\n" + K(rt::Kind::Heading2) + "Sub " + S(kI) + "it\n" + K(rt::Kind::Heading3) +
+                           "Third\n#### Four\n" + K(rt::Kind::Bullet) + "item " + S(kB) + "b\n" + K(rt::Kind::Bullet) +
+                           "star item\n" + K(rt::Kind::Numbered) + "first\n" + K(rt::Kind::Numbered) + "second\n" +
+                           "plain " + S(kI) + "it" + S(0) + " and " + S(kB) + "bold" + S(0) + " and " + S(kU) + "under" +
+                           S(0) + " and " + S(kB | kI) + "both\n" + S(kB | kU) + "next w" + S(kU) + "x" + S(0) + "!\n" +
+                           "2 * 3 * 4 and a_b_c\n*literal* and `code` and [link](url)\n  indented stays\n stray controls\n";
+  TextBuffer b;
+  CHECK(b.allocate(md.size()));
+  CHECK(b.insert(0, md.data(), md.size()));
+  importMarkdown(b);
+  CHECK(contents(b) == want);
+  CHECK(b.size() <= md.size());
+  // What it gives is a note the Rich Text writer and reader agree on.
+  CHECK(fromRtf(toRtf(want)) == want);
+  // Plain text passes through untouched, whatever its size.
+  b.clear();
+  importMarkdown(b);
+  CHECK(b.empty());
+  const std::string plain = "no marks here\n\njust lines";
+  CHECK(b.insert(0, plain.data(), plain.size()));
+  importMarkdown(b);
+  CHECK(contents(b) == plain);
 }
 
 int main() {
@@ -1980,12 +2531,20 @@ int main() {
   testFonts();
   testTextBuffer();
   testEditorBasics();
+  testEditorSelection();
+  testFormatting();
+  for (uint32_t seed = 1; seed <= 6; ++seed) testFormattingFuzz(seed);
+  testRtf();
+  testImportMarkdown();
+  testBacklightPanel();
+  testHomeScreen();
+  testNoteSettingsScreen();
+  testSettingsScreen();
+  testSelectionMenu();
+  testTextEntryActions();
+  testNoteTopBarAndPageNav();
   for (uint32_t seed = 1; seed <= 6; ++seed) testEditorFuzz(true, seed);
   for (uint32_t seed = 101; seed <= 106; ++seed) testEditorFuzz(false, seed);
-  testMarkdown();
-  for (uint32_t seed = 1; seed <= 4; ++seed) testMarkdownFuzz(seed);
-  for (uint32_t seed = 1; seed <= 4; ++seed) testMarkdownReveal(seed);
-  testLiveEditor();
   for (uint32_t seed = 1; seed <= 4; ++seed) testLiveEditorFuzz(true, seed);
   for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();

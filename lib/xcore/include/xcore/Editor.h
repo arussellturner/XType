@@ -1,7 +1,7 @@
-// Editing view over a TextBuffer: cursor movement, word wrap and
-// e-paper-friendly scrolling. It lays the note out in one of two ways: plain
-// (the Markdown source in one font) or rendered (Markdown shown as it reads,
-// while it is typed).
+// Editing view over a TextBuffer: cursor movement, word wrap, formatting and
+// e-paper-friendly scrolling. The note is laid out with its formatting
+// (headings, bold, italic, underline, lists; see RichText.h), which is applied
+// with the editor's commands and never typed.
 //
 // Scrolling is page-like on purpose: every scroll is a whole-screen change on
 // e-paper. When the cursor leaves the screen the view moves by half a page, so
@@ -10,10 +10,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "xcore/Canvas.h"
 #include "xcore/Font.h"
-#include "xcore/Markdown.h"
+#include "xcore/RichText.h"
 #include "xcore/TextBuffer.h"
 
 namespace xcore {
@@ -27,6 +28,13 @@ struct Line {
   size_t next() const { return hard ? end + 1 : end; }
 };
 
+struct SelectionFormat {
+  bool bold = false;
+  bool italic = false;
+  bool underline = false;
+  uint8_t headingLevel = 0;  // 0 = none, 1..3 = H1..H3
+};
+
 class Editor {
  public:
   explicit Editor(TextBuffer& buffer) : buf_(buffer), parser_(buffer) {}
@@ -36,11 +44,8 @@ class Editor {
   //
   // Plain: the text as typed, in one font, `rows` lines to a screen.
   void setLayout(const Font* font, int width, int rows);
-  // Rendered: headings, bold, lists and the rest drawn as they read, in a text
-  // area `height` px tall. The line the cursor is on shows its markup as typed
-  // (styled the way it will read), so the cursor always sits on a character
-  // that is there to see; every other line hides its markup. sizeIndex is the
-  // body size (0 = XS .. 4 = XL).
+  // Formatted: headings, bold, lists and the rest drawn as they read, in a text
+  // area `height` px tall. sizeIndex is the body size (0 = XS .. 4 = XL).
   void setLiveLayout(int sizeIndex, int width, int height);
   bool live() const { return live_; }
   const Font* font() const { return font_; }
@@ -53,6 +58,37 @@ class Editor {
 
   size_t cursor() const { return cursor_; }
   size_t top() const { return top_; }
+  bool hasSelection() const { return anchor_ != cursor_; }
+  size_t selStart() const { return anchor_ < cursor_ ? anchor_ : cursor_; }
+  size_t selEnd() const { return anchor_ < cursor_ ? cursor_ : anchor_; }
+  bool clearSelection();
+  // The selected text with its formatting codes, for paste().
+  std::string selectedText() const;
+  SelectionFormat selectionFormat() const;
+
+  // --- Formatting ------------------------------------------------------------
+  // Bold, italic or underline (an rt:: style bit). With a selection: on for all
+  // of it, or off if all of it has it already. Without one: on or off for what
+  // is typed next.
+  bool toggleStyle(uint8_t bit);
+  // Heading 1..3, a bullet list or a numbered list, for the paragraphs the
+  // selection touches or else the cursor's: on, or off if all of them are
+  // that already.
+  bool toggleHeading(int level);
+  bool toggleList(bool numbered);
+  // The style the next typed character will have.
+  SelectionFormat typingFormat() const;
+  // Typed text. Like insert(), but it takes the style chosen with toggleStyle(),
+  // and a line break carries the style and a list on to the new paragraph (on
+  // an empty list item it ends the list instead).
+  bool type(const char* text, size_t len);
+  // Text from selectedText(): inserted with its formatting.
+  bool paste(const char* text, size_t len);
+
+  // Changes how much of the text area is in view (rows in the plain layout,
+  // px in the rendered one) without moving the view unless the cursor would
+  // be hidden: for something that covers the bottom of the area for a while.
+  void resizeView(int rows, int height);
 
   // --- Editing. Each returns true if the text changed. -----------------------
   bool insert(const char* text, size_t len);  // false when the note is full
@@ -61,24 +97,30 @@ class Editor {
   bool deleteWordBack();
 
   // --- Movement --------------------------------------------------------------
-  void left();
-  void right();
-  void wordLeft();
-  void wordRight();
-  void up();
-  void down();
-  void lineStart();
-  void lineEnd();
+  void left(bool select = false);
+  void right(bool select = false);
+  void wordLeft(bool select = false);
+  void wordRight(bool select = false);
+  void up(bool select = false);
+  void down(bool select = false);
+  void lineStart(bool select = false);
+  void lineEnd(bool select = false);
   // Half a page: the view moves, as far as the note goes, and the cursor moves
   // with it, keeping its place on the screen. Once the start or the end of the
   // note is in view, only the cursor moves.
-  void pageUp();
-  void pageDown();
-  void docStart();
-  void docEnd();
+  void pageUp(bool select = false);
+  void pageDown(bool select = false);
+  void docStart(bool select = false);
+  void docEnd(bool select = false);
   // Moves the cursor to the character nearest to `(relX, relY)` relative to
-  // the text area origin. Returns true if the cursor position changed.
+  // the text area origin (clearing any selection). Returns true if the cursor
+  // or selection changed.
   bool tap(int relX, int relY);
+  bool selectWordAt(int relX, int relY);
+  bool selectParagraphAt(int relX, int relY);
+  bool selectAll();
+  bool beginHoldSelect(int relX, int relY);
+  bool updateHoldSelect(int relX, int relY);
 
   // Draws the visible lines with the top-left of the text area at (x, y), and
   // the cursor unless showCursor is false. Returns true if this draw scrolled
@@ -109,36 +151,60 @@ class Editor {
   int xOfOffset(const Line& line, size_t offset) const;
   size_t offsetAtX(const Line& line, int x) const;
   size_t lastCursorSlot(const Line& line) const;
-  void moveVertical(int lines);
-  void movePage(int dir);
-  void liveMovePage(int dir);
+  void moveVertical(int lines, bool select);
+  void movePage(int dir, bool select);
+  void liveMovePage(int dir, bool select);
   void afterEdit();
   bool ensureVisible();
   void snapTop();
+  size_t offsetAt(int relX, int relY) const;
+  void wordBoundsAt(size_t pos, size_t& start, size_t& end) const;
+  bool deleteSelection();
+  // Formatting codes sit in the text (RichText.h). The cursor never rests among
+  // them: canon() gives the one place it may be for a spot on the screen.
+  size_t canon(size_t pos) const;
+  void settle(bool select);  // after a move: canon(), and drop the selection unless extending it
+  void canonCaret();
+  uint8_t styleAt(size_t pos) const;  // style in force at pos
+  rt::Kind kindAt(size_t para) const;
+  bool paraEmpty(size_t para) const;  // nothing to see in it
+  void normalizePara(size_t pos);     // drops style codes that change nothing
+  void eraseRange(size_t a, size_t b);
+  bool applyStyle(size_t a, size_t b, uint8_t bit, bool on);
+  bool toggleKind(rt::Kind kind);
+  bool typeNewline();
+  bool pendingValid() const { return hasPending_ && anchor_ == cursor_ && pendingAt_ == cursor_; }
 
-  // Rendered layout. A VLine is one visual line of it.
+  // Formatted layout. A VLine is one visual line of it.
   struct VLine;
   void liveFill(VLine& line) const;
-  VLine liveFirst(size_t para, bool reveal) const;  // first visual line of the block starting at para
+  VLine liveFirst(size_t para) const;  // first visual line of the block starting at para
   bool liveNextInBlock(VLine& line) const;
-  bool liveNext(VLine& line, size_t revealPara) const;
-  bool livePrev(VLine& line, size_t revealPara) const;
-  VLine liveLineContaining(size_t offset, size_t revealPara) const;
+  bool liveNext(VLine& line) const;
+  bool livePrev(VLine& line) const;
+  VLine liveLineContaining(size_t offset) const;
   int liveXOf(const VLine& line, size_t offset) const;
   size_t liveOffsetAtX(const VLine& line, int x) const;
-  void liveMoveVertical(int lines);
+  void liveMoveVertical(int lines, bool select);
   bool liveEnsureVisible();
   void liveDrawLine(Canvas& canvas, const VLine& line, int x0, int y, bool showCursor) const;
   bool liveDraw(Canvas& canvas, int x0, int y0, bool showCursor);
 
   TextBuffer& buf_;
-  mutable md::Parser parser_;  // remembers closing marks and fences between calls
+  rt::Parser parser_;
   bool live_ = false;
   int height_ = 0;  // rendered layout: px of text area
   const Font* font_ = nullptr;
   int width_ = 0;
   int rows_ = 1;
   size_t cursor_ = 0;
+  size_t anchor_ = 0;
+  size_t holdWordStart_ = 0;
+  size_t holdWordEnd_ = 0;
+  bool hasPending_ = false;  // a style has been chosen for what is typed next
+  uint8_t pending_ = 0;      // that style
+  size_t pendingAt_ = 0;     // where the cursor was then; the choice lapses if it moves
+  bool keepView_ = false;
   size_t top_ = 0;
   int halfPage_ = 0;       // how many half pages top_ is below the start of the note
   bool realign_ = false;   // top_ may be off the half-page grid (new layout, new text)

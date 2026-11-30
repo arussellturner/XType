@@ -9,6 +9,7 @@
 #include <SDCardManager.h>
 #include <SPI.h>
 #include <XteinkDetect.h>
+#include <driver/gpio.h>
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -125,7 +126,6 @@ constexpr int kHoldEvery = 16;
 // enough to cover the gaps in steady typing; the price is about 85 ms on the
 // first keystroke after a longer pause.
 constexpr uint32_t kRailsOffAfterMs = 2000;
-constexpr int kUcPagesBeforeClean = 10;
 
 enum class Lut : uint8_t { None, Type, TypeHold, Settle };
 
@@ -135,7 +135,6 @@ int g_fastFrames = 0;
 int g_vcom = 0x30;
 bool g_cleanDone = false;   // a clean-up refresh has run since power-up
 bool g_railsOn = false;     // we powered the panel's rails and have not dropped them
-bool g_ucQuickDirty = false;  // UC8179 ran quick typing LUTs since last clean refresh
 Lut g_lutLoaded = Lut::None;
 bool g_settlePending = false;
 int g_quickSinceHold = 0;
@@ -393,6 +392,13 @@ void uc8179SetPartialWindow(int col0, int row0, int cols, int rows) {
   epdWrite(kUcCmdPtl, win, sizeof(win));
 }
 
+// Clear any tiny quick-update PTL window before leaving partial mode so a
+// subsequent FreeInk FAST_REFRESH (which sends PTIN without PTL) spans the full
+// panel instead of clipping to the last keystroke box.
+void uc8179ResetPartialWindow() {
+  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+}
+
 void uc8179SendWindow(uint8_t ramCmd, const uint8_t* fb, int col0, int row0, int cols, int rows) {
   const auto& d = BoardConfig::ACTIVE.display;
   SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
@@ -417,7 +423,7 @@ void uc8179PrepareWaveform(Lut lut) {
   uc8179LoadLut(lut);
   if (!g_railsOn) {
     epdWrite(kUcCmdPon);
-    uc8179WaitIdle(false);
+    uc8179WaitIdle(true);
     g_railsOn = true;
   }
 }
@@ -432,6 +438,7 @@ bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols,
   const bool ok = uc8179WaitIdle(true);
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm1, fb, col0, row0, cols, rows);
+  uc8179ResetPartialWindow();
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
   return ok;
@@ -446,6 +453,7 @@ bool uc8179Settle() {
   uc8179PrepareWaveform(Lut::Settle);
   epdWrite(kUcCmdDrf);
   const bool ok = uc8179WaitIdle(true);
+  uc8179ResetPartialWindow();
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
   return ok;
@@ -454,7 +462,8 @@ bool uc8179Settle() {
 void uc8179RailsOff() {
   if (!g_railsOn) return;
   epdWrite(kUcCmdPof);
-  uc8179WaitIdle(false);
+  uc8179WaitIdle(true);
+  delay(5);
   g_railsOn = false;
 }
 
@@ -504,11 +513,62 @@ bool g_hashValid = false;
 // A window larger than this is sent as a whole frame (the driver copies the
 // window into a temporary buffer of this size).
 constexpr uint32_t kMaxWindowBytes = 8192;
+// On UC8179 the plain typing waveform leaves the pixels it does not change
+// undriven, and over a large window that dims them. So a window larger than a
+// burst of typing is either split into the small places that changed or, if it
+// really is large (a page turn, a new screen), shown with the waveform that
+// also holds the unchanged pixels at their colour.
+constexpr uint32_t kMaxUcQuickBytes = 4096;
 
 struct Dirty {
   int r0 = kRows, r1 = -1, c0 = kCols, c1 = -1;
   bool any() const { return r1 >= 0; }
 };
+
+// X4 Pro: a copy of the frame the panel shows, so that a change in two places
+// far apart (the cursor leaving one line and arriving on another) can be sent
+// as two small windows rather than one large one around both. Lives in PSRAM;
+// without it the single bounding box is used.
+uint8_t* g_shadow = nullptr;
+bool g_shadowValid = false;
+constexpr int kMaxDirtyRects = 3;
+constexpr int kDirtyBandGap = 8;  // unchanged rows that still join two changes into one window
+
+void syncShadow(const uint8_t* fb) {
+  if (!g_shadow) return;
+  memcpy(g_shadow, fb, static_cast<size_t>(kRows) * kCols);
+  g_shadowValid = true;
+}
+
+// The changed parts of the frame as up to kMaxDirtyRects windows, one per band
+// of changed rows. 0 if there is no shadow to compare with or there are more
+// bands than that.
+int splitDirty(const uint8_t* fb, Dirty* out) {
+  if (!g_shadow || !g_shadowValid) return 0;
+  int n = 0;
+  int lastChanged = -1;
+  for (int r = 0; r < kRows; ++r) {
+    const uint8_t* now = fb + r * kCols;
+    const uint8_t* was = g_shadow + r * kCols;
+    if (memcmp(now, was, kCols) == 0) continue;
+    int c0 = 0;
+    while (now[c0] == was[c0]) ++c0;
+    int c1 = kCols - 1;
+    while (now[c1] == was[c1]) --c1;
+    if (n == 0 || r - lastChanged > kDirtyBandGap) {
+      if (n == kMaxDirtyRects) return 0;
+      out[n] = Dirty{};
+      out[n].r0 = r;
+      ++n;
+    }
+    Dirty& d = out[n - 1];
+    d.r1 = r;
+    if (c0 < d.c0) d.c0 = c0;
+    if (c1 > d.c1) d.c1 = c1;
+    lastChanged = r;
+  }
+  return n;
+}
 
 // Hashes the frame into the tables and reports which rows/columns differ from
 // what the tables held.
@@ -559,6 +619,10 @@ constexpr int kTouchQueueLen = 16;
 constexpr uint32_t kButtonSampleMs = 10;
 QueueHandle_t g_buttonQueue = nullptr;
 QueueHandle_t g_touchQueue = nullptr;
+portMUX_TYPE g_touchLiveMux = portMUX_INITIALIZER_UNLOCKED;
+bool g_touchDown = false;
+float g_touchLiveNx = 0;
+float g_touchLiveNy = 0;
 
 // The power and OK buttons each have two meanings: a short press is reported
 // when the button is released, a long press as soon as it has been held this
@@ -591,6 +655,14 @@ void buttonTask(void*) {
       {InputManager::BTN_POWER, xcore::Key::BtnPower, xcore::Key::BtnPowerLong, false},
       {InputManager::BTN_CONFIRM, xcore::Key::BtnConfirm, xcore::Key::BtnConfirmLong, true},
   };
+  bool holdActive = false;
+  float holdAnchorNx = 0, holdAnchorNy = 0;
+  float holdLastNx = 0, holdLastNy = 0;
+  float holdCurNx = 0, holdCurNy = 0;
+  uint32_t holdLastSentMs = 0;
+  bool contactActive = false;
+  float contactStartNx = 0, contactStartNy = 0;
+  float contactCurNx = 0, contactCurNy = 0;
   for (;;) {
     if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
     g_input.update();
@@ -623,28 +695,128 @@ void buttonTask(void*) {
       if (g_input.wasPressed(kButtons[i].index)) send(key);
     }
     if (g_input.hasTouch()) {
+      float liveNx = 0, liveNy = 0;
+      const bool liveDown = g_input.isTouchHeldAt(liveNx, liveNy);
+      if (liveDown) {
+        if (!contactActive) {
+          contactActive = true;
+          contactStartNx = liveNx;
+          contactStartNy = liveNy;
+        }
+        contactCurNx = liveNx;
+        contactCurNy = liveNy;
+      }
+
       // X4 Pro has no physical OK/Back GPIO buttons; map touch coordinates to
       // touch events and the GT911 capacitive Home key to Back.
       if (g_input.wasHomeKeyTapped()) send(xcore::Key::BtnBack);
       if (g_input.wasHomeKeyLongPressed()) send(xcore::Key::BtnBackLong);
-      auto sendTouch = [](float nx, float ny, float endNx, float endNy, bool longPress, bool swipe) {
+      auto sendTouch = [](float nx, float ny, float endNx, float endNy, bool longPress, bool swipe,
+                          bool holdMove = false, bool holdEnd = false) {
         if (!g_touchQueue) return;
-        const TouchEvent tev{nx, ny, endNx, endNy, longPress, swipe};
+        const TouchEvent tev{nx, ny, endNx, endNy, millis(), longPress, swipe, holdMove, holdEnd};
         xQueueSend(g_touchQueue, &tev, 0);
       };
       float nx = 0, ny = 0, endNx = 0, endNy = 0;
-      if (g_input.wasSwipe(nx, ny, endNx, endNy)) {
+      bool emitted = false;
+      if (holdActive) {
+        if (g_input.isTouchHeldAt(endNx, endNy)) {
+          holdCurNx = endNx;
+          holdCurNy = endNy;
+          const float dx = endNx - holdLastNx;
+          const float dy = endNy - holdLastNy;
+          const uint32_t now = millis();
+          if (dx * dx + dy * dy >= 0.015f * 0.015f && now - holdLastSentMs >= 160) {
+            holdLastNx = endNx;
+            holdLastNy = endNy;
+            holdLastSentMs = now;
+            sendTouch(holdAnchorNx, holdAnchorNy, endNx, endNy, false, false, true, false);
+          }
+        } else {
+          holdActive = false;
+          sendTouch(holdAnchorNx, holdAnchorNy, holdCurNx, holdCurNy, false, false, false, true);
+        }
+        emitted = true;
+      } else if (g_input.wasTouchLongPress(nx, ny)) {
+        holdActive = true;
+        holdAnchorNx = holdLastNx = holdCurNx = nx;
+        holdAnchorNy = holdLastNy = holdCurNy = ny;
+        holdLastSentMs = millis();
+        sendTouch(nx, ny, nx, ny, true, false);
+        emitted = true;
+      } else if (g_input.wasSwipe(nx, ny, endNx, endNy)) {
         sendTouch(nx, ny, endNx, endNy, false, true);
+        emitted = true;
       } else if (g_input.wasTouchTap(nx, ny)) {
         sendTouch(nx, ny, nx, ny, false, false);
+        emitted = true;
       }
-      if (g_input.wasTouchLongPress(nx, ny)) {
-        g_input.suppressTouchContact();
-        sendTouch(nx, ny, nx, ny, true, false);
+      if (!liveDown && contactActive) {
+        contactActive = false;
+        if (!emitted) {
+          const float dx = contactCurNx - contactStartNx;
+          const float dy = contactCurNy - contactStartNy;
+          if (dx * dx + dy * dy >= 0.08f * 0.08f) {
+            sendTouch(contactStartNx, contactStartNy, contactCurNx, contactCurNy, false, true);
+          }
+        }
       }
+      portENTER_CRITICAL(&g_touchLiveMux);
+      g_touchDown = liveDown;
+      if (liveDown) {
+        g_touchLiveNx = liveNx;
+        g_touchLiveNy = liveNy;
+      }
+      portEXIT_CRITICAL(&g_touchLiveMux);
     }
     vTaskDelay(pdMS_TO_TICKS(kButtonSampleMs));
   }
+}
+
+// Perceptual gamma 1.6554 curve matching FreeInk's FrontlightManager.
+constexpr uint16_t kFrontlightGamma[101] = {
+    0,     32,    101,   197,   318,   460,   622,   803,   1001,  1217,  1449,  1697,  1960,  2237,  2529,
+    2835,  3155,  3488,  3834,  4193,  4565,  4949,  5345,  5753,  6173,  6604,  7047,  7502,  7967,  8444,
+    8931,  9429,  9938,  10457, 10987, 11527, 12077, 12638, 13208, 13789, 14379, 14979, 15588, 16208, 16836,
+    17474, 18122, 18779, 19445, 20120, 20804, 21497, 22200, 22911, 23631, 24360, 25097, 25843, 26598, 27362,
+    28134, 28914, 29703, 30500, 31306, 32120, 32942, 33772, 34611, 35457, 36312, 37175, 38045, 38924, 39811,
+    40705, 41608, 42518, 43436, 44361, 45295, 46236, 47185, 48141, 49105, 50076, 51055, 52042, 53036, 54037,
+    55046, 56062, 57086, 58117, 59155, 60200, 61253, 62313, 63380, 64454, 65535};
+
+bool g_frontlightReady = false;
+
+void initFrontlight() {
+  const auto& fl = BoardConfig::ACTIVE.frontlight;
+  if (fl.gpio == BoardConfig::PIN_UNASSIGNED) return;
+  gpio_hold_dis(static_cast<gpio_num_t>(fl.gpio));
+  if (fl.gpioWarm != BoardConfig::PIN_UNASSIGNED) gpio_hold_dis(static_cast<gpio_num_t>(fl.gpioWarm));
+  bool ok = ledcAttach(fl.gpio, fl.pwmFrequency, fl.pwmResolutionBits);
+  if (fl.gpioWarm != BoardConfig::PIN_UNASSIGNED) {
+    ok = ledcAttach(fl.gpioWarm, fl.pwmFrequency, fl.pwmResolutionBits) || ok;
+  }
+  g_frontlightReady = ok;
+  if (!ok) return;
+  const uint32_t full = (1u << fl.pwmResolutionBits) - 1u;
+  const uint32_t offDuty = fl.activeHigh ? 0u : full;
+  ledcWrite(fl.gpio, offDuty);
+  if (fl.gpioWarm != BoardConfig::PIN_UNASSIGNED) ledcWrite(fl.gpioWarm, offDuty);
+}
+
+void parkFrontlight(bool hold) {
+  const auto& fl = BoardConfig::ACTIVE.frontlight;
+  if (fl.gpio == BoardConfig::PIN_UNASSIGNED) return;
+  g_frontlightReady = false;
+  auto parkPin = [&](int8_t gpio) {
+    if (gpio == BoardConfig::PIN_UNASSIGNED) return;
+    ledcDetach(gpio);
+    const auto g = static_cast<gpio_num_t>(gpio);
+    gpio_hold_dis(g);
+    pinMode(gpio, OUTPUT);
+    digitalWrite(gpio, fl.activeHigh ? LOW : HIGH);
+    if (hold) gpio_hold_en(g);
+  };
+  parkPin(fl.gpio);
+  parkPin(fl.gpioWarm);
 }
 
 }  // namespace
@@ -700,6 +872,7 @@ bool begin() {
   // X4 Pro needs power.latch0 (GPIO1) asserted before peripherals and GT911
   // touch come up; X4 asserts GPIO13.
   BoardConfig::holdPowerRails();
+  initFrontlight();
 
   // X4 and X4 Pro production batches use different panel controllers; identify
   // this one before SPI takes over the display pins.
@@ -727,29 +900,74 @@ xcore::Canvas& canvas() { return g_canvas; }
 
 const uint8_t* frameBuffer() { return g_display.getFrameBuffer(); }
 
+void restoreFrameBuffer(const uint8_t* src) {
+  uint8_t* dst = g_display.getFrameBuffer();
+  if (dst && src) memcpy(dst, src, xcore::Canvas::kBufferBytes);
+}
+
+bool hasFrontlight() { return BoardConfig::ACTIVE.frontlight.gpio != BoardConfig::PIN_UNASSIGNED; }
+
+bool hasFrontlightWarmth() {
+  return hasFrontlight() && BoardConfig::ACTIVE.frontlight.gpioWarm != BoardConfig::PIN_UNASSIGNED;
+}
+
+void setFrontlight(bool on, int brightness, int warmth) {
+  if (!g_frontlightReady) return;
+  const auto& fl = BoardConfig::ACTIVE.frontlight;
+  if (fl.gpio == BoardConfig::PIN_UNASSIGNED) return;
+  if (brightness < 0) brightness = 0;
+  if (brightness > 100) brightness = 100;
+  if (warmth < 0) warmth = 0;
+  if (warmth > 100) warmth = 100;
+
+  const uint32_t full = (1u << fl.pwmResolutionBits) - 1u;
+  uint32_t totalDuty = 0;
+  if (on && brightness > 0) {
+    totalDuty = (full * kFrontlightGamma[brightness] + 32767u) / 65535u;
+    if (totalDuty == 0) totalDuty = 1u;
+  }
+  const bool dual = fl.gpioWarm != BoardConfig::PIN_UNASSIGNED;
+  const uint32_t warmDuty = dual ? (totalDuty * static_cast<uint32_t>(warmth) + 50u) / 100u : 0u;
+  const uint32_t coolDuty = totalDuty - warmDuty;
+  auto phys = [&](uint32_t logical) { return fl.activeHigh ? logical : full - logical; };
+  ledcWrite(fl.gpio, phys(coolDuty));
+  if (dual) ledcWrite(fl.gpioWarm, phys(warmDuty));
+}
+
+// The flashing clean-up refresh of whatever the canvas holds: every pixel is
+// driven, so no ghosting survives it.
+static void cleanRefresh() {
+  const bool uc = supportsQuickUc8179();
+  if (uc) {
+    uc8179RailsOff();
+    uc8179WaitIdle(false);
+  }
+  g_display.displayBuffer(EInkDisplay::HALF_REFRESH, uc);
+  epdAfterSdkRefresh();
+  syncShadow(g_display.getFrameBuffer());
+  g_fastCount = 0;
+  g_cleanDone = true;
+}
+
 void show(Refresh mode) {
   const bool uc = supportsQuickUc8179();
-  const bool quick = g_fastFrames > 0 && (supportsQuickSsd1677() || (uc && mode == Refresh::Fast));
-  bool clean = mode == Refresh::Clean || !g_cleanDone;
-  if (mode == Refresh::Page) {
-    if (uc) {
-      if (g_ucQuickDirty || g_fastCount >= kUcPagesBeforeClean) clean = true;
-    } else if (g_fastCount >= (quick ? kQuickBeforeClean : kFastBeforeClean)) {
-      clean = true;
-    }
+  if (uc && !g_shadow) {
+    g_shadow = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(kRows) * kCols, MALLOC_CAP_SPIRAM));
   }
+  // Every update that is not a clean-up refresh is a quick one: typing, moving
+  // about and whole-screen changes alike. The flashing clean-up refresh runs
+  // when asked for by name, and on a whole-screen change once enough quick
+  // updates have piled up.
+  const bool quick = g_fastFrames > 0 && supportsQuick();
+  bool clean = mode == Refresh::Clean || !g_cleanDone;
+  if (mode == Refresh::Page && g_fastCount >= (quick ? kQuickBeforeClean : kFastBeforeClean)) clean = true;
   const uint32_t start = millis();
   const uint8_t* fb = g_display.getFrameBuffer();
   const Dirty dirty = rehash(fb);
   const bool hadBaseline = g_hashValid;
   g_hashValid = true;
   if (clean) {
-    if (uc) uc8179RailsOff();
-    g_display.displayBuffer(EInkDisplay::HALF_REFRESH, uc);
-    epdAfterSdkRefresh();
-    g_fastCount = 0;
-    g_cleanDone = true;
-    g_ucQuickDirty = false;
+    cleanRefresh();
     Serial.printf("[epd] clean %u ms\n", static_cast<unsigned>(millis() - start));
     return;
   }
@@ -758,34 +976,61 @@ void show(Refresh mode) {
   const int cols = dirty.c1 - dirty.c0 + 1;
   const int rows = dirty.r1 - dirty.r0 + 1;
   const uint32_t windowBytes = static_cast<uint32_t>(cols) * static_cast<uint32_t>(rows);
+  // What the quick update sends: the one window around everything that changed
+  // or, on the X4 Pro when that is too large, a window for each place.
+  Dirty rects[kMaxDirtyRects];
+  int nRects = 1;
+  rects[0] = dirty;
+  uint32_t quickBytes = windowBytes;
+  bool large = false;  // X4 Pro: a large window, shown holding the pixels that do not change
+  if (uc && quick && windowBytes > kMaxUcQuickBytes) {
+    nRects = splitDirty(fb, rects);
+    quickBytes = 0;
+    for (int i = 0; i < nRects; ++i) {
+      quickBytes += static_cast<uint32_t>(rects[i].c1 - rects[i].c0 + 1) * static_cast<uint32_t>(rects[i].r1 - rects[i].r0 + 1);
+    }
+    if (nRects == 0 || quickBytes > kMaxUcQuickBytes) {
+      nRects = 1;
+      rects[0] = dirty;
+      quickBytes = windowBytes;
+      large = true;
+    }
+  }
   ++g_fastCount;
   if (quick) {
-    const bool hold = ++g_quickSinceHold >= kHoldEvery;
-    if (hold) g_quickSinceHold = 0;
-    const Lut lut = hold ? Lut::TypeHold : Lut::Type;
-    const bool ok = uc ? uc8179QuickUpdate(lut, fb, dirty.c0, dirty.r0, cols, rows)
-                       : epdQuickUpdate(lut, fb, dirty.c0, dirty.r0, cols, rows);
+    bool ok = true;
+    bool anyHold = false;
+    for (int i = 0; i < nRects && ok; ++i) {
+      const bool hold = large || ++g_quickSinceHold >= kHoldEvery;
+      if (hold) g_quickSinceHold = 0;
+      anyHold = anyHold || hold;
+      const Lut lut = hold ? Lut::TypeHold : Lut::Type;
+      const Dirty& d = rects[i];
+      const int dc = d.c1 - d.c0 + 1;
+      const int dr = d.r1 - d.r0 + 1;
+      ok = uc ? uc8179QuickUpdate(lut, fb, d.c0, d.r0, dc, dr) : epdQuickUpdate(lut, fb, d.c0, d.r0, dc, dr);
+    }
     if (!ok) {
       // The panel did not answer in time: fall back to a full clean refresh so
       // the screen and the controller's memories are known to agree again.
       Serial.println("[epd] quick update timed out; cleaning");
-      if (uc) uc8179RailsOff();
-      g_display.displayBuffer(EInkDisplay::HALF_REFRESH, uc);
-      epdAfterSdkRefresh();
-      g_fastCount = 0;
-      g_ucQuickDirty = false;
+      cleanRefresh();
       return;
     }
-    if (uc) g_ucQuickDirty = true;
+    syncShadow(fb);
     g_settlePending = true;
     g_lastQuickMs = millis();
-    Serial.printf("[epd] quick %u ms (%u bytes)%s\n", static_cast<unsigned>(millis() - start),
-                  static_cast<unsigned>(windowBytes), hold ? " hold" : "");
+    Serial.printf("[epd] quick %u ms (%u bytes, %d window%s)%s\n", static_cast<unsigned>(millis() - start),
+                  static_cast<unsigned>(quickBytes), nRects, nRects == 1 ? "" : "s", anyHold ? " hold" : "");
     return;
   }
   // Panel's own waveform, through the SDK; small changes as a window.
-  if (uc) uc8179RailsOff();
-  const bool window = windowBytes <= kMaxWindowBytes && largestFreeBlock() > windowBytes + 4096;
+  if (uc) {
+    uc8179RailsOff();
+    uc8179WaitIdle(false);
+  }
+  const bool window =
+      mode == Refresh::Fast && windowBytes <= kMaxWindowBytes && largestFreeBlock() > windowBytes + 4096;
   if (window) {
     g_display.displayWindow(static_cast<uint16_t>(dirty.c0 * 8), static_cast<uint16_t>(dirty.r0),
                             static_cast<uint16_t>(cols * 8), static_cast<uint16_t>(rows), uc);
@@ -793,6 +1038,7 @@ void show(Refresh mode) {
     g_display.displayBuffer(EInkDisplay::FAST_REFRESH, uc);
   }
   epdAfterSdkRefresh();
+  syncShadow(fb);
   Serial.printf("[epd] fast %s %u ms (%u bytes)\n", window ? "window" : "frame",
                 static_cast<unsigned>(millis() - start), static_cast<unsigned>(window ? windowBytes : kRows * kCols));
 }
@@ -859,10 +1105,35 @@ bool pollButton(xcore::KeyEvent& ev) {
   return true;
 }
 
+void drainBackButtons() {
+  if (!g_buttonQueue) return;
+  uint8_t kept[kButtonQueueLen];
+  int keptCount = 0;
+  uint8_t raw = 0;
+  for (int i = 0; i < kButtonQueueLen && xQueueReceive(g_buttonQueue, &raw, 0) == pdTRUE; ++i) {
+    const auto k = static_cast<xcore::Key>(raw);
+    if (k == xcore::Key::BtnBack || k == xcore::Key::BtnBackLong) continue;
+    kept[keptCount++] = raw;
+  }
+  for (int i = 0; i < keptCount; ++i) xQueueSend(g_buttonQueue, &kept[i], 0);
+}
+
 bool hasTouch() { return g_input.hasTouch(); }
 
 bool pollTouch(TouchEvent& ev) {
   return g_touchQueue && xQueueReceive(g_touchQueue, &ev, 0) == pdTRUE;
+}
+
+bool touchDown(float& nx, float& ny) {
+  if (!g_input.hasTouch()) return false;
+  portENTER_CRITICAL(&g_touchLiveMux);
+  const bool down = g_touchDown;
+  if (down) {
+    nx = g_touchLiveNx;
+    ny = g_touchLiveNy;
+  }
+  portEXIT_CRITICAL(&g_touchLiveMux);
+  return down;
 }
 
 int batteryPercent() {
@@ -891,6 +1162,7 @@ uint32_t freeHeap() { return ESP.getFreeHeap(); }
 uint32_t largestFreeBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
 
 void deepSleep() {
+  parkFrontlight(true);
   if (supportsQuickUc8179()) {
     uc8179RailsOff();
   } else if (supportsQuickSsd1677()) {
@@ -903,6 +1175,7 @@ void deepSleep() {
 }
 
 void restart() {
+  parkFrontlight(false);
   SdMan.shutdown();
   ESP.restart();
   for (;;) {
@@ -918,6 +1191,7 @@ bool launcherPresent() {
 }
 
 void exitToLauncher() {
+  parkFrontlight(true);
   if (supportsQuickUc8179()) {
     uc8179RailsOff();
   } else {
@@ -1040,7 +1314,12 @@ bool switchToOtherApp() {
   }
   Serial.printf("[boot] next start: %s (record %u, sequence %u)\n", dest->label, static_cast<unsigned>(offset / kSector),
                 static_cast<unsigned>(sequence));
-  epdRailsOff();
+  parkFrontlight(false);
+  if (supportsQuickUc8179()) {
+    uc8179RailsOff();
+  } else {
+    epdRailsOff();
+  }
   SdMan.shutdown();
   ESP.restart();
   for (;;) {

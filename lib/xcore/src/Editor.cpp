@@ -1,5 +1,9 @@
 #include "xcore/Editor.h"
 
+#include <cstring>
+#include <string>
+#include <vector>
+
 namespace xcore {
 
 namespace {
@@ -22,11 +26,10 @@ struct Editor::VLine {
   bool last = false;    // final line of the document
   bool first = false;   // first visual line of its block
   bool tail = false;    // last visual line of its block
-  bool reveal = false;  // markup shown as typed
-  md::Pos from;         // where its tokens start
-  md::Pos drawEnd;      // end of what is drawn
-  md::Pos after;        // where the block's next line starts
-  md::Block block;
+  rt::Pos from;         // where its tokens start
+  rt::Pos drawEnd;      // end of what is drawn
+  rt::Pos after;        // where the block's next line starts
+  rt::Block block;
   const Font* font = nullptr;  // the block's font: line height and cursor size
   int height = 0;  // px the line takes, `lead` included
   int lead = 0;    // px of space above the text (before a heading)
@@ -60,7 +63,7 @@ void Editor::snapTop() {
   // neither the top nor the cursor is known to lie inside the text yet.
   const size_t size = buf_.size();
   const size_t t = top_ > size ? size : top_;
-  top_ = live_ ? liveLineContaining(t, paraStart(cursor_ > size ? size : cursor_)).start : lineContaining(t).start;
+  top_ = live_ ? liveLineContaining(t).start : lineContaining(t).start;
 }
 
 int Editor::lineAdvance() const { return font_->lineHeight + font_->px / 8; }
@@ -74,12 +77,16 @@ void Editor::reset(size_t cursor) {
          guard++ < 3) {
     --cursor_;
   }
+  cursor_ = canon(cursor_);
+  anchor_ = cursor_;
+  hasPending_ = false;
+  holdWordStart_ = holdWordEnd_ = cursor_;
+  keepView_ = false;
   top_ = 0;
   halfPage_ = 0;
   viewMoved_ = false;
   realign_ = true;
   preferredX_ = -1;
-  parser_.reset();  // the text is new
   ensureVisible();
 }
 
@@ -219,7 +226,6 @@ size_t Editor::offsetAtX(const Line& line, int x) const {
 
 void Editor::afterEdit() {
   preferredX_ = -1;
-  parser_.fenceEdited();
   // An edit can pull a word up onto the line above the top of the screen, so
   // the stored top may no longer begin a line. If so, the lines above the view
   // are no longer a whole number of half pages either.
@@ -228,71 +234,158 @@ void Editor::afterEdit() {
   if (top_ != before) realign_ = true;
 }
 
+bool Editor::deleteSelection() {
+  if (!hasSelection()) return false;
+  eraseRange(selStart(), selEnd());
+  return true;
+}
+
+// Removes [a, b) and leaves the caret there. The text after the gap keeps the
+// style it had: where the style in force before the gap differs, a style code
+// is put in to say so.
+void Editor::eraseRange(size_t a, size_t b) {
+  const size_t size = buf_.size();
+  if (b > size) b = size;
+  if (a >= b) return;
+  const uint8_t after = styleAt(b);
+  buf_.erase(a, b - a);
+  if (a < buf_.size() && buf_.at(a) != '\n' && styleAt(a) != after) {
+    const char code = rt::styleCode(after);
+    buf_.insert(a, &code, 1);  // one byte where more than one was just removed: it fits
+  }
+  cursor_ = anchor_ = a;
+  hasPending_ = false;
+  normalizePara(a);
+  cursor_ = anchor_ = canon(cursor_);
+  keepView_ = false;
+  afterEdit();
+}
+
 bool Editor::insert(const char* text, size_t len) {
   if (len == 0) return false;
-  parser_.keepFenceBefore(cursor_);
+  if (hasSelection()) {
+    const size_t selLen = selEnd() - selStart();
+    if (len > selLen && buf_.size() - selLen + len > buf_.capacity()) return false;
+    eraseRange(selStart(), selEnd());
+  }
   if (!buf_.insert(cursor_, text, len)) return false;
   cursor_ += len;
+  anchor_ = cursor_;
+  hasPending_ = false;
+  keepView_ = false;
   afterEdit();
   return true;
 }
 
 bool Editor::backspace() {
-  if (cursor_ == 0) return false;
-  const size_t p = prevChar(cursor_);
-  parser_.keepFenceBefore(p);
-  buf_.erase(p, cursor_ - p);
-  cursor_ = p;
-  afterEdit();
+  if (hasSelection()) return deleteSelection();
+  const size_t ps = paraStart(cursor_);
+  size_t lead = ps;  // end of the codes the paragraph starts with
+  while (lead < buf_.size() && rt::isCode(buf_.at(lead))) ++lead;
+  if (cursor_ <= lead) {
+    // At the start of the paragraph's text. A heading or list item becomes a
+    // plain paragraph first; a plain one joins the paragraph above.
+    if (kindAt(ps) != rt::Kind::Para) {
+      buf_.erase(ps, 1);
+      cursor_ = anchor_ = canon(cursor_ > ps ? cursor_ - 1 : ps);
+      hasPending_ = false;
+      keepView_ = false;
+      afterEdit();
+      return true;
+    }
+    if (ps == 0) return false;
+    eraseRange(ps - 1, cursor_);
+    return true;
+  }
+  eraseRange(prevChar(cursor_), cursor_);
   return true;
 }
 
 bool Editor::del() {
-  if (cursor_ >= buf_.size()) return false;
-  parser_.keepFenceBefore(cursor_);
-  buf_.erase(cursor_, nextChar(cursor_) - cursor_);
-  afterEdit();
+  if (hasSelection()) return deleteSelection();
+  const size_t size = buf_.size();
+  size_t i = cursor_;
+  while (i < size && rt::isCode(buf_.at(i))) ++i;
+  if (i >= size) return false;
+  size_t end = nextChar(i);
+  // A line break goes together with the kind of the paragraph it joined on.
+  if (buf_.at(i) == '\n' && end < size && rt::isKindCode(buf_.at(end))) ++end;
+  const size_t at = cursor_;
+  eraseRange(i, end);
+  cursor_ = anchor_ = canon(at < buf_.size() ? at : buf_.size());
   return true;
 }
 
 bool Editor::deleteWordBack() {
+  if (hasSelection()) return deleteSelection();
   if (cursor_ == 0) return false;
   const size_t from = cursor_;
   wordLeft();
-  parser_.keepFenceBefore(cursor_);
-  buf_.erase(cursor_, from - cursor_);
-  afterEdit();
+  if (cursor_ >= from) return false;
+  eraseRange(cursor_, from);
   return true;
 }
 
 // --- Movement ---------------------------------------------------------------
 
-void Editor::left() {
-  if (cursor_ > 0) cursor_ = prevChar(cursor_);
+void Editor::left(bool select) {
+  keepView_ = false;
   preferredX_ = -1;
+  if (!select && hasSelection()) {
+    cursor_ = canon(selStart());
+    anchor_ = cursor_;
+    return;
+  }
+  // Back over one character that shows (or a line break), and any codes on the way.
+  size_t p = cursor_;
+  while (p > 0) {
+    p = prevChar(p);
+    if (!rt::isCode(buf_.at(p))) break;
+  }
+  cursor_ = p;
+  settle(select);
 }
 
-void Editor::right() {
-  if (cursor_ < buf_.size()) cursor_ = nextChar(cursor_);
+void Editor::right(bool select) {
+  keepView_ = false;
   preferredX_ = -1;
+  if (!select && hasSelection()) {
+    cursor_ = canon(selEnd());
+    anchor_ = cursor_;
+    return;
+  }
+  size_t p = cursor_;
+  const size_t size = buf_.size();
+  while (p < size) {
+    const bool code = rt::isCode(buf_.at(p));
+    p = nextChar(p);
+    if (!code) break;
+  }
+  cursor_ = p;
+  settle(select);
 }
 
-void Editor::wordLeft() {
+void Editor::wordLeft(bool select) {
   while (cursor_ > 0 && !isWordByte(buf_.at(cursor_ - 1))) --cursor_;
   while (cursor_ > 0 && isWordByte(buf_.at(cursor_ - 1))) --cursor_;
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
-void Editor::wordRight() {
+void Editor::wordRight(bool select) {
   const size_t size = buf_.size();
   while (cursor_ < size && isWordByte(buf_.at(cursor_))) ++cursor_;
   while (cursor_ < size && !isWordByte(buf_.at(cursor_))) ++cursor_;
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
-void Editor::moveVertical(int lines) {
+void Editor::moveVertical(int lines, bool select) {
+  keepView_ = false;
   if (live_) {
-    liveMoveVertical(lines);
+    liveMoveVertical(lines, select);
     return;
   }
   Line line = lineContaining(cursor_);
@@ -301,17 +394,19 @@ void Editor::moveVertical(int lines) {
   for (int n = lines; n > 0 && nextLine(line); --n) moved = true;
   for (int n = lines; n < 0 && prevLine(line); ++n) moved = true;
   if (moved) cursor_ = offsetAtX(line, preferredX_);
+  settle(select);
 }
 
-void Editor::up() { moveVertical(-1); }
-void Editor::down() { moveVertical(1); }
-void Editor::pageUp() { movePage(-1); }
-void Editor::pageDown() { movePage(1); }
+void Editor::up(bool select) { moveVertical(-1, select); }
+void Editor::down(bool select) { moveVertical(1, select); }
+void Editor::pageUp(bool select) { movePage(-1, select); }
+void Editor::pageDown(bool select) { movePage(1, select); }
 
-void Editor::movePage(int dir) {
+void Editor::movePage(int dir, bool select) {
+  keepView_ = false;
   ensureVisible();  // settle the view the move starts from
   if (live_) {
-    liveMovePage(dir);
+    liveMovePage(dir, select);
     return;
   }
   const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
@@ -347,36 +442,46 @@ void Editor::movePage(int dir) {
   if (topLine.start != top_) viewMoved_ = true;
   top_ = topLine.start;
   halfPage_ = static_cast<int>(k);
+  settle(select);
 }
 
-void Editor::lineStart() {
-  cursor_ = live_ ? liveLineContaining(cursor_, paraStart(cursor_)).start : lineContaining(cursor_).start;
+void Editor::lineStart(bool select) {
+  cursor_ = live_ ? liveLineContaining(cursor_).start : lineContaining(cursor_).start;
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
-void Editor::lineEnd() {
+void Editor::lineEnd(bool select) {
   if (live_) {
-    const VLine line = liveLineContaining(cursor_, paraStart(cursor_));
+    const VLine line = liveLineContaining(cursor_);
     cursor_ = line.tail ? line.end : prevChar(line.end);
   } else {
     cursor_ = lastCursorSlot(lineContaining(cursor_));
   }
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
-void Editor::docStart() {
+void Editor::docStart(bool select) {
   cursor_ = 0;
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
-void Editor::docEnd() {
+void Editor::docEnd(bool select) {
   cursor_ = buf_.size();
+  settle(select);
+  keepView_ = false;
   preferredX_ = -1;
 }
 
 // --- View -------------------------------------------------------------------
 
 bool Editor::ensureVisible() {
+  if (keepView_) return false;
   if (live_) return liveEnsureVisible();
   const Line target = lineContaining(cursor_);
   const bool pageMoved = viewMoved_;
@@ -417,12 +522,10 @@ bool Editor::ensureVisible() {
   return moved || pageMoved;
 }
 
-bool Editor::tap(int relX, int relY) {
+size_t Editor::offsetAt(int relX, int relY) const {
   const int x = relX < 0 ? 0 : relX;
-  const size_t old = cursor_;
   if (live_) {
-    const size_t rp = paraStart(cursor_);
-    VLine line = liveLineContaining(top_, rp);
+    VLine line = liveLineContaining(top_);
     VLine hit = line;
     bool pastEnd = false;
     int y = 0;
@@ -434,34 +537,554 @@ bool Editor::tap(int relX, int relY) {
       }
       hit = line;
       y += line.height;
-      if (!liveNext(line, rp)) {
+      if (!liveNext(line)) {
         pastEnd = true;
         break;
       }
       if (y + line.height > height_) break;
     }
-    cursor_ = pastEnd ? hit.end : liveOffsetAtX(hit, x);
-  } else {
-    const int step = lineAdvance();
-    int targetRow = relY < 0 ? 0 : relY / step;
-    if (targetRow >= rows_) targetRow = rows_ - 1;
-    Line line = lineAt(top_);
-    bool pastEnd = false;
-    for (int r = 0; r < targetRow; ++r) {
-      if (!nextLine(line)) {
-        pastEnd = true;
-        break;
-      }
+    return pastEnd ? hit.end : liveOffsetAtX(hit, x);
+  }
+  const int step = lineAdvance();
+  int targetRow = relY < 0 ? 0 : relY / step;
+  if (targetRow >= rows_) targetRow = rows_ - 1;
+  Line line = lineAt(top_);
+  bool pastEnd = false;
+  for (int r = 0; r < targetRow; ++r) {
+    if (!nextLine(line)) {
+      pastEnd = true;
+      break;
     }
-    cursor_ = pastEnd ? line.end : offsetAtX(line, x);
+  }
+  return pastEnd ? line.end : offsetAtX(line, x);
+}
+
+void Editor::wordBoundsAt(size_t pos, size_t& start, size_t& end) const {
+  const size_t size = buf_.size();
+  if (size == 0) {
+    start = end = 0;
+    return;
+  }
+  if (pos < size && isWordByte(buf_.at(pos))) {
+    start = end = pos;
+    while (start > 0 && isWordByte(buf_.at(start - 1))) --start;
+    while (end < size && isWordByte(buf_.at(end))) ++end;
+    return;
+  }
+  if (pos > 0 && isWordByte(buf_.at(pos - 1))) {
+    start = end = pos - 1;
+    while (start > 0 && isWordByte(buf_.at(start - 1))) --start;
+    while (end < size && isWordByte(buf_.at(end))) ++end;
+    return;
+  }
+  if (pos < size && buf_.at(pos) != '\n') {
+    start = pos;
+    end = nextChar(pos);
+    return;
+  }
+  start = end = pos;
+}
+
+// --- Formatting -----------------------------------------------------------------
+//
+// See RichText.h for the codes. Two rules keep them out of the writer's way:
+//
+//   The caret has one resting place for each spot on the screen (canon): right
+//   after the character before it, ahead of any codes there, so that typing
+//   takes that character's style; or, at the start of a paragraph, after the
+//   codes the paragraph starts with.
+//
+//   A paragraph holds no style code that changes nothing (normalizePara).
+
+size_t Editor::canon(size_t pos) const {
+  const size_t size = buf_.size();
+  if (pos > size) pos = size;
+  const size_t ps = paraStart(pos);
+  size_t back = pos;
+  while (back > ps && rt::isCode(buf_.at(back - 1))) --back;
+  if (back > ps) return back;
+  size_t fwd = ps;
+  while (fwd < size && rt::isCode(buf_.at(fwd))) ++fwd;
+  return fwd;
+}
+
+void Editor::settle(bool select) {
+  cursor_ = canon(cursor_);
+  if (!select) anchor_ = cursor_;
+}
+
+void Editor::canonCaret() {
+  if (anchor_ == cursor_) cursor_ = anchor_ = canon(cursor_);
+}
+
+uint8_t Editor::styleAt(size_t pos) const {
+  uint8_t style = 0;
+  for (size_t i = paraStart(pos); i < pos; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) style = rt::styleBits(c);
+  }
+  return style;
+}
+
+rt::Kind Editor::kindAt(size_t para) const {
+  return para < buf_.size() && rt::isKindCode(buf_.at(para)) ? static_cast<rt::Kind>(buf_.at(para)) : rt::Kind::Para;
+}
+
+bool Editor::paraEmpty(size_t para) const {
+  for (size_t i = para; i < buf_.size() && buf_.at(i) != '\n'; ++i) {
+    if (!rt::isCode(buf_.at(i))) return false;
+  }
+  return true;
+}
+
+void Editor::normalizePara(size_t pos) {
+  const size_t ps = paraStart(pos);
+  size_t i = ps;
+  if (i < buf_.size() && rt::isKindCode(buf_.at(i))) ++i;
+  uint8_t style = 0;
+  while (i < buf_.size() && buf_.at(i) != '\n') {
+    const char c = buf_.at(i);
+    bool drop = rt::isKindCode(c);  // a kind code belongs only at the start
+    if (rt::isStyleCode(c)) {
+      const bool last = i + 1 >= buf_.size() || buf_.at(i + 1) == '\n';
+      const bool superseded = !last && rt::isStyleCode(buf_.at(i + 1));
+      drop = last || superseded || rt::styleBits(c) == style;
+      if (!drop) style = rt::styleBits(c);
+    }
+    if (!drop) {
+      ++i;
+      continue;
+    }
+    buf_.erase(i, 1);
+    if (cursor_ > i) --cursor_;
+    if (anchor_ > i) --anchor_;
+    if (pendingAt_ > i) --pendingAt_;
+  }
+}
+
+std::string Editor::selectedText() const {
+  if (!hasSelection()) return {};
+  const size_t a = selStart();
+  const size_t b = selEnd();
+  std::string out;
+  const uint8_t style = styleAt(a);
+  if (style) out.push_back(rt::styleCode(style));  // so that it pastes as it looks
+  const size_t head = out.size();
+  out.resize(head + (b - a));
+  buf_.copy(a, b - a, &out[head]);
+  return out;
+}
+
+SelectionFormat Editor::selectionFormat() const {
+  SelectionFormat fmt;
+  if (!hasSelection()) return fmt;
+  const size_t a = selStart();
+  const size_t b = selEnd();
+  // A style counts when every character that shows has it.
+  uint8_t all = rt::kBold | rt::kItalic | rt::kUnderline;
+  uint8_t style = styleAt(a);
+  bool any = false;
+  for (size_t i = a; i < b; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) {
+      style = rt::styleBits(c);
+    } else if (c == '\n') {
+      style = 0;
+    } else if (!rt::isCode(c)) {
+      all &= style;
+      any = true;
+    }
+  }
+  if (any) {
+    fmt.bold = all & rt::kBold;
+    fmt.italic = all & rt::kItalic;
+    fmt.underline = all & rt::kUnderline;
+  }
+  // The heading level the paragraphs share, if they do.
+  rt::Kind common = kindAt(paraStart(a));
+  for (size_t i = a; i < b; ++i) {
+    if (buf_.at(i) == '\n' && i + 1 < b && kindAt(i + 1) != common) common = rt::Kind::Para;
+  }
+  if (common >= rt::Kind::Heading1 && common <= rt::Kind::Heading3) fmt.headingLevel = static_cast<uint8_t>(common);
+  return fmt;
+}
+
+SelectionFormat Editor::typingFormat() const {
+  SelectionFormat fmt;
+  if (hasSelection()) return fmt;
+  const uint8_t style = pendingValid() ? pending_ : styleAt(cursor_);
+  fmt.bold = style & rt::kBold;
+  fmt.italic = style & rt::kItalic;
+  fmt.underline = style & rt::kUnderline;
+  return fmt;
+}
+
+// Sets or clears one style bit over [a, b), which stays selected.
+bool Editor::applyStyle(size_t a, size_t b, uint8_t bit, bool on) {
+  const bool forward = anchor_ <= cursor_;
+  std::string out;
+  out.reserve(b - a + 8);
+  uint8_t was = styleAt(a);  // the style the text has now, as the walk goes
+  uint8_t now = was;         // the style in force in what has been written out
+  for (size_t i = a; i < b; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) {
+      was = rt::styleBits(c);
+    } else if (c == '\n') {
+      out.push_back(c);
+      was = now = 0;
+    } else if (rt::isKindCode(c)) {
+      out.push_back(c);
+    } else {
+      const uint8_t want = on ? static_cast<uint8_t>(was | bit) : static_cast<uint8_t>(was & ~bit);
+      if (want != now) {
+        out.push_back(rt::styleCode(want));
+        now = want;
+      }
+      out.push_back(c);
+    }
+  }
+  // What follows the selection keeps the style it had.
+  size_t selLen = out.size();
+  if (b < buf_.size() && buf_.at(b) != '\n' && now != was) out.push_back(rt::styleCode(was));
+  if (out.size() > b - a && buf_.size() + (out.size() - (b - a)) > buf_.capacity()) return false;
+  buf_.erase(a, b - a);
+  if (!buf_.insert(a, out.data(), out.size())) {
+    afterEdit();  // out of memory part-way: the text is intact but for its styles
+    return false;
+  }
+  anchor_ = forward ? a : a + selLen;
+  cursor_ = forward ? a + selLen : a;
+  hasPending_ = false;
+  // Tidy every paragraph touched, last first so the offsets above stay good.
+  for (size_t p = paraStart(a + out.size());;) {
+    normalizePara(p);
+    if (p <= a || p == 0) break;
+    p = paraStart(p - 1);
+  }
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::toggleStyle(uint8_t bit) {
+  if (bit != rt::kBold && bit != rt::kItalic && bit != rt::kUnderline) return false;
+  if (!hasSelection()) {
+    // For what is typed next. Nothing is written until then.
+    const uint8_t here = styleAt(cursor_);
+    pending_ = static_cast<uint8_t>((pendingValid() ? pending_ : here) ^ bit);
+    pendingAt_ = cursor_;
+    hasPending_ = pending_ != here;
+    return true;
+  }
+  const size_t a = selStart();
+  const size_t b = selEnd();
+  bool any = false;
+  bool all = true;
+  uint8_t style = styleAt(a);
+  for (size_t i = a; i < b; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) {
+      style = rt::styleBits(c);
+    } else if (c == '\n') {
+      style = 0;
+    } else if (!rt::isCode(c)) {
+      any = true;
+      if (!(style & bit)) all = false;
+    }
+  }
+  if (!any) return false;
+  return applyStyle(a, b, bit, !all);
+}
+
+bool Editor::toggleKind(rt::Kind kind) {
+  // The paragraphs to change: those the selection touches (one that it only
+  // reaches the start of does not count), or the cursor's.
+  const size_t a = selStart();
+  const size_t b = selEnd();
+  std::vector<size_t> paras;
+  bool allMatch = true;
+  for (size_t ps = paraStart(a);;) {
+    paras.push_back(ps);
+    if (kindAt(ps) != kind) allMatch = false;
+    size_t nl = ps;
+    while (nl < buf_.size() && buf_.at(nl) != '\n') ++nl;
+    if (nl >= buf_.size() || nl + 1 >= b) break;
+    ps = nl + 1;
+  }
+  size_t grow = 0;
+  if (!allMatch) {
+    for (size_t ps : paras) {
+      if (kindAt(ps) == rt::Kind::Para) ++grow;
+    }
+  }
+  if (grow > 0 && buf_.size() + grow > buf_.capacity()) return false;
+
+  const char code = rt::kindCode(kind);
+  bool changed = false;
+  for (size_t idx = paras.size(); idx > 0; --idx) {  // last first: earlier offsets stay good
+    const size_t ps = paras[idx - 1];
+    const bool has = kindAt(ps) != rt::Kind::Para;
+    int delta = 0;
+    if (allMatch) {
+      buf_.erase(ps, 1);
+      delta = -1;
+    } else if (has) {
+      if (buf_.at(ps) == code) continue;
+      buf_.erase(ps, 1);
+      buf_.insert(ps, &code, 1);
+    } else {
+      if (!buf_.insert(ps, &code, 1)) continue;
+      delta = 1;
+    }
+    changed = true;
+    if (delta > 0) {
+      if (cursor_ >= ps) ++cursor_;
+      if (anchor_ >= ps) ++anchor_;
+    } else if (delta < 0) {
+      if (cursor_ > ps) --cursor_;
+      if (anchor_ > ps) --anchor_;
+    }
+  }
+  if (!changed) return false;
+  hasPending_ = false;
+  canonCaret();
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::toggleHeading(int level) {
+  if (level < 1 || level > 3) return false;
+  return toggleKind(static_cast<rt::Kind>(level));
+}
+
+bool Editor::toggleList(bool numbered) { return toggleKind(numbered ? rt::Kind::Numbered : rt::Kind::Bullet); }
+
+bool Editor::typeNewline() {
+  const size_t ps = paraStart(cursor_);
+  const rt::Kind kind = kindAt(ps);
+  const bool list = kind == rt::Kind::Bullet || kind == rt::Kind::Numbered;
+  if (list && paraEmpty(ps)) {
+    // Enter on an empty list item ends the list.
+    buf_.erase(ps, 1);
+    cursor_ = anchor_ = canon(ps);
+    keepView_ = false;
+    afterEdit();
+    return true;
+  }
+  const uint8_t style = pendingValid() ? pending_ : styleAt(cursor_);
+  bool rest = false;  // text follows the cursor in this paragraph
+  for (size_t i = cursor_; i < buf_.size() && buf_.at(i) != '\n'; ++i) {
+    if (!rt::isCode(buf_.at(i))) {
+      rest = true;
+      break;
+    }
+  }
+  std::string s = "\n";
+  if (list) s.push_back(rt::kindCode(kind));
+  if (rest && style) s.push_back(rt::styleCode(style));  // the rest keeps the style it had
+  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  const size_t brk = cursor_;
+  cursor_ += s.size();
+  anchor_ = cursor_;
+  normalizePara(cursor_);
+  normalizePara(brk);
+  cursor_ = anchor_ = canon(cursor_);
+  // The style carries on in the new paragraph.
+  hasPending_ = style != 0 && styleAt(cursor_) != style;
+  pending_ = style;
+  pendingAt_ = cursor_;
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::type(const char* text, size_t len) {
+  if (len == 0) return false;
+  if (hasSelection()) {
+    const size_t selLen = selEnd() - selStart();
+    if (len > selLen && buf_.size() - selLen + len > buf_.capacity()) return false;
+    eraseRange(selStart(), selEnd());
+  }
+  if (len == 1 && text[0] == '\n') return typeNewline();
+  const uint8_t here = styleAt(cursor_);
+  const uint8_t want = pendingValid() ? pending_ : here;
+  if (want == here) return insert(text, len);
+  // The chosen style, the text, and the style that was there for what follows.
+  std::string s;
+  s.reserve(len + 2);
+  s.push_back(rt::styleCode(want));
+  s.append(text, len);
+  s.push_back(rt::styleCode(here));
+  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  cursor_ += 1 + len;
+  anchor_ = cursor_;
+  hasPending_ = false;
+  normalizePara(cursor_);
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::paste(const char* text, size_t len) {
+  if (len == 0) return false;
+  if (hasSelection()) {
+    const size_t selLen = selEnd() - selStart();
+    if (len > selLen && buf_.size() - selLen + len > buf_.capacity()) return false;
+    eraseRange(selStart(), selEnd());
+  }
+  // A kind code is kept only where it would start a paragraph; other control
+  // characters are dropped.
+  const size_t ps = paraStart(cursor_);
+  const bool atStart = cursor_ == ps && kindAt(ps) == rt::Kind::Para;
+  std::string s;
+  s.reserve(len);
+  for (size_t i = 0; i < len; ++i) {
+    const char c = text[i];
+    if (rt::isKindCode(c)) {
+      if ((i == 0 && atStart) || (i > 0 && text[i - 1] == '\n')) s.push_back(c);
+    } else if (rt::isStyleCode(c) || c == '\n' || c == '\t' || static_cast<unsigned char>(c) >= 0x20) {
+      s.push_back(c);
+    }
+  }
+  if (s.empty()) return false;
+  const uint8_t before = styleAt(cursor_);
+  const size_t first = cursor_;
+  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  cursor_ += s.size();
+  // What follows keeps the style it had.
+  if (cursor_ < buf_.size() && buf_.at(cursor_) != '\n' && styleAt(cursor_) != before) {
+    const char code = rt::styleCode(before);
+    buf_.insert(cursor_, &code, 1);
+  }
+  anchor_ = cursor_;
+  hasPending_ = false;
+  for (size_t p = paraStart(cursor_);;) {
+    normalizePara(p);
+    if (p <= first || p == 0) break;
+    p = paraStart(p - 1);
+  }
+  cursor_ = anchor_ = canon(cursor_);
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+void Editor::resizeView(int rows, int height) {
+  rows_ = rows < 1 ? 1 : rows;
+  if (live_) {
+    height_ = height;
+    rows_ = height / lineAdvance() < 1 ? 1 : height / lineAdvance();
+  }
+}
+
+bool Editor::clearSelection() {
+  if (anchor_ == cursor_) return false;
+  anchor_ = cursor_;
+  keepView_ = false;
+  return true;
+}
+
+bool Editor::tap(int relX, int relY) {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  cursor_ = offsetAt(relX, relY);
+  anchor_ = cursor_;
+  keepView_ = false;
+  preferredX_ = -1;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
+}
+
+bool Editor::selectWordAt(int relX, int relY) {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  const size_t pos = offsetAt(relX, relY);
+  size_t s = pos, e = pos;
+  wordBoundsAt(pos, s, e);
+  anchor_ = s;
+  cursor_ = e;
+  keepView_ = false;
+  preferredX_ = -1;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
+}
+
+bool Editor::selectParagraphAt(int relX, int relY) {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  const size_t pos = offsetAt(relX, relY);
+  const size_t s = paraStart(pos);
+  size_t e = pos;
+  const size_t size = buf_.size();
+  while (e < size && buf_.at(e) != '\n') ++e;
+  anchor_ = s;
+  cursor_ = e;
+  keepView_ = false;
+  preferredX_ = -1;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
+}
+
+bool Editor::selectAll() {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  if (buf_.empty()) {
+    anchor_ = cursor_ = 0;
+    keepView_ = false;
+  } else {
+    anchor_ = 0;
+    cursor_ = buf_.size();
+    keepView_ = true;
   }
   preferredX_ = -1;
-  return cursor_ != old;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
+}
+
+bool Editor::beginHoldSelect(int relX, int relY) {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  const size_t pos = offsetAt(relX, relY);
+  size_t s = pos, e = pos;
+  wordBoundsAt(pos, s, e);
+  holdWordStart_ = s;
+  holdWordEnd_ = e;
+  anchor_ = s;
+  cursor_ = e;
+  keepView_ = false;
+  preferredX_ = -1;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
+}
+
+bool Editor::updateHoldSelect(int relX, int relY) {
+  const size_t oldCursor = cursor_;
+  const size_t oldAnchor = anchor_;
+  const size_t pos = offsetAt(relX, relY);
+  if (pos >= holdWordEnd_) {
+    anchor_ = holdWordStart_;
+    cursor_ = pos;
+  } else if (pos < holdWordStart_) {
+    anchor_ = holdWordEnd_;
+    cursor_ = pos;
+  } else {
+    anchor_ = holdWordStart_;
+    cursor_ = holdWordEnd_;
+  }
+  keepView_ = false;
+  preferredX_ = -1;
+  canonCaret();
+  return cursor_ != oldCursor || anchor_ != oldAnchor;
 }
 
 bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
   if (live_) return liveDraw(canvas, x0, y0, showCursor);
   const bool scrolled = ensureVisible();
+  const bool sel = hasSelection();
+  const size_t selS = sel ? selStart() : 0;
+  const size_t selE = sel ? selEnd() : 0;
   const int advance = lineAdvance();
   Line line = lineAt(top_);
   for (int row = 0; row < rows_; ++row) {
@@ -478,9 +1101,22 @@ bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
       x += advanceOf(cp);
       i += len;
     }
+    if (sel) {
+      const size_t s0 = selS > line.start ? selS : line.start;
+      const size_t s1 = selE < line.end ? selE : line.end;
+      const bool nlSel = line.hard && selS <= line.end && selE > line.end;
+      if (s0 < s1 || nlSel) {
+        int hx0 = xOfOffset(line, s0 < s1 ? s0 : line.end);
+        int hx1 = xOfOffset(line, s0 < s1 ? s1 : line.end);
+        if (nlSel) hx1 += font_->advance(' ');
+        if (hx0 < 0) hx0 = 0;
+        if (hx1 > width_) hx1 = width_;
+        if (hx1 > hx0) canvas.invertRect(x0 + hx0, top, hx1 - hx0, font_->lineHeight);
+      }
+    }
     const bool cursorHere = cursor_ == line.end ? (line.hard || line.last) : cursorX >= 0;
     if (cursor_ == line.end && cursorHere) cursorX = x;
-    if (showCursor && cursorHere) {
+    if (showCursor && !sel && cursorHere) {
       // Spaces can hang past the right margin; keep the cursor on screen there.
       if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
       // One pixel left of the pen position, so the bar sits between characters
@@ -492,35 +1128,21 @@ bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
   return scrolled;
 }
 
-// --- Rendered layout ------------------------------------------------------------
+// --- Formatted layout -------------------------------------------------------------
 //
-// Each source line is one Markdown block, wrapped into visual lines. The block
-// that holds the cursor is laid out "revealed" (its markup shown as typed);
-// every other block hides its markup. Which block that is, is passed around as
-// revealPara, the offset at which it starts.
-//
-// Three things are the same whether a block is revealed or not, so that moving
-// the cursor through the text does not make it jump: an empty line is a full
-// line high, a line of ``` is shown as typed, and a heading keeps its size and
-// the space above it.
+// Each paragraph is one block (rt::Block), wrapped into visual lines. An empty
+// paragraph is a full line high, and a heading has space above it.
 
 void Editor::liveFill(VLine& l) const {
-  const md::Block& b = l.block;
+  const rt::Block& b = l.block;
   const int bodyLine = lineAdvance();
   const Font& bf = face(b.bold ? Face::Bold : Face::Regular, b.sizeIdx);
   l.font = &bf;
-  l.lead = (l.first && b.kind == md::Kind::Heading && b.lineStart > 0) ? bodyLine / 2 : 0;
+  l.lead = (l.first && b.level > 0 && b.lineStart > 0) ? bodyLine / 2 : 0;
   l.height = l.lead + bf.lineHeight + bf.px / 8;
-  l.indent = (l.reveal && b.kind != md::Kind::CodeLine) ? 0 : b.indent;
-  if (!l.reveal && (b.kind == md::Kind::Blank || b.kind == md::Kind::Rule)) {
-    // Nothing of the line is drawn as text.
-    l.drawEnd = l.from;
-    l.after = l.from;
-    l.tail = true;
-  } else {
-    l.after = parser_.breakLine(l.from, b, width_ - l.indent, &l.drawEnd, l.reveal);
-    l.tail = l.after.off >= b.contentEnd;
-  }
+  l.indent = b.indent;
+  l.after = parser_.breakLine(l.from, b, width_ - l.indent, &l.drawEnd);
+  l.tail = l.after.off >= b.contentEnd;
   l.start = l.first ? b.lineStart : l.from.off;
   if (l.tail) {
     l.end = b.lineEnd;
@@ -533,12 +1155,11 @@ void Editor::liveFill(VLine& l) const {
   }
 }
 
-Editor::VLine Editor::liveFirst(size_t para, bool reveal) const {
+Editor::VLine Editor::liveFirst(size_t para) const {
   VLine l;
-  l.block = parser_.parseBlock(para, parser_.inFenceAt(para));
-  l.reveal = reveal || l.block.kind == md::Kind::FenceMarker;
+  l.block = parser_.parseBlock(para);
   l.first = true;
-  l.from = parser_.start(l.block, l.reveal);
+  l.from = parser_.start(l.block);
   liveFill(l);
   return l;
 }
@@ -551,19 +1172,18 @@ bool Editor::liveNextInBlock(VLine& l) const {
   return true;
 }
 
-bool Editor::liveNext(VLine& l, size_t revealPara) const {
+bool Editor::liveNext(VLine& l) const {
   if (liveNextInBlock(l)) return true;
   if (l.last) return false;
-  const size_t para = l.end + 1;
-  l = liveFirst(para, para == revealPara);
+  l = liveFirst(l.end + 1);
   return true;
 }
 
-bool Editor::livePrev(VLine& l, size_t revealPara) const {
+bool Editor::livePrev(VLine& l) const {
   if (!l.first) {
     // The line of the same block whose successor is this one.
     const size_t target = l.start;
-    VLine cur = liveFirst(l.block.lineStart, l.reveal);
+    VLine cur = liveFirst(l.block.lineStart);
     for (;;) {
       VLine next = cur;
       if (!liveNextInBlock(next) || next.start >= target) break;
@@ -573,17 +1193,15 @@ bool Editor::livePrev(VLine& l, size_t revealPara) const {
     return true;
   }
   if (l.start == 0) return false;
-  const size_t para = paraStart(l.start - 1);
-  VLine cur = liveFirst(para, para == revealPara);
+  VLine cur = liveFirst(paraStart(l.start - 1));
   while (liveNextInBlock(cur)) {
   }
   l = cur;
   return true;
 }
 
-Editor::VLine Editor::liveLineContaining(size_t offset, size_t revealPara) const {
-  const size_t para = paraStart(offset);
-  VLine l = liveFirst(para, para == revealPara);
+Editor::VLine Editor::liveLineContaining(size_t offset) const {
+  VLine l = liveFirst(paraStart(offset));
   // A wrap position belongs to the line after it; a block's last line takes
   // everything that is left, its newline included.
   while (!l.tail && offset >= l.end) liveNextInBlock(l);
@@ -592,10 +1210,10 @@ Editor::VLine Editor::liveLineContaining(size_t offset, size_t revealPara) const
 
 int Editor::liveXOf(const VLine& l, size_t offset) const {
   int x = l.indent;
-  md::Pos p = l.from;
-  while (p.off < l.drawEnd.off && p.off < offset) {
-    const md::Token t = parser_.nextToken(p, l.block, l.reveal);
-    if (t.eol) break;
+  rt::Pos p = l.from;
+  while (p.off < l.drawEnd.off) {
+    const rt::Token t = parser_.nextToken(p, l.block);
+    if (t.eol || offset < p.off) break;
     x += parser_.advanceOf(l.block, t);
   }
   return x;
@@ -604,11 +1222,11 @@ int Editor::liveXOf(const VLine& l, size_t offset) const {
 size_t Editor::liveOffsetAtX(const VLine& l, int x) const {
   const size_t limit = l.tail ? l.end : prevChar(l.end);
   int cx = l.indent;
-  md::Pos p = l.from;
-  while (p.off < limit) {
-    const size_t at = p.off;
-    const md::Token t = parser_.nextToken(p, l.block, l.reveal);
+  rt::Pos p = l.from;
+  while (p.off < l.drawEnd.off && p.off < limit) {
+    const rt::Token t = parser_.nextToken(p, l.block);
     if (t.eol) return limit;
+    const size_t at = p.off > l.start ? prevChar(p.off) : l.start;
     const int adv = parser_.advanceOf(l.block, t);
     if (cx + adv / 2 >= x) return at;  // nearer to the left edge of this character
     cx += adv;
@@ -616,41 +1234,43 @@ size_t Editor::liveOffsetAtX(const VLine& l, int x) const {
   return limit;
 }
 
-void Editor::liveMoveVertical(int lines) {
+void Editor::liveMoveVertical(int lines, bool select) {
   for (int n = lines < 0 ? -lines : lines; n > 0; --n) {
-    VLine line = liveLineContaining(cursor_, paraStart(cursor_));
+    VLine line = liveLineContaining(cursor_);
     if (preferredX_ < 0) preferredX_ = liveXOf(line, cursor_);
     if (lines > 0) {
       if (!liveNextInBlock(line)) {
-        if (line.last) return;
+        if (line.last) break;
         // Into the next block, laid out as it will be with the cursor in it.
-        line = liveFirst(line.end + 1, true);
+        line = liveFirst(line.end + 1);
       }
     } else if (!line.first) {
-      livePrev(line, line.block.lineStart);
+      livePrev(line);
     } else {
-      if (line.start == 0) return;
-      line = liveFirst(paraStart(line.start - 1), true);
+      if (line.start == 0) break;
+      line = liveFirst(paraStart(line.start - 1));
       while (liveNextInBlock(line)) {
       }
     }
     cursor_ = liveOffsetAtX(line, preferredX_);
   }
+  settle(select);
+  keepView_ = false;
 }
 
 bool Editor::liveEnsureVisible() {
-  const size_t rp = paraStart(cursor_);
-  const VLine target = liveLineContaining(cursor_, rp);
+  if (keepView_) return false;
+  const VLine target = liveLineContaining(cursor_);
   const bool pageMoved = viewMoved_;
   viewMoved_ = false;
   if (!realign_ && target.start >= top_) {
-    VLine line = liveLineContaining(top_, rp);
+    VLine line = liveLineContaining(top_);
     int y = 0;
     for (;;) {
       if (y > 0 && y + line.height > height_) break;      // `line` is the first that does not fit
       if (line.start == target.start) return pageMoved;  // already on screen
       y += line.height;
-      if (!liveNext(line, rp)) break;
+      if (!liveNext(line)) break;
     }
   }
   // The view has to move: as in the plain layout, to a half-page boundary
@@ -658,18 +1278,18 @@ bool Editor::liveEnsureVisible() {
   // the text area, and the view starts with the first line at or below it.
   const long half = height_ / 2 > 0 ? height_ / 2 : 1;
   long cursorY = 0;  // top of the cursor's line, from the start of the note
-  for (VLine line = liveFirst(0, rp == 0); line.start != target.start;) {
+  for (VLine line = liveFirst(0); line.start != target.start;) {
     cursorY += line.height;
-    if (!liveNext(line, rp)) break;
+    if (!liveNext(line)) break;
   }
   // The view for half page k; false if the cursor's line is not wholly in it.
   size_t start = 0;
   auto holds = [&](long k) {
-    VLine line = liveFirst(0, rp == 0);
+    VLine line = liveFirst(0);
     long y = 0;
     while (y < k * half) {
       const long h = line.height;
-      if (!liveNext(line, rp)) return false;  // the note ends before half page k begins
+      if (!liveNext(line)) return false;  // the note ends before half page k begins
       y += h;
     }
     start = line.start;
@@ -699,10 +1319,9 @@ bool Editor::liveEnsureVisible() {
   return moved || pageMoved;
 }
 
-void Editor::liveMovePage(int dir) {
-  const size_t rp = paraStart(cursor_);
+void Editor::liveMovePage(int dir, bool select) {
   const long half = height_ / 2 > 0 ? height_ / 2 : 1;
-  const VLine cur = liveLineContaining(cursor_, rp);
+  const VLine cur = liveLineContaining(cursor_);
   if (preferredX_ < 0) preferredX_ = liveXOf(cur, cursor_);
   // Where the cursor's line and the last line are, from the start of the note.
   long cursorY = 0;
@@ -710,12 +1329,12 @@ void Editor::liveMovePage(int dir) {
   long lastH = 0;
   {
     long y = 0;
-    for (VLine line = liveFirst(0, rp == 0);;) {
+    for (VLine line = liveFirst(0);;) {
       if (line.start == cur.start) cursorY = y;
       lastY = y;
       lastH = line.height;
       y += line.height;
-      if (!liveNext(line, rp)) break;
+      if (!liveNext(line)) break;
     }
   }
   // The view for half page k starts with the first line at or below k * half.
@@ -723,11 +1342,11 @@ void Editor::liveMovePage(int dir) {
   size_t viewStart = 0;
   long viewY = 0;
   auto viewOf = [&](long k) {
-    VLine line = liveFirst(0, rp == 0);
+    VLine line = liveFirst(0);
     long y = 0;
     while (y < k * half) {
       const long h = line.height;
-      if (!liveNext(line, rp)) return false;
+      if (!liveNext(line)) return false;
       y += h;
     }
     viewStart = line.start;
@@ -744,7 +1363,10 @@ void Editor::liveMovePage(int dir) {
   if (viewOf(halfPage_)) oldY = viewY;
   if (!viewOf(k)) {  // cannot happen for k <= maxK; leave the view where it is
     k = halfPage_;
-    if (!viewOf(k)) return;
+    if (!viewOf(k)) {
+      settle(select);
+      return;
+    }
   }
   // The cursor moves as far as the view does; where the view cannot move, the
   // cursor still moves half a page. It goes to the line in the new view nearest
@@ -754,7 +1376,7 @@ void Editor::liveMovePage(int dir) {
   long bestDistance = -1;
   {
     long y = 0;
-    for (VLine line = liveFirst(0, rp == 0);;) {
+    for (VLine line = liveFirst(0);;) {
       if (y >= viewY && y + line.height <= viewY + height_) {
         const long distance = y > wantY ? y - wantY : wantY - y;
         if (bestDistance < 0 || distance < bestDistance) {
@@ -763,44 +1385,65 @@ void Editor::liveMovePage(int dir) {
         }
       }
       y += line.height;
-      if (y > viewY + height_ || !liveNext(line, rp)) break;
+      if (y > viewY + height_ || !liveNext(line)) break;
     }
   }
   if (bestDistance >= 0) {
     // Laid out as it will be with the cursor in it: its marks showing.
-    const VLine line = liveLineContaining(best, paraStart(best));
+    const VLine line = liveLineContaining(best);
     cursor_ = liveOffsetAtX(line, preferredX_);
   }
   if (viewStart != top_) viewMoved_ = true;
   top_ = viewStart;
   halfPage_ = static_cast<int>(k);
+  settle(select);
 }
 
 void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool showCursor) const {
-  const md::Block& b = l.block;
+  const rt::Block& b = l.block;
   const Font& bf = *l.font;
   const int top = y + l.lead;
   const int baseline = top + bf.ascent;
-  const int lineH = l.height - l.lead;
-  if (!l.reveal) {
-    if (b.kind == md::Kind::Rule) canvas.fillRect(x0, top + lineH / 2, width_, 2);
-    if (l.first) parser_.drawMarker(canvas, b, x0, baseline);
-    if (b.kind == md::Kind::Quote) canvas.fillRect(x0 + 2, top, 3, lineH);
-  }
+  if (l.first) parser_.drawMarker(canvas, b, x0, baseline);
+  const bool sel = hasSelection();
+  const size_t selS = sel ? selStart() : 0;
+  const size_t selE = sel ? selEnd() : 0;
+  int hlStart = -1;
+  int hlEnd = -1;
   int x = l.indent;
   int cursorX = -1;
-  md::Pos p = l.from;
+  rt::Pos p = l.from;
   while (p.off < l.drawEnd.off) {
-    const size_t at = p.off;
-    const md::Token t = parser_.nextToken(p, b, l.reveal);
+    const rt::Token t = parser_.nextToken(p, b);
     if (t.eol) break;
-    if (at == cursor_) cursorX = x;
-    x += parser_.drawToken(canvas, b, t, x0 + x, baseline, x0 + width_);
+    if (cursorX < 0 && cursor_ < p.off) cursorX = x;
+    const size_t charStart = p.off > l.start ? prevChar(p.off) : l.start;
+    const int adv = parser_.drawToken(canvas, b, t, x0 + x, baseline, x0 + width_);
+    if (sel && p.off > selS && charStart < selE) {
+      const int tx0 = x < 0 ? 0 : x;
+      int tx1 = x + adv;
+      if (tx1 > width_) tx1 = width_;
+      if (tx1 > tx0) {
+        if (hlStart < 0 || tx0 < hlStart) hlStart = tx0;
+        if (tx1 > hlEnd) hlEnd = tx1;
+      }
+    }
+    x += adv;
   }
-  // Only the revealed block can hold the cursor, so the place found above is a
-  // character that was drawn.
-  const bool cursorHere = l.reveal && cursor_ >= l.start && (l.tail ? cursor_ <= l.end : cursor_ < l.end);
-  if (showCursor && cursorHere) {
+  if (sel && l.hard && selS <= l.end && selE > l.end) {
+    const int tx0 = x < 0 ? 0 : x;
+    int tx1 = x + bf.advance(' ');
+    if (tx1 > width_) tx1 = width_;
+    if (tx1 > tx0) {
+      if (hlStart < 0 || tx0 < hlStart) hlStart = tx0;
+      if (tx1 > hlEnd) hlEnd = tx1;
+    }
+  }
+  if (sel && hlStart >= 0 && hlEnd > hlStart) {
+    canvas.invertRect(x0 + hlStart, top, hlEnd - hlStart, bf.lineHeight);
+  }
+  const bool cursorHere = cursor_ >= l.start && (l.tail ? cursor_ <= l.end : cursor_ < l.end);
+  if (showCursor && !sel && cursorHere) {
     if (cursorX < 0) cursorX = x;  // after the last character
     // Spaces can hang past the right margin; keep the cursor on screen there.
     if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
@@ -811,14 +1454,13 @@ void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool sh
 bool Editor::liveDraw(Canvas& canvas, int x0, int y0, bool showCursor) {
   snapTop();  // the cursor may have moved to or from the block at the top, re-wrapping it
   const bool scrolled = liveEnsureVisible();
-  const size_t rp = paraStart(cursor_);
-  VLine line = liveLineContaining(top_, rp);
+  VLine line = liveLineContaining(top_);
   int y = 0;
   for (;;) {
     if (y > 0 && y + line.height > height_) break;
     liveDrawLine(canvas, line, x0, y0 + y, showCursor);
     y += line.height;
-    if (!liveNext(line, rp)) break;
+    if (!liveNext(line)) break;
   }
   return scrolled;
 }
@@ -829,6 +1471,7 @@ size_t Editor::wordCount() const {
   const size_t size = buf_.size();
   for (size_t i = 0; i < size; ++i) {
     const char c = buf_.at(i);
+    if (rt::isCode(c)) continue;  // formatting, not text
     const bool space = c == ' ' || c == '\n' || c == '\t' || c == '\r';
     if (!space && !inWord) ++words;
     inWord = !space;

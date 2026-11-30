@@ -1,6 +1,6 @@
 # XType
 
-A bare-bones, distraction-free Markdown writing firmware for the **Xteink X4**
+A bare-bones, distraction-free writing firmware for the **Xteink X4**
 (ESP32-C3) and **Xteink X4 Pro** (ESP32-S3), both verified on physical
 hardware. Install it in your browser over USB as the sole firmware or side by side
 with
@@ -12,8 +12,10 @@ launch it through
 - **[Architecture, User Guide & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how it was built, keyboard & button controls, and switching between XType and CrossPoint
 - **[Privacy Policy](https://xtype.aboutrussell.com/privacy.html)** · **[Terms of Service](https://xtype.aboutrussell.com/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
 
-Pair a Bluetooth LE keyboard, write plain or live-rendered Markdown, scroll in
-half-pages, and back notes up to Google Drive over your phone's hotspot.
+Pair a Bluetooth LE keyboard and write. Bold, italic, underline, headings and
+lists are a key command away (no Markdown, no marks to type), the page scrolls
+in half-pages, and notes are Rich Text files backed up to Google Drive over
+your phone's hotspot.
 
 ## Status
 
@@ -22,7 +24,7 @@ Running on an Xteink X4 side by side with patched CrossPoint Reader
 5.7 MB in `ota_1`); before that it ran standalone and under Launcher-X4. Checked
 on the device over its USB console, by reading back what the firmware drew and
 serial logs, and confirmed on hardware by the owner: starting at power-on and
-after sleep, new note, typing, word wrap, plain and rendered editing, the
+after sleep, new note, typing, word wrap, editing, the
 menus, font and orientation settings, renaming a note, autosave and reopening
 after a reset, an SD-card write/verify self-test, switching from XType's menu
 into CrossPoint, and switching back from CrossPoint's home screen into XType.
@@ -30,11 +32,14 @@ A Bluetooth keyboard has been paired and typed on, Wi-Fi joined, the Google
 sign-in completed, and a sync run: both notes on the test device then showed a
 sync time, and the clock it set survived a restart.
 
+That was with earlier builds. The current one, which replaces Markdown with
+built-in formatting and Rich Text notes, has so far been run on the X4 Pro only
+(see [Not yet verified](#not-yet-verified)).
+
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
-native SDMMC storage, CW2017 battery gauge, UC8179 quick partial-window typing
-waveforms with clean menu transitions, GT911 touch menus (hidden selection bar,
-dotted dividers, filled vector chevrons), touch cursor placement and swipe
+native SDMMC storage, CW2017 battery gauge, UC8179 quick partial-window
+updates, GT911 touch menus, touch cursor placement and swipe
 half-page scrolling, on-screen touch keyboard, capacitive Home short/long-press
 navigation, BLE keyboard typing, Google Drive sync, Time zone picker, and
 dual-booting with CrossPoint. See [Not yet verified](#not-yet-verified) for the
@@ -130,17 +135,19 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In every orientation on the X4, each menu draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro, selection markers and physical button boxes are hidden, rows use generous touch spacing with dotted dividers and filled `▶` / `◀` vector chevrons, tapping any menu item selects it directly (with wider `◀` Back and `◀ 1/2 ▶` page controls in the heading), and an on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; close it completely with its Hide key or the top-right keyboard icon, and tap that icon (or **On-screen keyboard** in Note settings) to bring it back at any time in all four orientations.
+In every orientation on the X4, each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro the button boxes are hidden and everything is tapped directly: round buttons for the actions, rounded cards for notes, and `<` / `>` page controls. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
+
+The home screen has buttons for New note, All notes, Sync, Keyboard, Wi-Fi and Settings (Keyboard and Wi-Fi show whether each is connected), with the most recent notes below.
 
 | Menu item | What it does |
 | --- | --- |
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Settings > | Font (Serif or Sans), Font size (XS to XL), Orientation, Screen updates (see [Screen speed](#screen-speed)), **Time zone** (23 global zones saved to `/XType/config.json`), and **Markdown ReadMe**: two pages listing the Markdown symbols and how to switch views |
+| Settings | Font (Serif or Sans), Font size (XS to XL), Orientation, and **Time zone** (23 global zones saved to `/XType/config.json`) |
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
 | Wi-Fi | Pick a network and type its password; remembered for syncing |
-| Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)) using clean-up refreshes and automatic 3× clock handshake retries |
+| Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)), with automatic 3× clock handshake retries |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
 
@@ -164,9 +171,12 @@ cycles portrait, landscape and their flipped versions.
 | Key | Action |
 | --- | --- |
 | Esc, or the Back button | X4: Menu · X4 Pro: short press bottom Home opens/closes Note settings, long press goes straight to Home menu |
-| Ctrl+P, OK button, or tap `[M↓]` / `Aa` | Switch between the plain and the rendered view (see below) |
-| Ctrl+I, hold OK, or long-press note (X4 Pro) | Note settings (2×2 stats infographic + Save / Sync, Rename, On-screen keyboard toggle, Markdown ReadMe, Home screen) |
-| Tap / swipe note (X4 Pro) | Tap anywhere in text to move the cursor (plain & rendered); swipe up/down or left/right to scroll half a page |
+| Ctrl+B / I / U, Ctrl+Shift+1 / 2 / 3 / 7 / 8 | Formatting (see [Formatting](#formatting)) |
+| Shift + arrows, Home, End, Page Up/Down | Highlight text |
+| Ctrl+A | Highlight the whole note |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (formatting included) |
+| Ctrl+, or the OK button | Note settings (see below) |
+| Tap / swipe note (X4 Pro) | Tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch; swipe up/down or left/right to scroll half a page |
 | Ctrl+S | Save now (saving is otherwise automatic) |
 | Ctrl+= / Ctrl+- | Larger / smaller text |
 | Ctrl+L | Redraw the screen cleanly (clears ghosting) |
@@ -186,8 +196,11 @@ at 5 s, and cleared on any report change, touch, or button press). While a
 repeatable key is held, XType also polls the keyboard every 150 ms via GATT and
 stops repeating if no answer arrives within 450 ms.
 
-The bar at the top of a note shows, from the right: the battery level, the
-view (the Markdown mark for plain, **Aa** for rendered), and the page.
+The bar at the top of a note shows the note's name, the page, and on the X4
+the battery level. On the X4 Pro it also has the on-screen keyboard button,
+`<` and `>` to turn half a page, and, when no Bluetooth keyboard is connected,
+a **Keyboard not connected** button that opens the Keyboard screen for
+pairing.
 
 The text moves half a page at a time. When typing runs off the bottom of the
 screen, the lower half of the page moves to the top and you carry on in the
@@ -196,37 +209,52 @@ then `Page 2`, `Page 2-1/2`, and so on. Moving up off the top does the same in
 the other direction, and Page Up / Page Down and the page buttons move half a
 page too.
 
-### Plain and rendered
+### Formatting
 
-A note can be shown, and written in, two ways. The OK button (or Ctrl+P)
-switches between them, and the choice is remembered.
+Formatting is done with key commands, and the text always reads as it will
+look: there are no marks to type and no second view. Hold Cmd or Ctrl:
 
-- **Plain**: the text exactly as typed, Markdown marks and all, in one font.
-- **Rendered**: the Markdown at work as you type. `# Title` becomes a heading
-  as soon as the space after the `#` is typed; `**bold**` turns bold when its
-  closing marks are typed.
+| Keys | Format |
+| --- | --- |
+| Cmd/Ctrl + B, I, U | **Bold**, *italic*, underline |
+| Cmd/Ctrl + Shift + 1, 2, 3 | Heading 1, 2, 3 |
+| Cmd/Ctrl + Shift + 7 | Numbered list |
+| Cmd/Ctrl + Shift + 8 | Bullet list |
 
-In the rendered view, the line the cursor is on shows its marks as typed, in
-the style they give, so the cursor is always on a character you can see. Every
-other line hides its marks: moving off a line hides them, moving onto it shows
-them again. Rendered: headings, **bold**, *italic*, `code`, ~~strikethrough~~,
-links, bullet / numbered / task lists, block quotes, rules and fenced code.
-Tables and images are shown as their source text.
+- **With text highlighted** (Shift + arrows, Home, End, Page Up/Down, or
+  Cmd/Ctrl+A for the whole note), bold, italic and underline apply to the
+  highlighted text; pressing the same keys again removes the format.
+- **With nothing highlighted**, they apply to what you type next: press
+  Cmd/Ctrl+B, type a word, press Cmd/Ctrl+B again. On the X4 Pro the top bar
+  shows `B`, `I`, `U` while they are on.
+- **Headings and lists** apply to the paragraph the cursor is in (or every
+  paragraph in the highlight); the same keys again make it plain text. Enter
+  in a list starts the next item, Enter on an empty item ends the list, and
+  Backspace at the start of a heading or list item makes it plain.
 
-Typing costs the same in both views unless a keystroke changes how a line is
-laid out (a line becoming a heading moves everything below it), in which case
-more of the screen is redrawn for that one keystroke.
+While text is highlighted, a bar along the bottom helps: on the X4 it lists
+the key commands; on the X4 Pro it has buttons to tap for **B**, *I*, U, H1,
+H2, H3, Copy, Cut and Delete (Paste once something has been copied). The text
+area ends above the bar, so it never covers the line you are on.
+
+Symbols such as `*`, `#` and `-` are ordinary characters and stay as typed.
+
+Notes are saved as Rich Text (`.rtf`) files in `/XType/notes`, a standard format that
+Word, Pages, Google Docs and TextEdit can open. Notes
+written with earlier versions of XType (Markdown `.md` files) are converted
+once, the first time this version starts: each is rewritten as `.rtf`, read
+back to check it, and only then is the old file removed.
 
 ### Note settings and times
 
-In a note, hold OK (about 0.7 s), press `Ctrl+I`, or on X4 Pro short-press the
-bottom capacitive Home button (short-pressing again returns to the note; long-pressing
-exits straight to the Home menu). A 2×2 infographic card at the top shows
-**Words**, **Synced words**, **Last saved**, and **Last synced**, with clickable
-items below: **Save / Sync** (starts a Google Drive sync directly from the open
-note with clean-up refreshes and up to 3 handshake retries), **Rename** (the next
-sync renames the Drive file instead of uploading a copy), **On-screen keyboard**
-(touch devices), **Markdown ReadMe**, and **Home screen**.
+In a note, press the OK button or `Cmd/Ctrl+,` or on X4 Pro short-press the
+bottom capacitive Home button (short-pressing again returns to the note;
+long-pressing exits straight to the Home menu). The screen shows the note's
+name, a card with **Last saved** and **Last synced** (each with its word
+count), and buttons for **Sync** (starts a Google Drive sync directly from the
+open note, with up to 3 handshake retries), **Rename** (the next sync renames
+the Drive file instead of uploading a copy), **Home**, and on the X4 Pro the
+backlight. A reminder of the formatting key commands is at the bottom.
 
 The X4 has no battery-backed clock. XType sets its clock from the network at
 each sync and carries it across sleep and restarts with the chip's low-power
@@ -239,41 +267,40 @@ zones saved to `/XType/config.json`) or via `xt tz <posix-tz>` over USB.
 ### Screen speed
 
 The X4's and X4 Pro's panels sit behind a controller chip, and every change to
-the screen is one update that has to finish before the next can start.
-**Screen updates**, under Settings, chooses how each one is done:
+the screen is one update that has to finish before the next can start. XType
+has one way of updating the screen, tuned for how soon a change shows:
 
-| Setting | Time per keystroke (measured) | How |
-| --- | --- | --- |
-| Crisp | about 520 ms (X4 SSD1677) | The panel's built-in partial waveform |
-| Fast (default) | about 130 ms (X4) / ~170 ms (X4 Pro UC8179) | XType's own waveform, 6 frames (3 on X4 Pro) |
-| Fastest | about 70 ms (X4 SSD1677) | XType's own waveform, 3 frames |
+- **Everything is a quick update**: typing, moving the cursor, highlighting,
+  page flips, menus and changes of screen. Only the pixels that changed are
+  driven, with XType's own short waveform (6 frames on the X4's SSD1677, 3 on
+  the X4 Pro's UC8179), and only the changed region is sent to the panel. On
+  the X4 Pro an update takes about 170 ms for a keystroke and up to about
+  320 ms for a whole screen (measured); on the X4, the same waveform measured
+  about 130 ms per keystroke in earlier builds.
+- **When you pause** (about a third of a second), a short settle pass darkens
+  the new text. It does not flash the screen.
+- **A clean refresh**, the one that flashes the whole screen black and white
+  and removes all ghosting, happens only: when you ask for it (a quick press
+  of the power button, or Ctrl+L in a note), on message, sleep and hand-over
+  screens, on the first screen after start-up, and at a change of the whole
+  screen once 250 quick updates have gone by since the last one.
 
-On the X4 Pro (`UC8179`), typing uses direct partial-window RAM writes and
-custom short waveforms (~170 ms per keystroke vs. ~670–810 ms for SDK full/window
-updates), and transitioning from quick typing into any menu automatically triggers
-a clearing clean-up refresh so custom typing LUTs never leave ghosting behind.
-
-Moving through a menu costs the same as a keystroke; a whole-screen change in
-Fast takes about 250 ms. Button presses made while the screen is updating are
-queued, so you can press ahead of the display.
-
-In Fast and Fastest only the pixels that changed are driven, and only the
-changed region is sent to the panel. New text appears lighter than in Crisp;
-when you pause, a short settle pass darkens it.
+Button presses and keys made while the screen is updating are queued, so you
+can type ahead of the display.
 
 The panel can only be scanned whole, and each scan disturbs the pixels that are
 not changing very slightly: a couple of hundred updates in a row (a key held
-down) leave the whole screen speckled grey. So every sixteenth update also
-gives the unchanged pixels one frame at the colour they already have. It takes
-no longer than a plain update. The technique is the one in a panel maker's own
-partial waveform (`lut_fast_metalio` in the FreeInk SDK), which does it on
-every update.
+down) leave the whole screen speckled grey. So every sixteenth update, and
+every update of a large area, also gives the unchanged pixels one frame at the
+colour they already have. It takes no longer than a plain update. The technique
+is the one in a panel maker's own partial waveform (`lut_fast_metalio` in the
+FreeInk SDK), which does it on every update.
 
-Ghosting still builds up faster than in Crisp: a quick press of the power
-button (or Ctrl+L in a note) clears it. The panel's power is dropped two
-seconds after the last update, because a powered panel that is not being
-updated fades towards grey, faster in bright light; the first keystroke after
-such a pause takes about 90 ms longer while it powers up again.
+Some ghosting does build up between clean refreshes; that is the price of the
+speed. The panel's power is dropped two seconds after the last update, because
+a powered panel that is not being updated fades towards grey, faster in bright
+light; the first keystroke after such a pause takes about 90 ms longer while it
+powers up again.
 
 ### Saving
 
@@ -299,6 +326,10 @@ note at the cursor.
   Latin letters or typographic punctuation display correctly; other scripts
   show as boxes (and are preserved in the file).
 - **Sync** is one-way, device to Drive.
+- **Files**: notes are Rich Text (`.rtf`). In other apps a list item appears
+  as its bullet or number, a tab, and the text, rather than as that app's own
+  list. Fonts and sizes other than XType's headings, colours, tables and
+  pictures in a `.rtf` file put on the card by hand are not kept.
 - **Clock**: set only by a sync, approximate between syncs (see
   [Note settings and times](#note-settings-and-times)).
 
@@ -329,17 +360,22 @@ note at the cursor.
   remain untested in hardware).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
-- How rendered editing looks and feels on the panel. Its layout, cursor and
-  scrolling are covered by host tests, and keys sent over the USB console took
-  the same time to appear as in the plain view (including the keystrokes that
-  turned a line into a heading and a word bold); it has not yet been used for
-  real writing.
-- Whether holding the unchanged pixels every sixteenth update is enough to
-  keep the screen from greying during long runs of typing in Fast and Fastest
-  (its owner saw the greying without it; the change has only been timed, not
-  yet seen), and how often those settings need a clean-up refresh. Their waveform was
-  written from the controller's documentation and timed on the device, but not
-  judged by eye by the author.
+- **The original X4 with this build.** Everything from "notes are Rich Text
+  files" on (formatting by key command, the selection bar with the key
+  commands, the one-time conversion of older notes, the screen updates as
+  described under [Screen speed](#screen-speed)) was written, flashed and used
+  on an X4 Pro. The X4 image is built from the same source and passes the same
+  host tests, but has not been run on an X4 since.
+- Opening a note's `.rtf` file in Word, Google Docs or Pages. The files were
+  checked with macOS `textutil`, which read the text, bold, italic, underline
+  and heading sizes back correctly.
+- A Google Drive sync from this build (the first one uploads every note again
+  as a `.rtf` file).
+- The touch Copy and Cut buttons, and the "No keyboard" pill in portrait: drawn
+  and covered by host tests, not pressed on the device by the author.
+- How often the screen wants a clean refresh in long sessions. Quick updates
+  are used for everything now; the waveforms were written from the
+  controllers' documentation and timed on the device.
 
 On its first ever start on the test device, creating the `/XType` folder failed
 partway and left an empty file of that name. The cause was not found: it has

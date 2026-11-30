@@ -25,8 +25,8 @@ html_in, screens_dir, html_out = sys.argv[1:4]
 html = open(html_in, encoding="utf-8").read()
 mapping = {
     "{{IMG_MENU}}": f"{screens_dir}/menu_portrait.png",
-    "{{IMG_LIVE}}": f"{screens_dir}/live_portrait_size2_heading.png",
-    "{{IMG_PLAIN}}": f"{screens_dir}/editor_portrait_size2.png",
+    "{{IMG_LIVE}}": f"{screens_dir}/select_portrait.png",
+    "{{IMG_SELECT}}": f"{screens_dir}/select_portrait_touch.png",
     "{{IMG_SLEEP}}": f"{screens_dir}/sleep_portrait.png",
 }
 for token, img_path in mapping.items():

@@ -15,10 +15,16 @@ bool sdReady();
 xcore::Canvas& canvas();
 // The panel-layout framebuffer behind the canvas (for the console's screen dump).
 const uint8_t* frameBuffer();
+void restoreFrameBuffer(const uint8_t* src);
+
+// Backlight / frontlight (X4 Pro dual cool/warm PWM). Safe no-op on X4.
+bool hasFrontlight();
+bool hasFrontlightWarmth();
+void setFrontlight(bool on, int brightness, int warmth);
 
 enum class Refresh {
   Fast,   // quick black/white update; leaves faint ghosting that accumulates
-  Page,   // whole-screen change: cleans up if enough fast updates have piled up
+  Page,   // whole-screen change: the same, but cleans up if enough updates have piled up
   Clean,  // always a flashing clean-up refresh
 };
 // Pushes the canvas to the panel. Blocks until the panel has finished.
@@ -41,6 +47,8 @@ void idle();
 
 // Polls the device buttons; returns true and fills `ev` for one press edge.
 bool pollButton(xcore::KeyEvent& ev);
+// Discards stale Back / Home-key presses queued before a screen settled.
+void drainBackButtons();
 
 // Touch support (X4 Pro GT911). When hasTouch() is false, pollTouch() returns false.
 bool hasTouch();
@@ -49,10 +57,16 @@ struct TouchEvent {
   float ny = 0;
   float endNx = 0;
   float endNy = 0;
+  uint32_t atMs = 0;
   bool longPress = false;
   bool swipe = false;
+  bool holdMove = false;
+  bool holdEnd = false;
 };
 bool pollTouch(TouchEvent& ev);
+// True while a finger is currently on the glass; writes the current normalized
+// native-panel coordinates [0, 1] for live slider dragging.
+bool touchDown(float& nx, float& ny);
 
 // 0..100, cached for a minute at a time.
 int batteryPercent();

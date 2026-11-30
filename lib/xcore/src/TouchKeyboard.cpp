@@ -20,7 +20,6 @@ enum class KeyKind : uint8_t {
   Left,
   Right,
   Tab,
-  Hide,
 };
 
 struct OskKey {
@@ -45,21 +44,21 @@ const OskRow kLettersRows[kRowCount] = {
     {10, 0, {chKey('q'), chKey('w'), chKey('e'), chKey('r'), chKey('t'), chKey('y'), chKey('u'), chKey('i'), chKey('o'), chKey('p')}},
     {9, 5, {chKey('a'), chKey('s'), chKey('d'), chKey('f'), chKey('g'), chKey('h'), chKey('j'), chKey('k'), chKey('l')}},
     {9, 0, {{KeyKind::Shift, 0, nullptr, 15}, chKey('z'), chKey('x'), chKey('c'), chKey('v'), chKey('b'), chKey('n'), chKey('m'), {KeyKind::Backspace, 0, nullptr, 15}}},
-    {6, 0, {{KeyKind::ToNumbers, 0, "123", 16}, chKey(','), {KeyKind::Space, ' ', "Space", 36}, chKey('.'), {KeyKind::Enter, 0, nullptr, 16}, {KeyKind::Hide, 0, nullptr, 12}}},
+    {5, 0, {{KeyKind::ToNumbers, 0, "123", 16}, chKey(','), {KeyKind::Space, ' ', "Space", 48}, chKey('.'), {KeyKind::Enter, 0, nullptr, 16}}},
 };
 
 const OskRow kNumbersRows[kRowCount] = {
     {10, 0, {chKey('1'), chKey('2'), chKey('3'), chKey('4'), chKey('5'), chKey('6'), chKey('7'), chKey('8'), chKey('9'), chKey('0')}},
     {10, 0, {chKey('-'), chKey('/'), chKey(':'), chKey(';'), chKey('('), chKey(')'), chKey('$'), chKey('&'), chKey('@'), chKey('"')}},
     {9, 0, {{KeyKind::ToSymbols, 0, "#+=", 15}, chKey('.'), chKey(','), chKey('?'), chKey('!'), chKey('\''), chKey('#'), chKey('*'), {KeyKind::Backspace, 0, nullptr, 15}}},
-    {6, 0, {{KeyKind::ToLetters, 0, "ABC", 16}, {KeyKind::Left, 0, nullptr, 10}, {KeyKind::Space, ' ', "Space", 36}, {KeyKind::Right, 0, nullptr, 10}, {KeyKind::Enter, 0, nullptr, 16}, {KeyKind::Hide, 0, nullptr, 12}}},
+    {5, 0, {{KeyKind::ToLetters, 0, "ABC", 16}, {KeyKind::Left, 0, nullptr, 10}, {KeyKind::Space, ' ', "Space", 48}, {KeyKind::Right, 0, nullptr, 10}, {KeyKind::Enter, 0, nullptr, 16}}},
 };
 
 const OskRow kSymbolsRows[kRowCount] = {
     {10, 0, {chKey('['), chKey(']'), chKey('{'), chKey('}'), chKey('#'), chKey('%'), chKey('^'), chKey('*'), chKey('+'), chKey('=')}},
     {10, 0, {chKey('_'), chKey('\\'), chKey('|'), chKey('~'), chKey('<'), chKey('>'), chKey('`'), chKey('!'), chKey('?'), chKey('"')}},
     {9, 0, {{KeyKind::ToNumbers, 0, "123", 15}, chKey('.'), chKey(','), chKey(';'), chKey(':'), chKey('\''), chKey('@'), chKey('$'), {KeyKind::Backspace, 0, nullptr, 15}}},
-    {6, 0, {{KeyKind::ToLetters, 0, "ABC", 16}, {KeyKind::Tab, 0, "Tab", 10}, {KeyKind::Space, ' ', "Space", 36}, chKey('_'), {KeyKind::Enter, 0, nullptr, 16}, {KeyKind::Hide, 0, nullptr, 12}}},
+    {5, 0, {{KeyKind::ToLetters, 0, "ABC", 16}, {KeyKind::Tab, 0, "Tab", 10}, {KeyKind::Space, ' ', "Space", 48}, chKey('_'), {KeyKind::Enter, 0, nullptr, 16}}},
 };
 
 const OskRow* rowsFor(TouchKeyboard::Layer layer) {
@@ -164,18 +163,6 @@ void drawReturnGlyph(Canvas& c, int cx, int cy, bool black) {
   drawBitmask(c, cx - kW / 2, cy - kH / 2, kW, kH, kRows, black);
 }
 
-void drawHideGlyph(Canvas& c, int cx, int cy, bool black) {
-  // Small keyboard frame + downward triangle beneath it.
-  c.drawRect(cx - 8, cy - 8, 17, 9, black);
-  for (int col = 0; col < 4; ++col) {
-    c.fillRect(cx - 5 + col * 3, cy - 5, 2, 2, black);
-  }
-  c.fillRect(cx - 4, cy - 2, 9, 1, black);
-  for (int r = 0; r < 5; ++r) {
-    c.hline(cx - (4 - r), cy + 4 + r, 2 * (4 - r) + 1, black);
-  }
-}
-
 void drawArrowGlyph(Canvas& c, int cx, int cy, bool left, bool black) {
   for (int i = 0; i < 6; ++i) {
     const int x = left ? (cx - 3 + i) : (cx + 3 - i);
@@ -247,9 +234,6 @@ void TouchKeyboard::draw(Canvas& c) const {
           break;
         case KeyKind::Enter:
           drawReturnGlyph(c, cx, cy, fg);
-          break;
-        case KeyKind::Hide:
-          drawHideGlyph(c, cx, cy, fg);
           break;
         case KeyKind::Left:
           drawArrowGlyph(c, cx, cy, true, fg);
@@ -332,8 +316,6 @@ OskResult TouchKeyboard::hitTest(const Canvas& c, int x, int y) {
       return {OskAction::Left, 0};
     case KeyKind::Right:
       return {OskAction::Right, 0};
-    case KeyKind::Hide:
-      return {OskAction::Hide, 0};
   }
   return {};
 }

@@ -16,7 +16,6 @@ enum class OskAction : uint8_t {
   Tab,
   Left,
   Right,
-  Hide,
   StateChanged,  // shift/caps or symbol layer changed without emitting a character
 };
 

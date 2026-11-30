@@ -8,11 +8,13 @@
 
 #include "xcore/Canvas.h"
 #include "xcore/Editor.h"
-#include "xcore/MarkdownView.h"
 
 namespace xcore::ui {
 
 inline constexpr int kMargin = 14;  // left/right text margin, px
+inline constexpr int kBackBtnD = 44;  // diameter of submenu circle Back button
+
+void drawBackButton(Canvas& c, int x, int y, bool selected = false);
 
 const Font& uiFont();      // menus and dialogs
 const Font& uiBoldFont();  // titles and the selected row
@@ -23,21 +25,44 @@ int hintBarHeight();
 
 // Top bar: `left` is elided if needed, `right` is right-aligned. A rule separates
 // it from the content below.
-// Which way a note is being shown; drawn as a small mark in the status bar.
-enum class ViewIcon : uint8_t {
-  None,
-  Markdown,  // the Markdown mark: the text as typed
-  Rendered,  // "Aa": the Markdown at work
-};
 // `right` is drawn at the right edge (the battery level); to its left, in this
-// order, `icon`, `page` ("2 of 7") and `notices` (either may be null); `left`
+// order, `page` ("2 of 7") and `notices` (either may be null); `left`
 // gets the rest. When `kbButton` is true, an on-screen keyboard toggle icon is
 // drawn at the far right edge and `right` shifts left of it.
-void drawStatusBar(Canvas& c, const char* left, const char* right, ViewIcon icon = ViewIcon::None,
-                   const char* notices = nullptr, const char* page = nullptr, bool kbButton = false,
-                   bool kbActive = false, bool backArrow = false);
+void drawStatusBar(Canvas& c, const char* left, const char* right, const char* notices = nullptr,
+                   const char* page = nullptr, bool kbButton = false, bool kbActive = false,
+                   bool backArrow = false);
 bool hitTestKeyboardToggle(const Canvas& c, int x, int y);
-bool hitTestViewToggle(const Canvas& c, int x, int y);
+
+inline constexpr int kNoteBarH = 46;
+
+enum class NoteBarAction : uint8_t {
+  None,
+  Keyboard,
+  PageUp,
+  PageDown,
+  KeyboardSetup,  // the "Keyboard not connected" pill
+};
+
+struct NoteBarTarget {
+  NoteBarAction action = NoteBarAction::None;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct NoteBarLayout {
+  int barH = kNoteBarH;
+  std::vector<NoteBarTarget> targets;
+  NoteBarAction hitTest(int x, int y) const;
+};
+
+// Touch-mode neo-brutalist top bar on the note screen: title on far left;
+// upper right from right to left: PageDown (>), page number, PageUp (<) and
+// the Keyboard circle toggle. With `kbMissing`, a "Keyboard not connected"
+// pill ("No keyboard" where that would not fit) sits to the left of those;
+// tapping it is NoteBarAction::KeyboardSetup.
+NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, bool kbActive,
+                             const char* notices = nullptr, bool kbMissing = false);
+
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);
 
@@ -56,6 +81,7 @@ struct TextArea {
   int x, y, width, height;
 };
 TextArea textArea(const Canvas& c);
+TextArea noteTextArea(const Canvas& c, bool useNoteBar);
 // Area between status bar and control button bar (or full width/height when
 // `reserveButtonBar` is false on touch-only devices).
 TextArea controlArea(const Canvas& c, bool reserveButtonBar = true);
@@ -78,6 +104,18 @@ struct MenuItem {
 // line (the caller elides it).
 std::vector<std::string> wrapDetail(const Font& font, const std::string& detail, int maxWidth);
 
+struct PageNavLayout {
+  int prevX = 0, prevY = 0, prevW = 0, prevH = 0;
+  int nextX = 0, nextY = 0, nextW = 0, nextH = 0;
+
+  // Returns -1 for previous page, +1 for next page, 0 otherwise.
+  int hitTest(int x, int y) const;
+};
+
+// Draws neo-brutalist circular `<` and `>` pagination buttons around `page/pages`,
+// right-aligned to `rightX` and vertically centered on `centerY`.
+PageNavLayout drawPageNav(Canvas& c, int rightX, int centerY, int page, int pages);
+
 struct MenuRowHit {
   int index = -1;
   int y = 0;
@@ -88,10 +126,15 @@ struct MenuLayout {
   TextArea area{};
   int titleY = 0;
   int titleH = 0;
+  int backX = 0;
+  int backY = 0;
+  int backW = 0;
+  int backH = 0;
   int page = 0;
   int pages = 1;
   int prevPageIndex = 0;
   int nextPageIndex = 0;
+  PageNavLayout pageNav;
   std::vector<MenuRowHit> rows;
 
   int hitTestRow(int x, int y) const;
@@ -100,6 +143,7 @@ struct MenuLayout {
 struct MenuStat {
   std::string label;
   std::string value;
+  std::string subvalue;
 };
 
 class Menu {
@@ -114,8 +158,8 @@ class Menu {
     items.clear();
     selected = 0;
   }
-  void addStat(std::string label, std::string value) {
-    stats.push_back({std::move(label), std::move(value)});
+  void addStat(std::string label, std::string value, std::string subvalue = {}) {
+    stats.push_back({std::move(label), std::move(value), std::move(subvalue)});
   }
   void add(std::string label, std::string value = {}, bool note = false, std::string detail = {},
            bool submenu = false, bool home = false) {
@@ -150,6 +194,26 @@ struct TextEntryLayout {
 TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
                               const char* error, bool reserveButtonBar = true);
 
+enum class TextEntryAction : uint8_t {
+  None,
+  Cancel,
+  Confirm,
+  Keyboard,
+};
+
+struct TextEntryTarget {
+  TextEntryAction action = TextEntryAction::None;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct TextEntryActionsLayout {
+  std::vector<TextEntryTarget> targets;
+  TextEntryAction hitTest(int x, int y) const;
+};
+
+TextEntryActionsLayout drawTextEntryActions(Canvas& c, int y, const char* okLabel, bool kbActive,
+                                            bool reserveButtonBar = true);
+
 // Centered title with a wrapped body below it.
 void drawMessage(Canvas& c, const char* title, const char* body);
 
@@ -163,5 +227,200 @@ void drawSleepScreen(Canvas& c, const char* warning = nullptr);
 using QrModuleFn = bool (*)(void* ctx, int x, int y);
 void drawQr(Canvas& c, const char* title, const char* body, const char* code, int size, QrModuleFn module,
             void* ctx);
+
+enum class BacklightAction : uint8_t {
+  None,
+  Close,
+  Toggle,
+  BrightnessDelta,
+  BrightnessSet,
+  WarmthDelta,
+  WarmthSet,
+};
+
+struct BacklightHit {
+  BacklightAction action = BacklightAction::None;
+  int value = 0;  // delta (-10/+10) or target percentage (0..100)
+};
+
+struct BacklightLayout {
+  int panelX = 0, panelY = 0, panelW = 0, panelH = 0;
+  int toggleX = 0, toggleY = 0, toggleW = 0, toggleH = 0;
+  int briMinusX = 0, briPlusX = 0, briBarX = 0, briBarW = 0, briRowY = 0, briRowH = 0;
+  int warmMinusX = 0, warmPlusX = 0, warmBarX = 0, warmBarW = 0, warmRowY = 0, warmRowH = 0;
+  int btnW = 0;
+  bool hasWarmth = false;
+
+  BacklightHit hitTest(int x, int y) const;
+  BacklightAction sliderAt(int x, int y) const;
+  int sliderValue(BacklightAction slider, int x, int step = 1) const;
+};
+
+BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth);
+
+enum class ConnState : uint8_t {
+  Disconnected,  // X
+  Searching,     // three dots (...)
+  Connected,     // checkmark
+};
+
+enum class HomeAction : uint8_t {
+  None,
+  NewNote,
+  AllNotes,
+  Sync,
+  Keyboard,
+  Wifi,
+  Backlight,
+  Settings,
+  RecentNote,
+  Launcher,
+  OtherApp,
+};
+
+struct HomeNoteItem {
+  std::string name;
+  std::string detail;
+};
+
+struct HomeState {
+  std::vector<HomeNoteItem> recent;
+  ConnState keyboard = ConnState::Disconnected;
+  ConnState wifi = ConnState::Disconnected;
+  bool hasBacklight = false;
+  bool backlightOn = false;
+  bool showLauncher = false;
+  bool showOtherApp = false;
+  int selected = 0;
+  bool showFocus = false;  // true on X4 button nav or after keyboard nav on X4 Pro
+};
+
+struct HomeTarget {
+  HomeAction action = HomeAction::None;
+  int index = 0;  // recent index for RecentNote
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct HomeLayout {
+  std::vector<HomeTarget> targets;
+  int hitTest(int x, int y) const;  // index into targets, or -1
+};
+
+HomeLayout drawHomeScreen(Canvas& c, const HomeState& state, bool reserveButtonBar = true);
+
+enum class NoteSettingsAction : uint8_t {
+  None,
+  Back,
+  Backlight,
+  Sync,
+  Rename,
+  Home,
+};
+
+struct NoteSettingsState {
+  std::string title;
+  std::string savedWords;
+  std::string savedWhen;
+  std::string syncedWords;
+  std::string syncedWhen;
+  std::string note;  // optional footer hint (clock / bottom-button tip)
+  bool hasBacklight = false;
+  bool backlightOn = false;
+  int selected = 0;
+  bool showFocus = false;
+};
+
+struct NoteSettingsTarget {
+  NoteSettingsAction action = NoteSettingsAction::None;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct NoteSettingsLayout {
+  std::vector<NoteSettingsTarget> targets;  // buttons (0..3), plus optional Back chevron hit
+  int hitTest(int x, int y) const;          // index into targets, or -1
+};
+
+NoteSettingsLayout drawNoteSettingsScreen(Canvas& c, const NoteSettingsState& state,
+                                          bool reserveButtonBar = true);
+
+enum class SettingsAction : uint8_t {
+  None,
+  Back,
+  FontFamily,    // value: 0 = Serif, 1 = Sans
+  FontSize,      // value: 0..4 (XS..XL)
+  Orientation,   // value: 0..3 (Portrait, Landscape, PortraitFlipped, LandscapeFlipped)
+  Timezone,
+};
+
+struct SettingsState {
+  int fontFamily = 0;         // 0 = Serif, 1 = Sans
+  int fontSize = 2;           // 0..4
+  int orientation = 0;        // 0..3
+  std::string timezoneShort;  // e.g. "Pacific"
+  int focusedRow = 0;         // 0..4 (Font, Size, Orient, TZ, Back)
+  bool showFocus = false;
+};
+
+struct SettingsTarget {
+  SettingsAction action = SettingsAction::None;
+  int value = 0;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct SettingsLayout {
+  std::vector<SettingsTarget> targets;
+  int hitTest(int x, int y) const;  // index into targets, or -1
+};
+
+SettingsLayout drawSettingsScreen(Canvas& c, const SettingsState& state, bool reserveButtonBar = true);
+
+enum class SelectionAction : uint8_t {
+  None,
+  Bold,
+  Italic,
+  Underline,
+  Heading1,
+  Heading2,
+  Heading3,
+  Copy,
+  Cut,
+  Paste,
+  Delete,
+  DismissClipboard,
+};
+
+struct SelectionMenuState {
+  bool hasSelection = false;
+  bool hasClipboard = false;
+  bool helpOnly = false;  // no touch screen: the key commands as text, no buttons
+  bool bold = false;
+  bool italic = false;
+  bool underline = false;
+  uint8_t headingLevel = 0;  // 0 = none, 1..3 = H1..H3
+};
+
+struct SelectionTarget {
+  SelectionAction action = SelectionAction::None;
+  int x = 0, y = 0, w = 0, h = 0;
+};
+
+struct SelectionMenuLayout {
+  int barX = 0, barY = 0, barW = 0, barH = 0;
+  std::vector<SelectionTarget> targets;
+
+  bool contains(int x, int y) const;
+  SelectionAction hitTest(int x, int y) const;
+};
+
+// Height of the selection bar on this canvas; the note's text area ends above
+// it while it shows.
+int selectionBarHeight(const Canvas& c, bool helpOnly);
+
+// Draws the selection bar at the bottom of the note area (just above `bottomY`,
+// which is `c.height()` or `osk.top(c)` when open). On a touch screen: buttons
+// for Bold, Italic, Underline, H1, H2, H3, Copy, Cut and Delete (Paste instead
+// of Delete once the clipboard holds something). With `helpOnly`: the
+// formatting key commands as text.
+SelectionMenuLayout drawSelectionMenu(Canvas& c, const SelectionMenuState& state, int bottomY);
 
 }  // namespace xcore::ui

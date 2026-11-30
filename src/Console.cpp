@@ -64,27 +64,40 @@ struct NamedKey {
   Key key;
   char ch;
   bool ctrl;
+  bool shift;
 };
 constexpr NamedKey kKeys[] = {
-    {"enter", Key::Enter, 0, false},        {"esc", Key::Escape, 0, false},
-    {"bksp", Key::Backspace, 0, false},     {"del", Key::Delete, 0, false},
-    {"tab", Key::Tab, 0, false},            {"up", Key::Up, 0, false},
-    {"down", Key::Down, 0, false},          {"left", Key::Left, 0, false},
-    {"right", Key::Right, 0, false},        {"home", Key::Home, 0, false},
-    {"end", Key::End, 0, false},            {"pgup", Key::PageUp, 0, false},
-    {"pgdn", Key::PageDown, 0, false},      {"ctrl-home", Key::Home, 0, true},
-    {"ctrl-end", Key::End, 0, true},        {"ctrl-left", Key::Left, 0, true},
-    {"ctrl-right", Key::Right, 0, true},    {"ctrl-bksp", Key::Backspace, 0, true},
-    {"ctrl-p", Key::Char, 'p', true},       {"ctrl-s", Key::Char, 's', true},
-    {"ctrl-l", Key::Char, 'l', true},
-    {"ctrl-plus", Key::Char, '=', true},    {"ctrl-minus", Key::Char, '-', true},
-    {"btn-back", Key::BtnBack, 0, false},
-    {"btn-back-long", Key::BtnBackLong, 0, false},
-    {"btn-ok", Key::BtnConfirm, 0, false},
-    {"btn-ok-long", Key::BtnConfirmLong, 0, false}, {"ctrl-i", Key::Char, 'i', true},
-    {"btn-left", Key::BtnLeft, 0, false},   {"btn-right", Key::BtnRight, 0, false},
-    {"btn-up", Key::BtnUp, 0, false},       {"btn-down", Key::BtnDown, 0, false},
-    {"btn-power", Key::BtnPower, 0, false}, {"btn-power-long", Key::BtnPowerLong, 0, false},
+    {"enter", Key::Enter, 0, false, false},          {"esc", Key::Escape, 0, false, false},
+    {"bksp", Key::Backspace, 0, false, false},       {"del", Key::Delete, 0, false, false},
+    {"tab", Key::Tab, 0, false, false},              {"up", Key::Up, 0, false, false},
+    {"down", Key::Down, 0, false, false},            {"left", Key::Left, 0, false, false},
+    {"right", Key::Right, 0, false, false},          {"home", Key::Home, 0, false, false},
+    {"end", Key::End, 0, false, false},              {"pgup", Key::PageUp, 0, false, false},
+    {"pgdn", Key::PageDown, 0, false, false},        {"shift-up", Key::Up, 0, false, true},
+    {"shift-down", Key::Down, 0, false, true},       {"shift-left", Key::Left, 0, false, true},
+    {"shift-right", Key::Right, 0, false, true},     {"shift-home", Key::Home, 0, false, true},
+    {"shift-end", Key::End, 0, false, true},         {"shift-pgup", Key::PageUp, 0, false, true},
+    {"shift-pgdn", Key::PageDown, 0, false, true},   {"shift-ctrl-left", Key::Left, 0, true, true},
+    {"shift-ctrl-right", Key::Right, 0, true, true}, {"ctrl-home", Key::Home, 0, true, false},
+    {"ctrl-end", Key::End, 0, true, false},          {"ctrl-left", Key::Left, 0, true, false},
+    {"ctrl-right", Key::Right, 0, true, false},      {"ctrl-bksp", Key::Backspace, 0, true, false},
+    {"ctrl-s", Key::Char, 's', true, false},
+    {"ctrl-l", Key::Char, 'l', true, false},         {"ctrl-a", Key::Char, 'a', true, false},
+    {"ctrl-b", Key::Char, 'b', true, false},         {"ctrl-i", Key::Char, 'i', true, false},
+    {"ctrl-u", Key::Char, 'u', true, false},         {"ctrl-comma", Key::Char, ',', true, false},
+    {"ctrl-shift-1", Key::Char, '1', true, true},    {"ctrl-shift-2", Key::Char, '2', true, true},
+    {"ctrl-shift-3", Key::Char, '3', true, true},
+    {"ctrl-shift-7", Key::Char, '7', true, true},    {"ctrl-shift-8", Key::Char, '8', true, true},
+    {"ctrl-c", Key::Char, 'c', true, false},         {"ctrl-x", Key::Char, 'x', true, false},
+    {"ctrl-v", Key::Char, 'v', true, false},         {"ctrl-plus", Key::Char, '=', true, false},
+    {"ctrl-minus", Key::Char, '-', true, false},     {"btn-back", Key::BtnBack, 0, false, false},
+    {"btn-back-long", Key::BtnBackLong, 0, false, false},
+    {"btn-ok", Key::BtnConfirm, 0, false, false},
+    {"btn-ok-long", Key::BtnConfirmLong, 0, false, false},
+    {"btn-left", Key::BtnLeft, 0, false, false},     {"btn-right", Key::BtnRight, 0, false, false},
+    {"btn-up", Key::BtnUp, 0, false, false},         {"btn-down", Key::BtnDown, 0, false, false},
+    {"btn-power", Key::BtnPower, 0, false, false},   {"btn-power-long", Key::BtnPowerLong, 0, false, false},
+    {"light", Key::BtnLight, 0, false, false},
 };
 
 void cmdConfig(char* args) {
@@ -134,6 +147,7 @@ void cmdKey(const char* name) {
     ev.key = k.key;
     ev.ch = k.ch;
     ev.ctrl = k.ctrl;
+    ev.shift = k.shift;
     Serial.println(push(ev) ? "OK" : "ERR queue full");
     return;
   }
@@ -229,6 +243,35 @@ void run(char* line) {
     keyboard::dumpTrace();
   } else if (strcmp(cmd, "kbreconnect") == 0) {
     Serial.println(keyboard::reconnect() ? "OK reconnecting" : "ERR not connected");
+  } else if (strcmp(cmd, "light") == 0) {
+    Serial.printf("OK light present=%d warmth=%d\n", hw::hasFrontlight() ? 1 : 0,
+                  hw::hasFrontlightWarmth() ? 1 : 0);
+  } else if (strncmp(cmd, "light ", 6) == 0) {
+    if (!hw::hasFrontlight()) {
+      Serial.println("ERR no frontlight");
+    } else {
+      const char* arg = cmd + 6;
+      int warm = 50;
+      char first[16] = {};
+      const int n = sscanf(arg, "%15s %d", first, &warm);
+      if (n >= 1) {
+        if (strcmp(first, "off") == 0) {
+          hw::setFrontlight(false, 0, warm);
+          Serial.println("OK light off");
+        } else if (strcmp(first, "on") == 0) {
+          hw::setFrontlight(true, 50, warm);
+          Serial.printf("OK light on bri=50 warm=%d\n", warm);
+        } else {
+          int bri = atoi(first);
+          if (bri < 0) bri = 0;
+          if (bri > 100) bri = 100;
+          if (warm < 0) warm = 0;
+          if (warm > 100) warm = 100;
+          hw::setFrontlight(bri > 0, bri, warm);
+          Serial.printf("OK light on=%d bri=%d warm=%d\n", bri > 0 ? 1 : 0, bri, warm);
+        }
+      }
+    }
   } else if (strcmp(cmd, "epd") == 0) {
     hw::printPanelRegisters();
   } else if (strncmp(cmd, "vcom ", 5) == 0) {
