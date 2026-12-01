@@ -112,9 +112,9 @@ void cmdConfig(char* args) {
 }
 
 void cmdInfo() {
-  Serial.printf("OK free=%u largest=%u battery=%d%% sd=%d ble_running=%d ble_connected=%d ble_paired=%u\n",
+  Serial.printf("OK free=%u largest=%u battery=%d%% (%d mV) sd=%d ble_running=%d ble_connected=%d ble_paired=%u\n",
                 static_cast<unsigned>(hw::freeHeap()), static_cast<unsigned>(hw::largestFreeBlock()),
-                hw::batteryPercent(), hw::sdReady() ? 1 : 0, BleHid.isRunning() ? 1 : 0, BleHid.isConnected() ? 1 : 0,
+                hw::batteryPercent(), hw::batteryMillivolts(), hw::sdReady() ? 1 : 0, BleHid.isRunning() ? 1 : 0, BleHid.isConnected() ? 1 : 0,
                 static_cast<unsigned>(BleHid.pairedCount()));
 }
 

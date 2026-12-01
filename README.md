@@ -32,9 +32,9 @@ A Bluetooth keyboard has been paired and typed on, Wi-Fi joined, the Google
 sign-in completed, and a sync run: both notes on the test device then showed a
 sync time, and the clock it set survived a restart.
 
-That was with earlier builds. The current one has been flashed and used on both
-devices; its last few fixes were tried on the X4 only (see
-[Not yet verified](#not-yet-verified)).
+That was with earlier builds. The current build has been flashed and verified
+on both the X4 and X4 Pro (see [Not yet verified](#not-yet-verified) for the
+remaining untested edge cases).
 
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
@@ -295,24 +295,27 @@ zones saved to `/XType/config.json`) or via `xt tz <posix-tz>` over USB.
 
 The X4's and X4 Pro's panels sit behind a controller chip, and every change to
 the screen is one update that has to finish before the next can start. XType
-has one way of updating the screen, tuned for how soon a change shows:
+splits non-flashing updates into two paths so typing stays fast while full page
+changes stay crisp:
 
-- **Everything is a quick update**: typing, moving the cursor, highlighting,
-  page flips, menus and changes of screen. Only the pixels that changed are
-  driven, with XType's own short waveform, and only the changed region is sent
-  to the panel. On the X4 Pro (UC8179) a keystroke takes about 97 ms
-  (measured). Its panel is run at its fastest frame rate for these updates:
-  measured, an update cost about 102 ms plus 20 ms a frame at the usual rate
-  and about 27 ms plus 5 ms a frame at the fastest, so the same drive time (12
-  short frames in place of 3 long ones) takes a little over half as long. On
+- **Typing, cursor movement, highlighting, and moving within a menu**: uses
+  XType's short custom waveform over only the region that changed. On the X4 Pro
+  (UC8179) a keystroke takes about 97 ms (measured); its panel is run at its
+  fastest frame rate for these updates (measured, an update cost about 102 ms
+  plus 20 ms a frame at the usual rate and about 27 ms plus 5 ms a frame at the
+  fastest, so 12 short frames take a little over half as long as 3 long ones). On
   the X4 (SSD1677) the waveform is 4 frames of 20 ms and a keystroke-sized
-  update takes about 86 ms (measured; 6 frames took about 130 ms). There the
-  drive time is the same whatever the size of the change: opening a menu page
-  measured 118 ms and a whole-screen change 147 ms, the extra being the data
-  sent.
-- **When you pause** (about 0.6 s), a short settle pass darkens the new text.
-  It does not flash the screen. The pause is long enough that the pass does not
-  start between two words and hold up the next key.
+  update takes about 86 ms (measured; 6 frames took about 130 ms).
+- **Whole-screen page and menu transitions** (changes over 8 KB, such as
+  switching menus, flipping menu pages, or half-page flips in a note): uses each
+  panel's built-in factory partial waveform (`FAST_REFRESH`, the same method
+  CrossPoint uses) with power rails kept up between updates. That gives a single
+  dark, ghost-free pass without flashing or waiting for a settle pass: measured
+  warm at 496 ms on the X4 (579 ms from powered-down rails) and 636–640 ms on
+  the X4 Pro (763 ms from powered-down rails).
+- **When you pause** after a quick update (about 0.6 s), a short settle pass
+  darkens the new text. It does not flash the screen. The pause is long enough
+  that the pass does not start between two words and hold up the next key.
 - **Small changes far apart** (the cursor leaving one line for another) are
   sent on the X4 Pro as separate small windows rather than one large one.
 - **A clean refresh**, the one that flashes the whole screen black and white
@@ -396,13 +399,8 @@ note at the cursor.
   remain untested in hardware).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
-- **The X4 Pro with the latest fixes.** The fix for word jumps in formatted
-  text, the handling of ghost keys, and the separate menu font weight were
-  flashed and tried on the X4 only. The X4 Pro image is built from the same
-  source and passes the same host tests; its last flash was the lighter note
-  text.
-- Whole-screen update times on the X4 Pro at its faster frame rate (only
-  keystroke-sized updates were measured there).
+- X4 battery sampling through a full discharge (verified plugged in and full at
+  4.17–4.19 V reading 100%, not yet watched down through lower charge levels).
 - Undo and redo on a device: covered by host tests (including random edits
   undone and redone in full), not yet used for real writing.
 - Disconnecting Google Drive and signing in to a second account, and the
@@ -451,7 +449,7 @@ scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
 The USB console (`src/Console.h`) accepts `xt` commands for provisioning and
 testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 `xt key` inject input, `xt screen` dumps the display contents, `xt sdtest N`
-runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
+runs the card self-test, `xt info` reports memory, battery percentage/voltage (mV), and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
 for the quick screen updates, `xt pll N` tries a frame-rate setting for them on
 the X4 Pro, `xt keylog 1` logs every report the keyboard sends and the key it

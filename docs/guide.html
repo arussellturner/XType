@@ -447,11 +447,14 @@
           to the controller RAM, and runs short custom LUTs (~86 ms per keystroke on X4 and ~97 ms on X4 Pro, measured; the UC8179 is run at its fastest frame rate during quick updates).
         </li>
         <li>
-          <strong>Greying &amp; one refresh policy</strong>: Voltage rails stay warm for 6 seconds while you keep
-          typing so keystrokes skip rail startup. Every 16th quick update (and every large one) runs <code>TypeHold</code> to hold unchanged
-          pixels, and a 2-frame <code>Settle</code> pass fires 600 ms after typing pauses. Everything on screen (typing, cursor,
-          highlighting, page flips, menus) uses these quick updates; the flashing clean refresh is kept for the power button,
-          <code>Ctrl+L</code>, message and sleep screens, and a change of screen after 250 quick updates.
+          <strong>Greying &amp; split refresh policy</strong>: Voltage rails stay warm for 6 seconds while you keep
+          typing so keystrokes skip rail startup. Every 16th quick update runs <code>TypeHold</code> to hold unchanged
+          pixels, and a 2-frame <code>Settle</code> pass fires 600 ms after typing pauses. Typing, cursor movement,
+          highlighting, and moving the selection bar within a menu use these quick updates (~86 ms X4, ~97 ms X4 Pro);
+          whole-screen menu switches, page flips, and note page turns (&gt;8 KB changed) switch automatically to each
+          panel's built-in factory partial waveform (<code>FAST_REFRESH</code>, same as CrossPoint, ~496 ms X4 / ~636 ms
+          X4 Pro warm) with rails kept up for a crisp single-pass transition. Flashing clean refreshes are kept for the
+          power button, <code>Ctrl+L</code>, message/sleep screens, and a screen change after 250 quick updates.
         </li>
         <li>
           <strong>Zero-wait USB serial logging</strong>: Arduino's USB-CDC <code>Serial</code> blocks up to 2 seconds per
@@ -521,7 +524,7 @@
         <li><strong>Highlighting</strong>: Hold <code>Shift</code> and move with the arrows. A bar appears along the bottom: on the X4 it lists the key commands; on the X4 Pro it has buttons to tap for B, I, U, H1, H2, H3, Copy, Cut and Delete (Paste once something is copied). The text area ends above the bar, so it never covers your line.</li>
         <li><strong>Rich Text files</strong>: Notes are saved as <code>.rtf</code> in <code>/XType/notes</code>, a standard format that Word, Pages, Google Docs and TextEdit can open. Markdown notes from earlier versions are converted once at first start.</li>
         <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, Left/Right buttons, or swipes on X4 Pro) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
-        <li><strong>Settings</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and set your local clock under <strong>Time zone</strong> (23 global zones). There is no refresh-speed setting: every change is shown with a quick update, and the screen settles when you pause.</li>
+        <li><strong>Settings</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and set your local clock under <strong>Time zone</strong> (23 global zones). There is no refresh-speed setting: typing and cursor moves use quick updates with settle on pause, while menu and page transitions automatically use the crisp factory partial waveform.</li>
         <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched, and the button must be released after waking before a long press can sleep again.</li>
       </ul>
 

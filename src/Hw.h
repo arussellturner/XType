@@ -73,6 +73,8 @@ bool touchDown(float& nx, float& ny);
 
 // 0..100, cached for a minute at a time.
 int batteryPercent();
+// The battery voltage as measured now, in millivolts (0 if it could not be read).
+int batteryMillivolts();
 
 uint32_t freeHeap();
 uint32_t largestFreeBlock();

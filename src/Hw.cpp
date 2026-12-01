@@ -106,6 +106,8 @@ constexpr uint8_t kCmdRamYCounter = 0x4F;
 // using RED as the old image, bits 1..0 analog and clock off.
 constexpr uint8_t kSeqPowerOnAndShow = 0xCC;
 constexpr uint8_t kSeqShow = 0x0C;
+constexpr uint8_t kSeqOtpPartialPowerOn = 0xDC;  // clock + analog on, load OTP LUT, display mode 2
+constexpr uint8_t kSeqOtpPartial = 0x1C;         // load OTP LUT, display mode 2 (rails already up)
 constexpr uint8_t kSeqPowerOff = 0x03;
 constexpr uint8_t kBorderParked = 0x80;  // the SDK's value before powering the rails down
 constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
@@ -290,6 +292,25 @@ bool epdQuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, in
   return ok;
 }
 
+// Whole-screen transition using the panel's built-in factory partial waveform
+// (same as CrossPoint's FAST_REFRESH), keeping rails up between updates.
+bool epdFactoryPartial(const uint8_t* fb) {
+  epdSetWindow(0, 0, xcore::Canvas::kPanelW, xcore::Canvas::kPanelH);
+  epdSendWindow(kCmdWriteBw, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  if (!g_railsOn) epdWrite1(kCmdBorder, kBorderActive);
+  epdWrite1(kCmdUpdateCtrl1, 0x00);
+  epdWrite1(kCmdUpdateCtrl2, g_railsOn ? kSeqOtpPartial : kSeqOtpPartialPowerOn);
+  epdWrite(kCmdActivate);
+  g_railsOn = true;
+  g_lutLoaded = Lut::None;
+  const bool ok = epdWaitIdle();
+  epdSetWindow(0, 0, xcore::Canvas::kPanelW, xcore::Canvas::kPanelH);
+  epdSendWindow(kCmdWriteBw, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  epdSetWindow(0, 0, xcore::Canvas::kPanelW, xcore::Canvas::kPanelH);
+  epdSendWindow(kCmdWriteRed, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  return ok;
+}
+
 // Nudges every pixel towards the colour it already has: darkens text drawn by
 // the short typing waveform, and whitens paper that scanning has greyed.
 bool epdSettle() {
@@ -327,6 +348,7 @@ constexpr uint8_t kUcCmdGateScan = 0xE1;
 constexpr uint8_t kUcCmdTsset = 0xE5;
 
 constexpr uint8_t kUcPsrCustom[2] = {0x3F, 0x0A};  // REG=1 (custom LUT) + KW + SHL
+constexpr uint8_t kUcPsrOtp[2] = {0x1F, 0x0A};     // REG=0 (factory OTP LUT) + KW + SHL
 constexpr uint8_t kUcCdiActive[2] = {0x29, 0x07};
 constexpr uint8_t kUcCdiIdle[2] = {0xA9, 0x07};
 constexpr uint8_t kUcPfs = 0x20;
@@ -478,6 +500,35 @@ bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols,
   return ok;
 }
 
+// Whole-screen transition using the UC8179's built-in factory partial waveform
+// (same as CrossPoint's FAST_REFRESH), keeping rails up between updates.
+bool uc8179FactoryPartial(const uint8_t* fb) {
+  if (!uc8179WaitIdle(false)) return false;
+  epdWrite(kUcCmdPtin);
+  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  uc8179SendWindow(kUcCmdDtm2, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+  epdWrite1(kUcCmdCcset, kUcCcset);
+  epdWrite1(kUcCmdTsset, kUcTssetFast);
+  epdWrite(kUcCmdPsr, kUcPsrOtp, sizeof(kUcPsrOtp));
+  epdWrite1(kUcCmdPfs, kUcPfs);
+  epdWrite1(kUcCmdGateScan, kUcGateScan);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
+  if (!g_railsOn) {
+    epdWrite(kUcCmdPon);
+    uc8179WaitIdle(true);
+    g_railsOn = true;
+  }
+  epdWrite(kUcCmdDrf);
+  const bool ok = uc8179WaitIdle(true);
+  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  uc8179SendWindow(kUcCmdDtm1, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  epdWrite(kUcCmdPtout);
+  epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  g_lutLoaded = Lut::None;
+  return ok;
+}
+
 bool uc8179Settle() {
   if (!uc8179WaitIdle(false)) return false;
   g_settlePending = false;
@@ -554,6 +605,9 @@ constexpr uint32_t kMaxWindowBytes = 8192;
 // really is large (a page turn, a new screen), shown with the waveform that
 // also holds the unchanged pixels at their colour.
 constexpr uint32_t kMaxUcQuickBytes = 4096;
+// Minimum changed area for a Refresh::Page call to use the crisp factory
+// partial waveform (menu transitions, page flips) instead of the typing LUT.
+constexpr uint32_t kFastPageMinBytes = 8192;
 
 struct Dirty {
   int r0 = kRows, r1 = -1, c0 = kCols, c1 = -1;
@@ -1022,8 +1076,10 @@ static void cleanRefresh() {
   if (uc) {
     uc8179RailsOff();
     uc8179WaitIdle(false);
+  } else if (supportsQuickSsd1677()) {
+    epdRailsOff();
   }
-  g_display.displayBuffer(EInkDisplay::HALF_REFRESH, uc);
+  g_display.displayBuffer(EInkDisplay::HALF_REFRESH, true);
   epdAfterSdkRefresh();
   syncShadow(g_display.getFrameBuffer());
   g_fastCount = 0;
@@ -1080,6 +1136,21 @@ void show(Refresh mode) {
     }
   }
   ++g_fastCount;
+  if (quick && mode == Refresh::Page && quickBytes > kFastPageMinBytes) {
+    const bool ok = uc ? uc8179FactoryPartial(fb) : epdFactoryPartial(fb);
+    if (!ok) {
+      Serial.println("[epd] page partial timed out; cleaning");
+      cleanRefresh();
+      return;
+    }
+    syncShadow(fb);
+    g_settlePending = false;   // OTP partial already drives full darkness; no settle pass needed
+    g_quickSinceHold = 0;
+    g_lastQuickMs = millis();  // keep 6 s rails-off idle timer running
+    Serial.printf("[epd] page %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
+                  static_cast<unsigned>(quickBytes));
+    return;
+  }
   if (quick) {
     bool ok = true;
     bool anyHold = false;
@@ -1233,11 +1304,32 @@ int batteryPercent() {
   static int cached = 0;
   static bool hasValid = false;
   const uint32_t now = millis();
-  const uint32_t maxAge = hasValid ? kBatteryCacheMs : kBatteryRetryMs;
+  // The reading taken while starting up is made under load and comes out low,
+  // so in the first half minute it is replaced after a few seconds, not a minute.
+  const uint32_t maxAge = !hasValid ? kBatteryRetryMs : now < 30000 ? 5000 : kBatteryCacheMs;
   if (readAt == 0 || now - readAt > maxAge) {
     if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
     uint16_t pct = 0;
-    const bool ok = battery.readPercentageChecked(pct);
+    bool ok = false;
+#if FREEINK_DEVICE_X4
+    // The X4 measures the cell's voltage, which dips for a moment whenever the
+    // radio or the screen draws current: one sample caught in a dip showed a
+    // full battery as 90%. The highest of a few samples is the nearest to the
+    // cell at rest; and a change of level has to clear its boundary by a margin
+    // (the SDK's hysteresis) before it is shown.
+    uint16_t mv = 0;
+    for (int i = 0; i < 4; ++i) {
+      const uint16_t sample = battery.readMillivolts();
+      if (sample > mv) mv = sample;
+      if (i < 3) delay(2);
+    }
+    if (mv > 0) {
+      pct = BatteryMonitor::percentageFromMillivolts(mv, hasValid ? static_cast<uint16_t>(cached) : 0xFFFF);
+      ok = true;
+    }
+#else
+    ok = battery.readPercentageChecked(pct);
+#endif
     if (g_wireMutex) xSemaphoreGive(g_wireMutex);
     readAt = now ? now : 1;
     if (ok) {
@@ -1246,6 +1338,14 @@ int batteryPercent() {
     }
   }
   return cached;
+}
+
+int batteryMillivolts() {
+  static const BatteryMonitor battery;
+  if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
+  const int mv = battery.readMillivolts();
+  if (g_wireMutex) xSemaphoreGive(g_wireMutex);
+  return mv;
 }
 
 uint32_t freeHeap() { return ESP.getFreeHeap(); }
