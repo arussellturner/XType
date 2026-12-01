@@ -586,9 +586,14 @@ void Editor::right(bool select) {
   settle(select);
 }
 
+// Formatting codes take no room on the screen, so a move by a word passes over
+// them as if they were not there: a code between two letters does not end a
+// word, and one before a word is not a stop. (The cursor's resting place is
+// before the codes in front of a word; stopping the walk at a code would leave
+// it where it started.)
 void Editor::wordLeft(bool select) {
   while (cursor_ > 0 && !isWordByte(buf_.at(cursor_ - 1))) --cursor_;
-  while (cursor_ > 0 && isWordByte(buf_.at(cursor_ - 1))) --cursor_;
+  while (cursor_ > 0 && (isWordByte(buf_.at(cursor_ - 1)) || rt::isCode(buf_.at(cursor_ - 1)))) --cursor_;
   settle(select);
   keepView_ = false;
   preferredX_ = -1;
@@ -596,7 +601,7 @@ void Editor::wordLeft(bool select) {
 
 void Editor::wordRight(bool select) {
   const size_t size = buf_.size();
-  while (cursor_ < size && isWordByte(buf_.at(cursor_))) ++cursor_;
+  while (cursor_ < size && (isWordByte(buf_.at(cursor_)) || rt::isCode(buf_.at(cursor_)))) ++cursor_;
   while (cursor_ < size && !isWordByte(buf_.at(cursor_))) ++cursor_;
   settle(select);
   keepView_ = false;

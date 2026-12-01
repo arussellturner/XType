@@ -23,6 +23,12 @@ const Font& face(Face f, int sizeIndex) {
   return *kFamilyFonts[g_family][static_cast<int>(f)][sizeIndex];
 }
 
+const Font& uiFace(int sizeIndex) {
+  if (sizeIndex < 0) sizeIndex = 0;
+  if (sizeIndex >= kNumUiSizes) sizeIndex = kNumUiSizes - 1;
+  return *kUiFonts[g_family][sizeIndex];
+}
+
 const Font& monoFace(int bodySizeIndex) {
   if (bodySizeIndex < 0) bodySizeIndex = 0;
   if (bodySizeIndex >= kNumBodySizes) bodySizeIndex = kNumBodySizes - 1;

@@ -1576,6 +1576,7 @@ void App::editNote() {
         noteBar = {};
         drawStatus(noteName_.c_str(), page, false, false);
       }
+      if (forceClean) Serial.println("[edit] clean refresh asked for (Ctrl+L)");
       hw::show(forceClean ? hw::Refresh::Clean : forcePage || scrolled ? hw::Refresh::Page : hw::Refresh::Fast);
       forcePage = false;
       forceClean = false;

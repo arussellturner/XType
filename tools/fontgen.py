@@ -26,21 +26,30 @@ BODY_SIZES = SIZES[:5]
 MONO_SCALE = 0.86  # JetBrains Mono runs wide; shrink so code matches body text
 
 # family -> style -> (file, weight, (embolden_x_frac, embolden_y_frac)). Weight only matters for variable fonts.
+# The regular and italic faces are a little lighter than the fonts' own regular (Literata at 360 rather than
+# 400; Atkinson with half the thickening it had): about 7% less ink on the page. The bold faces are unchanged.
 FAMILIES = {
     "serif": {
-        "regular": ("Literata.ttf", 400, (0.0, 0.0)),
+        "regular": ("Literata.ttf", 360, (0.0, 0.0)),
         "bold": ("Literata.ttf", 700, (0.0, 0.0)),
-        "italic": ("Literata-Italic.ttf", 400, (0.0, 0.0)),
+        "italic": ("Literata-Italic.ttf", 360, (0.0, 0.0)),
         "bolditalic": ("Literata-Italic.ttf", 700, (0.0, 0.0)),
     },
     "sans": {
-        "regular": ("AtkinsonHyperlegible-Regular.ttf", 400, (0.022, 0.014)),
+        "regular": ("AtkinsonHyperlegible-Regular.ttf", 400, (0.011, 0.007)),
         "bold": ("AtkinsonHyperlegible-Bold.ttf", 700, (0.025, 0.016)),
-        "italic": ("AtkinsonHyperlegible-Italic.ttf", 400, (0.022, 0.014)),
+        "italic": ("AtkinsonHyperlegible-Italic.ttf", 400, (0.011, 0.007)),
         "bolditalic": ("AtkinsonHyperlegible-BoldItalic.ttf", 700, (0.025, 0.016)),
     },
 }
 FAMILY_LABELS = {"serif": "Serif", "sans": "Sans"}
+# Menus, bars and dialogs use their own regular face, at the fonts' full regular weight: only the text of a
+# note is lightened. family -> (file, weight, embolden), at the two sizes the UI uses.
+UI_FACES = {
+    "serif": ("Literata.ttf", 400, (0.0, 0.0)),
+    "sans": ("AtkinsonHyperlegible-Regular.ttf", 400, (0.022, 0.014)),
+}
+UI_SIZES = SIZES[:2]
 STYLE_ORDER = ["regular", "bold", "italic", "bolditalic"]  # matches xcore::Face
 MONO = ("JetBrainsMono.ttf", 400)
 # The wordmark on the sleep screen: only its own letters, at a size no text uses.
@@ -203,6 +212,12 @@ def main():
             filename, weight, embolden = styles[style]
             for px in SIZES:
                 fonts[font_name(family, style, px)] = render_font(filename, weight, px, embolden=embolden)
+    def ui_name(family, px):
+        return f"ui_{px}" if family == "serif" else f"{family}_ui_{px}"
+
+    for family, (filename, weight, embolden) in UI_FACES.items():
+        for px in UI_SIZES:
+            fonts[ui_name(family, px)] = render_font(filename, weight, px, embolden=embolden)
     for px in BODY_SIZES:
         fonts[f"mono_{px}"] = render_font(MONO[0], MONO[1], round(px * MONO_SCALE))
     fonts["logo"] = render_font(LOGO[0], LOGO[1], LOGO[2], sorted(set(map(ord, LOGO[3]))))
@@ -234,6 +249,12 @@ def main():
         for style in STYLE_ORDER:
             hdr.append("        {" + ", ".join(f"&kFont_{font_name(family, style, px)}" for px in SIZES) + "},")
         hdr.append("    },")
+    hdr.append("};")
+    hdr.append(f"inline constexpr int kNumUiSizes = {len(UI_SIZES)};")
+    hdr.append("// [family][size]: the regular face of menus, bars and dialogs.")
+    hdr.append("inline const Font* const kUiFonts[kNumFamilies][kNumUiSizes] = {")
+    for family in FAMILIES:
+        hdr.append("    {" + ", ".join(f"&kFont_{ui_name(family, px)}" for px in UI_SIZES) + "},")
     hdr.append("};")
     hdr.append("inline const Font* const kMonoFonts[kNumBodySizes] = {"
                + ", ".join(f"&kFont_mono_{px}" for px in BODY_SIZES) + "};")

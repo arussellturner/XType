@@ -2,6 +2,7 @@
 // (AddressSanitizer + UBSan are on, so memory errors fail the run).
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -976,6 +977,37 @@ static std::string drain(HidKeyboard& kb) {
 static void testHidKeyboard() {
   const uint8_t A = 0x04, H = 0x0B, S = 0x16, T = 0x17, N1 = 0x1E, BS = 0x2A, CAPS = 0x39, LEFT = 0x50;
   const uint8_t LSHIFT = 0x02, LCTRL = 0x01, RALT = 0x40, LGUI = 0x08;
+
+  // A ghost key reported along with an arrow while a modifier is held (as one
+  // keyboard does: Ctrl+Left arrives as L and Left, Ctrl+Right as Page Up and
+  // Right) is not taken as a press; the arrow is.
+  {
+    const uint8_t L = 0x0F, PGUP = 0x4B, RIGHT = 0x4F;
+    HidKeyboard kb;
+    report(kb, 0, LCTRL, {});
+    report(kb, 10, LCTRL, {L, LEFT});
+    CHECK(drain(kb) == "<L>" && kb.repeatingUsage() == LEFT);
+    report(kb, 20, LCTRL, {});
+    CHECK(drain(kb).empty());
+    report(kb, 30, LCTRL, {PGUP, RIGHT});
+    KeyEvent ev;
+    CHECK(kb.pop(ev) && ev.key == Key::Right && ev.ctrl);
+    CHECK(!kb.pop(ev));
+    CHECK(kb.repeatingUsage() == RIGHT);
+    kb.tick(30 + HidKeyboard::kRepeatDelayMs);
+    CHECK(kb.pop(ev) && ev.key == Key::Right && ev.ctrl && ev.repeat);
+    CHECK(!kb.pop(ev));
+    report(kb, 2000, 0, {});
+    // A key that was already down when the arrow arrives was really pressed.
+    report(kb, 2010, LCTRL, {L});
+    CHECK(drain(kb) == "^l");
+    report(kb, 2020, LCTRL, {L, LEFT});
+    CHECK(drain(kb) == "<L>");
+    report(kb, 2030, 0, {});
+    // Without a modifier, two keys in one report are two presses.
+    report(kb, 2040, 0, {A, LEFT});
+    CHECK(drain(kb) == "a<L>");
+  }
 
   // A repeatable key whose release never arrives. Held off, it emits nothing,
   // owes nothing for the time held off, and picks up again when allowed.
@@ -2332,6 +2364,60 @@ static void testFormatting() {
 
 // Random formatting and editing: the invariants hold, the commands that only
 // format never change the text that shows, and nothing trips the sanitizers.
+// Moving by a word must always get somewhere, formatting or not, and stop once
+// at each word.
+static void testWordMoves() {
+  const char* texts[] = {
+      "one two three four",
+      "one \x11two\x10 three \x12" "four\x10 five",
+      "\x01Title here\nplain \x11" "bold\x10\n\x04item one\n\x04item two\n\nlast \x14" "word\x10",
+      "one \x11two three\x10 four",
+      "half\x11" "bold\x10 next",
+      "\x11" "all bold text\x10",
+  };
+  for (const char* t : texts) {
+    TextBuffer b;
+    CHECK(b.allocate(4096));
+    CHECK(b.insert(0, t, std::strlen(t)));
+    const std::string plain = visible(t);
+    size_t words = 0;
+    for (size_t i = 0; i < plain.size(); ++i) {
+      const bool w = std::isalnum(static_cast<unsigned char>(plain[i])) != 0;
+      const bool prev = i > 0 && std::isalnum(static_cast<unsigned char>(plain[i - 1])) != 0;
+      if (w && !prev) ++words;
+    }
+    Editor ed(b);
+    ed.setLiveLayout(2, 420, 600);
+    ed.docEnd();
+    const size_t end = ed.cursor();  // where the cursor rests at the end (before any closing code)
+    ed.reset(0);
+    // Forward: one stop at the start of each word after the first, then the end.
+    size_t stops = 0;
+    for (size_t guard = 0; guard < 100; ++guard) {
+      const size_t before = ed.cursor();
+      ed.wordRight();
+      if (ed.cursor() == before) break;
+      CHECK(ed.cursor() > before);
+      ++stops;
+    }
+    CHECK(ed.cursor() == end);
+    CHECK(stops == words);
+    // And back: one stop at the start of each word.
+    stops = 0;
+    for (size_t guard = 0; guard < 100; ++guard) {
+      const size_t before = ed.cursor();
+      ed.wordLeft();
+      if (ed.cursor() == before) break;
+      CHECK(ed.cursor() < before);
+      ++stops;
+    }
+    CHECK(stops == words);
+    // Selecting by words reaches the end too.
+    for (size_t guard = 0; guard < 100; ++guard) ed.wordRight(true);
+    CHECK(ed.selEnd() == end);
+  }
+}
+
 static void testUndo() {
   TextBuffer b;
   CHECK(b.allocate(4096));
@@ -2717,6 +2803,7 @@ int main() {
   testEditorSelection();
   testFormatting();
   for (uint32_t seed = 1; seed <= 6; ++seed) testFormattingFuzz(seed);
+  testWordMoves();
   testUndo();
   for (uint32_t seed = 1; seed <= 8; ++seed) testUndoFuzz(seed);
   testRtf();

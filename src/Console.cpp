@@ -196,6 +196,9 @@ void run(char* line) {
   } else if (strncmp(cmd, "lut ", 4) == 0) {
     hw::setFastFrames(atoi(cmd + 4));
     Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strncmp(cmd, "keylog ", 7) == 0) {
+    keyboard::setKeyLog(atoi(cmd + 7) != 0);
+    Serial.printf("OK key logging %s (not saved)\n", atoi(cmd + 7) ? "on" : "off");
   } else if (strncmp(cmd, "pll ", 4) == 0) {
     hw::setUcFrameRate(static_cast<int>(strtol(cmd + 4, nullptr, 0)));
     Serial.printf("OK frame-rate setting %ld for quick updates (not saved)\n", strtol(cmd + 4, nullptr, 0));

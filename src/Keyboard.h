@@ -18,6 +18,9 @@ bool running();
 // Call every loop pass: drives reconnection, decodes reports, runs auto-repeat.
 void poll();
 bool pop(xcore::KeyEvent& ev);
+// Diagnostics: log every report the keyboard sends and every key it becomes
+// ("xt keylog 1" on the console). Off by default: it puts what is typed in the log.
+void setKeyLog(bool on);
 void cancelRepeat();
 
 bool connected();

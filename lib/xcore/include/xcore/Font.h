@@ -45,6 +45,10 @@ int fontFamily();
 // Font of the current family; sizeIndex is clamped to the sizes that exist
 // (0..4 are the body sizes XS..XL, 5 and 6 the larger heading sizes).
 const Font& face(Face f, int sizeIndex);
+// The regular face of menus, bars and dialogs, in the current family: the
+// fonts' full regular weight, where the text of a note (face(Face::Regular))
+// is a little lighter. sizeIndex 0 or 1 (clamped).
+const Font& uiFace(int sizeIndex);
 // Monospace font for code, by body size index (clamped).
 const Font& monoFace(int bodySizeIndex);
 

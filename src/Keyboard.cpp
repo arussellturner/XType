@@ -149,6 +149,8 @@ bool end() {
 
 bool running() { return BleHid.isRunning(); }
 
+bool g_keyLog = false;
+
 void poll() {
   if (!BleHid.isRunning()) return;
   BleHid.poll();
@@ -171,6 +173,11 @@ void poll() {
 
   RawReport r;
   while (xQueueReceive(g_reports, &r, 0) == pdTRUE) {
+    if (g_keyLog) {
+      Serial.printf("[hid] %s", r.answer ? "answer" : "report");
+      for (size_t i = 0; i < r.len; ++i) Serial.printf(" %02x", r.data[i]);
+      Serial.println();
+    }
     if (!r.answer) {
       g_decoder.feed(r.data, r.len, r.atMs);
       continue;
@@ -273,7 +280,16 @@ bool reconnect() {
   return BleHid.connect(addr);
 }
 
-bool pop(xcore::KeyEvent& ev) { return g_decoder.pop(ev); }
+bool pop(xcore::KeyEvent& ev) {
+  if (!g_decoder.pop(ev)) return false;
+  if (g_keyLog) {
+    Serial.printf("[key] key=%d ch=%d%s%s%s%s\n", static_cast<int>(ev.key), static_cast<int>(ev.ch),
+                  ev.ctrl ? " ctrl" : "", ev.shift ? " shift" : "", ev.alt ? " alt" : "", ev.repeat ? " repeat" : "");
+  }
+  return true;
+}
+
+void setKeyLog(bool on) { g_keyLog = on; }
 
 void cancelRepeat() {
   g_decoder.cancelRepeat();

@@ -33,9 +33,8 @@ sign-in completed, and a sync run: both notes on the test device then showed a
 sync time, and the clock it set survived a restart.
 
 That was with earlier builds. The current one has been flashed and used on both
-devices, but its latest changes (undo, the faster screen updates, arrow-key menu
-navigation) were only run on the X4 Pro; see
-[Not yet verified](#not-yet-verified).
+devices; its last few fixes were tried on the X4 only (see
+[Not yet verified](#not-yet-verified)).
 
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
@@ -157,7 +156,10 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
 
-The fonts are Literata (serif) and Atkinson Hyperlegible (sans). Orientation
+The fonts are Literata (serif) and Atkinson Hyperlegible (sans). The text of a
+note is set a little lighter than the fonts' regular weight (about 7% less
+ink); menus, bars and dialogs use the full regular weight, and bold is
+unchanged. Orientation
 cycles portrait, landscape and their flipped versions.
 
 ### Power button
@@ -203,6 +205,16 @@ dropped "key up" packet can never print runaway text. Only `Backspace`,
 at 5 s, and cleared on any report change, touch, or button press). While a
 repeatable key is held, XType also polls the keyboard every 150 ms via GATT and
 stops repeating if no answer arrives within 450 ms.
+
+Some keyboards report a key that is not pressed when a modifier and an arrow
+key go down together (one test keyboard sends L with Ctrl+Left and Page Up with
+Ctrl+Right). When, with a modifier held, a single report brings an arrow key
+and other new keys with it, XType takes only the arrow. A key already held
+before the arrow arrived still counts.
+
+Moving by a word (Ctrl+Left/Right) passes over a note's hidden formatting, so
+it stops once at each word whether or not the text is bold, italic or
+underlined.
 
 Undo takes back typing a word at a time, a run of Backspace or Delete in one
 step, and a formatting change, paste or cut in one step each; a new edit after
@@ -293,9 +305,11 @@ has one way of updating the screen, tuned for how soon a change shows:
   measured, an update cost about 102 ms plus 20 ms a frame at the usual rate
   and about 27 ms plus 5 ms a frame at the fastest, so the same drive time (12
   short frames in place of 3 long ones) takes a little over half as long. On
-  the X4 (SSD1677) the waveform is 4 frames of 20 ms; 6 frames measured about
-  130 ms per keystroke in earlier builds, and the 4-frame timing has not been
-  measured.
+  the X4 (SSD1677) the waveform is 4 frames of 20 ms and a keystroke-sized
+  update takes about 86 ms (measured; 6 frames took about 130 ms). There the
+  drive time is the same whatever the size of the change: opening a menu page
+  measured 118 ms and a whole-screen change 147 ms, the extra being the data
+  sent.
 - **When you pause** (about 0.6 s), a short settle pass darkens the new text.
   It does not flash the screen. The pause is long enough that the pass does not
   start between two words and hold up the next key.
@@ -382,13 +396,13 @@ note at the cursor.
   remain untested in hardware).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
-- **The original X4 with the latest changes.** The X4 has run this version up
-  to and including the Wi-Fi page. What came after was flashed and tried on the
-  X4 Pro only: the shorter 4-frame typing waveform (an X4-only change, so not
-  seen on any device yet), the later settle pass and longer powered time,
-  undo/redo, arrow-key menu navigation, the new note-settings table, and
-  Ctrl+H moving the text up. The X4 image is built from the same source and
-  passes the same host tests.
+- **The X4 Pro with the latest fixes.** The fix for word jumps in formatted
+  text, the handling of ghost keys, and the separate menu font weight were
+  flashed and tried on the X4 only. The X4 Pro image is built from the same
+  source and passes the same host tests; its last flash was the lighter note
+  text.
+- Whole-screen update times on the X4 Pro at its faster frame rate (only
+  keystroke-sized updates were measured there).
 - Undo and redo on a device: covered by host tests (including random edits
   undone and redone in full), not yet used for real writing.
 - Disconnecting Google Drive and signing in to a second account, and the
@@ -439,7 +453,9 @@ testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 `xt key` inject input, `xt screen` dumps the display contents, `xt sdtest N`
 runs the card self-test, `xt info` reports memory and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
-for the quick screen updates, `xt epd` reads the display controller's status
+for the quick screen updates, `xt pll N` tries a frame-rate setting for them on
+the X4 Pro, `xt keylog 1` logs every report the keyboard sends and the key it
+becomes (off by default: it puts what is typed in the log), `xt epd` reads the display controller's status
 and factory settings, `xt replay` / `xt replaystat` measure how promptly keys reach the app, `xt kb`
 asks the keyboard whether it is there and dumps recent raw HID reports/decoder
 state, and `xt kbreconnect` drops and re-establishes the BLE link.

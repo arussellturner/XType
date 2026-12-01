@@ -219,9 +219,26 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
 
   if (std::memcmp(prev_, keys, sizeof(prev_)) != 0 || mods != mods_) purgeRepeats();
   mods_ = mods;
+  // Some keyboards report a key that is not pressed when a modifier and an
+  // arrow key go down together (a "ghost" from the key matrix; seen: Ctrl+Left
+  // arriving as L and Left, Ctrl+Right as Page Up and Right). The ghost comes in
+  // the very report that brings the arrow. So when, with a modifier held, one
+  // report brings an arrow key and other new keys with it, only the arrow
+  // counts. The others are still remembered as down, so they are not taken as
+  // presses later either.
+  auto isArrow = [](uint8_t usage) { return usage >= 0x4F && usage <= 0x52; };
+  bool newArrow = false;
+  int newKeys = 0;
+  for (int i = 0; i < 6; ++i) {
+    if (keys[i] == 0 || contains(prev_, keys[i])) continue;
+    ++newKeys;
+    if (isArrow(keys[i])) newArrow = true;
+  }
+  const bool arrowsOnly = mods != 0 && newArrow && newKeys > 1;
   for (int i = 0; i < 6; ++i) {
     const uint8_t usage = keys[i];
     if (usage == 0 || contains(prev_, usage)) continue;
+    if (arrowsOnly && !isArrow(usage)) continue;
     if (usage == kUsageCapsLock) {
       caps_ = !caps_;
       continue;

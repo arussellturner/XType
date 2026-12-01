@@ -61,6 +61,10 @@ extern const Font kFont_sans_bolditalic_33;
 extern const Font kFont_sans_bolditalic_39;
 extern const Font kFont_sans_bolditalic_46;
 extern const Font kFont_sans_bolditalic_54;
+extern const Font kFont_ui_20;
+extern const Font kFont_ui_24;
+extern const Font kFont_sans_ui_20;
+extern const Font kFont_sans_ui_24;
 extern const Font kFont_mono_20;
 extern const Font kFont_mono_24;
 extern const Font kFont_mono_28;
@@ -83,6 +87,12 @@ inline const Font* const kFamilyFonts[kNumFamilies][4][kNumSizes] = {
         {&kFont_sans_italic_20, &kFont_sans_italic_24, &kFont_sans_italic_28, &kFont_sans_italic_33, &kFont_sans_italic_39, &kFont_sans_italic_46, &kFont_sans_italic_54},
         {&kFont_sans_bolditalic_20, &kFont_sans_bolditalic_24, &kFont_sans_bolditalic_28, &kFont_sans_bolditalic_33, &kFont_sans_bolditalic_39, &kFont_sans_bolditalic_46, &kFont_sans_bolditalic_54},
     },
+};
+inline constexpr int kNumUiSizes = 2;
+// [family][size]: the regular face of menus, bars and dialogs.
+inline const Font* const kUiFonts[kNumFamilies][kNumUiSizes] = {
+    {&kFont_ui_20, &kFont_ui_24},
+    {&kFont_sans_ui_20, &kFont_sans_ui_24},
 };
 inline const Font* const kMonoFonts[kNumBodySizes] = {&kFont_mono_20, &kFont_mono_24, &kFont_mono_28, &kFont_mono_33, &kFont_mono_39};
 }  // namespace xcore

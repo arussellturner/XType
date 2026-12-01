@@ -57,9 +57,9 @@ bool g_plainUi = false;
 void setPlainUi(bool on) { g_plainUi = on; }
 bool plainUi() { return g_plainUi; }
 
-const Font& uiFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 1); }
+const Font& uiFont() { return g_plainUi ? uiFace(1) : face(Face::Bold, 1); }
 const Font& uiBoldFont() { return face(Face::Bold, 1); }
-const Font& smallFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 0); }
+const Font& smallFont() { return g_plainUi ? uiFace(0) : face(Face::Bold, 0); }
 
 int statusBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
 int hintBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }

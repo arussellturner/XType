@@ -315,7 +315,7 @@
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
-          <div class="v">7,403,776 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+          <div class="v">7,414,930 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
         </div>
       </div>
 
@@ -444,7 +444,7 @@
           <strong>Direct SSD1677 &amp; UC8179 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of slow
           whole-screen SDK partial passes (~430 ms on X4, ~670–810 ms on X4 Pro) plus ~85 ms rail power-cycling,
           XType hashes framebuffer rows and byte columns to locate the exact dirty rectangle, uploads only that window
-          to the controller RAM, and runs short custom LUTs (~97 ms per keystroke on X4 Pro, measured, with the UC8179 run at its fastest frame rate during quick updates).
+          to the controller RAM, and runs short custom LUTs (~86 ms per keystroke on X4 and ~97 ms on X4 Pro, measured; the UC8179 is run at its fastest frame rate during quick updates).
         </li>
         <li>
           <strong>Greying &amp; one refresh policy</strong>: Voltage rails stay warm for 6 seconds while you keep
