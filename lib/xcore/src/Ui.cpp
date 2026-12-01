@@ -48,9 +48,16 @@ TextArea controlArea(const Canvas& c, bool reserveButtonBar) {
   return dialogArea(c);
 }
 
-const Font& uiFont() { return face(Face::Bold, 1); }
+namespace {
+bool g_plainUi = false;
+}
+
+void setPlainUi(bool on) { g_plainUi = on; }
+bool plainUi() { return g_plainUi; }
+
+const Font& uiFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 1); }
 const Font& uiBoldFont() { return face(Face::Bold, 1); }
-const Font& smallFont() { return face(Face::Bold, 0); }
+const Font& smallFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 0); }
 
 int statusBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
 int hintBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
@@ -666,7 +673,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const int rowPad = touch ? kTouchRowPad : kRowPad;
   const int rowH = f.lineHeight + 2 * rowPad;
   const int detailH = df.lineHeight + 2;
-  int titleH = showBackChevron ? (kBackBtnD + 4 + 10) : 0;
+  // With buttons (no touch screen) the menu is plain text: a bold title, then
+  // one row per item, notes included.
+  const bool textTitle = !touch && !title.empty();
+  int titleH = showBackChevron ? (kBackBtnD + 4 + 10) : textTitle ? tf.lineHeight + 12 : 0;
   layout.titleY = y;
   layout.titleH = titleH;
   const int statCols =
@@ -688,14 +698,24 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kCardPadX = 18;
   constexpr int kCardPadY = 10;
   constexpr int kCardGap = 10;
+  // Plain menus: each note sits in a thin outline with a folded corner.
+  constexpr int kNoteBoxX = 12;    // left edge of the outline, past the selection bar
+  constexpr int kNoteBoxPad = 8;   // outline to its contents
+  constexpr int kNoteBoxGap = 4;   // above and below the row's text, inside the outline
+  constexpr int kNoteFold = 10;
+  constexpr int kPlusW = 13;
   const int cardW = area.width - kCardShadow;
   const int labelIndent = touch ? 0 : kLabelIndent;
   auto labelXOf = [&](const MenuItem& it) {
-    if (it.note) return area.x + kCardPadX + kNoteIconW + 10;
+    if (it.note && touch) return area.x + kCardPadX + kNoteIconW + 10;
+    if (it.note) return area.x + kNoteBoxX + kNoteBoxPad + kNoteIconW + 8;
+    if (it.plus && !touch) return area.x + labelIndent + kPlusW + 8;
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
   };
   auto detailOf = [&](const MenuItem& it) {
-    const int rightLimit = it.note ? (area.x + cardW - kCardPadX) : (area.x + area.width);
+    const int rightLimit = !it.note ? (area.x + area.width)
+                           : touch  ? (area.x + cardW - kCardPadX)
+                                    : (area.x + area.width - kNoteBoxPad);
     return wrapDetailLines(df, it.detail, rightLimit - labelXOf(it));
   };
   // Row heights are needed several times over for paging; work the wrapping out once.
@@ -712,8 +732,9 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     return ch;
   };
   auto heightOf = [&](int i) {
-    if (items[static_cast<size_t>(i)].note) return cardHeightOf(i) + kCardShadow + kCardGap;
-    return rowH + detailRows[static_cast<size_t>(i)] * detailH;
+    const bool isNote = items[static_cast<size_t>(i)].note;
+    if (touch && isNote) return cardHeightOf(i) + kCardShadow + kCardGap;
+    return rowH + detailRows[static_cast<size_t>(i)] * detailH + (isNote ? 2 * kNoteBoxGap : 0);
   };
 
   // Rows differ in height, so pages are found by filling the space top-down. A
@@ -739,10 +760,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       }
     }
   };
-  const bool noteCards = !items.empty() && items[0].note;
+  const bool noteCards = touch && !items.empty() && items[0].note;
   int avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
   computePages(avail);
-  if (!showBackChevron && pageStarts.size() > 1) {
+  if (!showBackChevron && !textTitle && pageStarts.size() > 1) {
     titleH = touch ? 40 : (df.lineHeight + 8);
     layout.titleH = titleH;
     avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
@@ -772,12 +793,14 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
       const Font& sf = smallFont();
       const int numW = sf.textWidth(buf);
-      c.drawText(sf, area.x + area.width - numW, y + sf.ascent, buf);
+      c.drawText(sf, area.x + area.width - numW, y + (textTitle ? tf.ascent : sf.ascent), buf);
+      if (textTitle) c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width - numW - 16);
     }
+  } else if (textTitle) {
+    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width);
   }
   if (showBackChevron && touch) c.hline(area.x, y + titleH - 6, area.width);
   y += titleH;
-  (void)tf;
   if (!stats.empty()) {
     c.drawRect(area.x, y, area.width, cardH);
     const int colW = area.width / statCols;
@@ -827,7 +850,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     const int h = heightOf(i);
     if (i > first && used + h > avail) break;
     used += h;
-    if (it.note) {
+    if (it.note && touch) {
       const int noteCardH = cardHeightOf(i);
       const bool sel = !touch && i == selected;
       drawShadowCard(c, area.x, y, cardW, noteCardH, kCardR, sel);
@@ -850,7 +873,20 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     }
     layout.rows.push_back({i, y, h});
     if (!touch && i == selected) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
-    const int baseline = y + rowPad + f.ascent;
+    if (it.ruleAbove && !touch && i > first) c.hline(area.x + kLabelIndent, y, area.width - kLabelIndent);
+    const int textTop = y + (it.note ? kNoteBoxGap : 0);
+    const int baseline = textTop + rowPad + f.ascent;
+    if (it.note) {
+      const int x0 = area.x + kNoteBoxX, x1 = area.x + area.width - 1;
+      const int y0 = y + 2, y1 = y + h - 3;
+      c.vline(x0, y0, y1 - y0 + 1);
+      c.hline(x0, y1, x1 - x0 + 1);
+      c.hline(x0, y0, x1 - x0 + 1 - kNoteFold);
+      c.vline(x1, y0 + kNoteFold, y1 - y0 + 1 - kNoteFold);
+      for (int k = 0; k <= kNoteFold; ++k) c.pixel(x1 - kNoteFold + k, y0 + k);  // the fold
+      c.vline(x1 - kNoteFold, y0, kNoteFold);
+      c.hline(x1 - kNoteFold, y0 + kNoteFold, kNoteFold);
+    }
     const bool showSubmenu = it.submenu || it.value == ">";
     const bool hasValue = !it.value.empty() && it.value != ">";
     int rightUsed = 0;
@@ -865,11 +901,19 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     }
     const int labelX = labelXOf(it);
     if (it.home) drawHomeIcon(c, area.x + labelIndent, baseline - kHomeIconH + 1);
-    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), area.x + area.width - labelX - rightUsed);
+    if (it.note) drawNoteIcon(c, area.x + kNoteBoxX + kNoteBoxPad, baseline - kNoteIconH);
+    if (it.plus && !touch) {
+      const int px = area.x + labelIndent, cy = baseline - (f.ascent * 2) / 5;
+      c.fillRect(px, cy - 1, kPlusW, 2);
+      c.fillRect(px + kPlusW / 2 - 1, cy - kPlusW / 2, 2, kPlusW);
+    }
+    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
+                       area.x + area.width - labelX - rightUsed - (it.note ? kNoteFold + 2 : 0));
     if (!it.detail.empty()) {
-      int detailBase = y + rowH - rowPad + 2 + df.ascent;
+      int detailBase = textTop + rowH - rowPad + 2 + df.ascent;
+      const int detailRight = area.x + area.width - (it.note ? kNoteBoxPad : 0);
       for (const std::string& line : detailOf(it)) {
-        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), area.x + area.width - labelX);
+        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), detailRight - labelX);
         detailBase += detailH;
       }
     }

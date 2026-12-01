@@ -695,12 +695,28 @@ std::vector<WifiCredential> loadWifi() {
   return list;
 }
 
+namespace {
+void saveWifiList(const std::vector<WifiCredential>& list);
+}
+
 void rememberWifi(const WifiCredential& cred) {
   std::vector<WifiCredential> list = loadWifi();
   list.erase(std::remove_if(list.begin(), list.end(), [&](const WifiCredential& c) { return c.ssid == cred.ssid; }),
              list.end());
   list.insert(list.begin(), cred);
   if (list.size() > static_cast<size_t>(kMaxWifiNetworks)) list.resize(kMaxWifiNetworks);
+  saveWifiList(list);
+}
+
+void forgetWifi(const std::string& ssid) {
+  std::vector<WifiCredential> list = loadWifi();
+  list.erase(std::remove_if(list.begin(), list.end(), [&](const WifiCredential& c) { return c.ssid == ssid; }),
+             list.end());
+  saveWifiList(list);
+}
+
+namespace {
+void saveWifiList(const std::vector<WifiCredential>& list) {
   Preferences prefs;
   if (!prefs.begin(kNvsNamespace, false)) return;
   for (int i = 0; i < kMaxWifiNetworks; ++i) {
@@ -718,6 +734,7 @@ void rememberWifi(const WifiCredential& cred) {
   }
   prefs.end();
 }
+}  // namespace
 
 std::string loadRefreshToken() {
   Preferences prefs;

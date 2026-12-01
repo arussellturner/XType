@@ -30,6 +30,9 @@ class App : private drive::Ui {
 
   // --- Screens -------------------------------------------------------------------
   void mainMenu();
+  void mainMenuText();
+  void settingsMenuText();
+  void noteSettingsText();
   void editNote();
   void newNote();
   void openNoteMenu();
@@ -40,8 +43,10 @@ class App : private drive::Ui {
   void renameNote();
   void bluetoothMenu();
   void bluetoothPair();
+  void wifiMenu();
   void wifiSetup();
   void syncNow();
+  void syncMenu();
   // Saves and powers down. Returns only if there are changes that could not be
   // saved and the device should therefore stay awake: on the idle timer always,
   // on a power-button press unless the user confirms losing them.

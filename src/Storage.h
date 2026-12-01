@@ -136,6 +136,8 @@ std::vector<WifiCredential> loadWifi();
 // Adds or updates a network and moves it to the front; the oldest is dropped
 // when the list is full.
 void rememberWifi(const WifiCredential& cred);
+// Removes a saved network and its password.
+void forgetWifi(const std::string& ssid);
 
 std::string loadRefreshToken();
 void saveRefreshToken(const std::string& token);  // "" erases it

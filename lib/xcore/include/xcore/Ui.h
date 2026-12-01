@@ -16,6 +16,11 @@ inline constexpr int kBackBtnD = 44;  // diameter of submenu circle Back button
 
 void drawBackButton(Canvas& c, int x, int y, bool selected = false);
 
+// The plain, text-only look of the X4 (buttons, no touch screen): regular-weight
+// menu text and list menus with a bold title. Off by default (the X4 Pro look).
+void setPlainUi(bool on);
+bool plainUi();
+
 const Font& uiFont();      // menus and dialogs
 const Font& uiBoldFont();  // titles and the selected row
 const Font& smallFont();   // status and hint bars
@@ -97,6 +102,8 @@ struct MenuItem {
   std::string detail;
   bool submenu = false;  // draw right triangle indicator for submenu / subpage
   bool home = false;     // draw a home icon before the label
+  bool plus = false;     // draw a + before the label (plain menus)
+  bool ruleAbove = false;  // a hairline between this row and the one above (plain menus)
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
