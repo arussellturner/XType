@@ -35,6 +35,9 @@ void show(Refresh mode = Refresh::Fast);
 // drives only the pixels that changed, for that many 20 ms frames: much quicker,
 // with lighter blacks and more ghosting until the next clean-up refresh.
 void setFastFrames(int frames);
+// X4 Pro: the UC8179's frame-rate setting (register 0x30, 0..15) during quick
+// updates; negative leaves the controller's own (50 Hz).
+void setUcFrameRate(int pll);
 int fastFrames();
 // Diagnostics over the USB console: prints the panel controller's status and
 // factory settings; sets the VCOM value the quick updates write (negative:

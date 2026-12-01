@@ -315,7 +315,7 @@
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
-          <div class="v">7,401,778 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+          <div class="v">7,403,776 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
         </div>
       </div>
 
@@ -444,12 +444,12 @@
           <strong>Direct SSD1677 &amp; UC8179 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of slow
           whole-screen SDK partial passes (~430 ms on X4, ~670–810 ms on X4 Pro) plus ~85 ms rail power-cycling,
           XType hashes framebuffer rows and byte columns to locate the exact dirty rectangle, uploads only that window
-          to the controller RAM, and runs short custom LUTs (~130 ms per keystroke on X4 and ~170 ms on X4 Pro).
+          to the controller RAM, and runs short custom LUTs (~97 ms per keystroke on X4 Pro, measured, with the UC8179 run at its fastest frame rate during quick updates).
         </li>
         <li>
-          <strong>Greying &amp; one refresh policy</strong>: Voltage rails stay warm for 2 seconds while you keep
+          <strong>Greying &amp; one refresh policy</strong>: Voltage rails stay warm for 6 seconds while you keep
           typing so keystrokes skip rail startup. Every 16th quick update (and every large one) runs <code>TypeHold</code> to hold unchanged
-          pixels, and a 2-frame <code>Settle</code> pass fires 350 ms after typing pauses. Everything on screen (typing, cursor,
+          pixels, and a 2-frame <code>Settle</code> pass fires 600 ms after typing pauses. Everything on screen (typing, cursor,
           highlighting, page flips, menus) uses these quick updates; the flashing clean refresh is kept for the power button,
           <code>Ctrl+L</code>, message and sleep screens, and a change of screen after 250 quick updates.
         </li>
@@ -512,7 +512,7 @@
       <ul>
         <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake.</li>
         <li><strong>On Xteink X4</strong>: Icon button boxes (<code>↩</code>, <code>✓</code>, <code>▲</code>, <code>▼</code>) follow the physical button edge in all four orientations, with matching front and side rocker navigation.</li>
-        <li><strong>On Xteink X4 Pro</strong>: Button boxes are hidden and everything is tapped directly: round buttons for actions, rounded cards for notes, <code>&lt;</code> / <code>&gt;</code> page controls. In notes, tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch, and swipe to scroll half a page. Short-press capacitive <strong>Home</strong> to open/close Note Settings (or long-press for the Home screen). The keyboard button in the top bar opens and closes the 4-row touch keyboard, and when no Bluetooth keyboard is connected a <strong>Keyboard not connected</strong> button there opens the pairing screen.</li>
+        <li><strong>On Xteink X4 Pro</strong>: The same plain lists without the button boxes: tap a row to choose it, the square Back button beside the title to go back, and the square <code>&lt;</code> / <code>&gt;</code> buttons to page through a long list. Menus also work from the keyboard on both devices: Up/Down move, Enter or Right opens or steps a value, Esc or Left goes back. In notes, tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch, and swipe to scroll half a page. Short-press capacitive <strong>Home</strong> to open/close Note Settings (or long-press for the Home screen). The keyboard button in the top bar opens and closes the 4-row touch keyboard, and when no Bluetooth keyboard is connected a <strong>Keyboard not connected</strong> button there opens the pairing screen.</li>
       </ul>
 
       <h3>3. Writing, Formatting &amp; Half-Page Scrolling</h3>
@@ -538,15 +538,16 @@
           <tr><td><code>Esc</code> / Back / Short or Long Home</td><td>X4: Home menu · X4 Pro: short Home opens/closes Note settings, long Home goes straight to Home</td><td><code>Ctrl+B</code> / <code>Ctrl+I</code> / <code>Ctrl+U</code></td><td>Bold, italic, underline</td></tr>
           <tr><td><code>Shift</code> + arrows, Home, End, PgUp/PgDn · <code>Ctrl+A</code></td><td>Highlight text · highlight the whole note</td><td><code>Ctrl+Shift+1</code> / <code>2</code> / <code>3</code></td><td>Headings (H1–H3)</td></tr>
           <tr><td><code>Ctrl+C</code> / <code>Ctrl+X</code> / <code>Ctrl+V</code></td><td>Copy, cut, paste (formatting included)</td><td><code>Ctrl+Shift+7</code></td><td>Numbered list</td></tr>
-          <tr><td><code>Ctrl+,</code> / OK / Short Home (X4 Pro)</td><td>Note settings (last saved &amp; synced, Sync, Rename, Home)</td><td><code>Ctrl+Shift+8</code></td><td>Bullet list</td></tr>
+          <tr><td><code>Ctrl+,</code> / OK / Short Home (X4 Pro)</td><td>Note settings (last saved &amp; synced table, Save / Sync, Rename, Go home)</td><td><code>Ctrl+Shift+8</code></td><td>Bullet list</td></tr>
           <tr><td><code>Ctrl+S</code> · <code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Save immediately (also auto-saves) · larger / smaller text</td><td><code>Enter</code> in a list</td><td>Next item; on an empty item, ends the list</td></tr>
+          <tr><td><code>Ctrl+Z</code> / <code>Ctrl+Shift+Z</code> · <code>Ctrl+H</code></td><td>Undo / redo · hide or show the top bar</td><td><code>Shift</code> + arrows, then a format key</td><td>Formats the highlighted text</td></tr>
           <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean full refresh (clears ghosting)</td><td><code>Backspace</code> at the start of a heading or item</td><td>Back to plain text</td></tr>
         </tbody>
       </table>
 
       <h3>4. Wi-Fi &amp; Google Drive Sync</h3>
       <p>
-        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu, then open <strong>Sync / Save</strong> (or
+        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu (find a network, or forget a saved one), then open <strong>Sync / Save</strong> and choose <strong>Sync now</strong> (or
         <strong>Save / Sync</strong> inside a note's Note settings menu). First-time sign-in
         shows a Google verification URL, QR code, and short code (OAuth Device Flow) you enter on your phone or laptop.
         Notes are backed up one-way into the <code>/XType</code> folder on Drive; each note is a Rich Text (<code>.rtf</code>) file,

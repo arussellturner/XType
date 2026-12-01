@@ -110,6 +110,13 @@ int swipeDir(const xcore::Canvas& c, const hw::TouchEvent& tev) {
 void App::begin() {
   hw::confirmWake();  // back to sleep, without returning, unless the power button is being held
   const bool sd = hw::begin();
+  // The look. true: the plain list UI on both devices (square buttons to tap on
+  // the X4 Pro). `!hw::hasTouch()` instead gives the X4 Pro its rounded "Bubble
+  // UI" back; the X4 is the list UI either way.
+  ui::setPlainUi(true);
+  // Undo history: generous where there is memory for it (the X4 Pro's PSRAM),
+  // modest on the X4, whose whole heap is a few tens of kilobytes.
+  editor_.setUndoLimit(hw::hasTouch() ? 256 * 1024 : 12 * 1024);
   lastInputMs_ = millis();
   logHeap("after hw::begin");
 
@@ -275,6 +282,16 @@ void App::backlightOverlay() {
   uint32_t dragLastRedrawMs = 0;
   int lastDrawnBri = -1;
   int lastDrawnWarm = -1;
+  // What the arrow keys act on: 0 on/off, 1 brightness, 2 warmth, 3 Done (as
+  // drawBacklightPanel numbers them); marked once a key has been used.
+  const int kFocusDone = 3;
+  std::vector<int> focusOrder = {0, 1};
+  if (hasWarm) focusOrder.push_back(2);
+  focusOrder.push_back(kFocusDone);
+  const int focusRows = static_cast<int>(focusOrder.size());
+  int focusAt = 0;  // index into focusOrder
+  int focus = 0;
+  bool focusShown = false;
 
   auto applyLight = [&]() {
     hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
@@ -332,7 +349,7 @@ void App::backlightOverlay() {
         c.clear();
       }
       layout = ui::drawBacklightPanel(c, settings_.backlightOn, settings_.backlightBrightness,
-                                      settings_.backlightWarmth, hasWarm);
+                                      settings_.backlightWarmth, hasWarm, focusShown ? focus : -1);
       const bool initialOpen = (lastDrawnBri < 0);
       lastDrawnBri = settings_.backlightOn ? settings_.backlightBrightness : 0;
       lastDrawnWarm = settings_.backlightWarmth;
@@ -465,23 +482,48 @@ void App::backlightOverlay() {
       continue;
     }
     if (isBack(ev) && !ev.repeat) break;
-    if ((isSelect(ev) || (ev.key == Key::Char && ev.ch == ' ')) && !ev.repeat) {
+    auto toggleLight = [&]() {
       settings_.backlightOn = !settings_.backlightOn;
       if (settings_.backlightOn && settings_.backlightBrightness <= 0) settings_.backlightBrightness = 50;
       wantClean = true;
       applyLight();
-    } else if (ev.key == Key::Left || ev.key == Key::Down || ev.key == Key::BtnDown || ev.key == Key::BtnLeft) {
-      const int base = settings_.backlightOn ? settings_.backlightBrightness : 0;
-      settings_.backlightBrightness = clampPct(base - 10);
-      settings_.backlightOn = settings_.backlightBrightness > 0;
+    };
+    const bool up = ev.key == Key::Up || ev.key == Key::BtnUp;
+    const bool down = ev.key == Key::Down || ev.key == Key::BtnDown;
+    const bool less = ev.key == Key::Left || ev.key == Key::BtnLeft;
+    const bool more = ev.key == Key::Right || ev.key == Key::BtnRight;
+    if ((isSelect(ev) || (ev.key == Key::Char && ev.ch == ' ')) && !ev.repeat) {
+      if (focusShown && focus == kFocusDone) break;
+      toggleLight();
+    } else if (up || down) {
+      // Up and Down move between on/off, brightness, warmth and Done.
+      if (focusShown) focusAt = (focusAt + focusRows + (down ? 1 : -1)) % focusRows;
+      focus = focusOrder[static_cast<size_t>(focusAt)];
+      focusShown = true;
       wantClean = true;
-      applyLight();
-    } else if (ev.key == Key::Right || ev.key == Key::Up || ev.key == Key::BtnUp || ev.key == Key::BtnRight) {
-      const int base = settings_.backlightOn ? settings_.backlightBrightness : 0;
-      settings_.backlightBrightness = clampPct(base + 10);
-      settings_.backlightOn = settings_.backlightBrightness > 0;
-      wantClean = true;
-      applyLight();
+      dirty = true;
+    } else if (less || more) {
+      // Left and Right change the row that has the focus.
+      focusShown = true;
+      if (focus == 0) {
+        if (settings_.backlightOn != more) {
+          toggleLight();
+        } else {
+          dirty = true;
+        }
+      } else if (focus == kFocusDone) {
+        dirty = true;
+      } else if (focus == 1) {
+        const int base = settings_.backlightOn ? settings_.backlightBrightness : 0;
+        settings_.backlightBrightness = clampPct(base + (more ? 10 : -10));
+        settings_.backlightOn = settings_.backlightBrightness > 0;
+        wantClean = true;
+        applyLight();
+      } else {
+        settings_.backlightWarmth = clampPct(settings_.backlightWarmth + (more ? 10 : -10));
+        wantClean = true;
+        applyLight();
+      }
     }
   }
 
@@ -564,7 +606,8 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
     }
     if (dirty) {
       c.clear();
-      drawStatus(menu.title.empty() ? "XType" : menu.title.c_str());
+      // With buttons the menu draws its own title; with touch it goes in the bar.
+      drawStatus(ui::plainUi() || menu.title.empty() ? "XType" : menu.title.c_str());
       layout = menu.draw(c, !touch, showBack);
       drawControls("Back", okLabel, true, note);
       hw::show(mode);
@@ -606,17 +649,31 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
         }
         continue;
       }
-      if (isUp(ev)) {
-        menu.moveUp();
+      // Up and Down go round the rows and, where there is one, the Back button
+      // (above the first row). Right opens or steps the row, like Enter; Left
+      // goes back.
+      const int count = static_cast<int>(menu.items.size());
+      if (isUp(ev) || isDown(ev)) {
+        const bool up = isUp(ev);
+        if (menu.backFocused) {
+          menu.backFocused = false;
+          if (count > 0) menu.selected = up ? count - 1 : 0;
+        } else if (showBack && (count == 0 || menu.selected == (up ? 0 : count - 1))) {
+          menu.backFocused = true;
+        } else if (up) {
+          menu.moveUp();
+        } else {
+          menu.moveDown();
+        }
         mode = hw::Refresh::Page;
         dirty = true;
-      } else if (isDown(ev)) {
-        menu.moveDown();
-        mode = hw::Refresh::Page;
-        dirty = true;
-      } else if (isSelect(ev) && !ev.repeat) {
-        if (!menu.items.empty()) return menu.selected;
-      } else if (isBack(ev) && !ev.repeat) {
+      } else if ((isSelect(ev) || ev.key == Key::Right) && !ev.repeat) {
+        if (menu.backFocused) {
+          if (ev.key != Key::Right) return -1;
+        } else if (count > 0) {
+          return menu.selected;
+        }
+      } else if ((isBack(ev) || ev.key == Key::Left) && !ev.repeat) {
         if (longBackOut) *longBackOut = (ev.key == Key::BtnBackLong);
         return -1;
       }
@@ -724,12 +781,24 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
 
 // --- Notes -------------------------------------------------------------------------
 
+// Where the note's text goes. With the top bar hidden the text starts near the
+// top of the screen instead of under the bar.
+ui::TextArea App::noteArea() const {
+  ui::TextArea area = ui::noteTextArea(hw::canvas(), hw::hasTouch());
+  if (barHidden_) {
+    constexpr int kTop = 10;
+    area.height += area.y - kTop;
+    area.y = kTop;
+  }
+  return area;
+}
+
 void App::applyLayout(bool viewOnly) {
   xcore::Canvas& c = hw::canvas();
   c.setOrientation(settings_.orientation);
   xcore::setFontFamily(settings_.fontFamily);
   const xcore::Font& font = xcore::face(xcore::Face::Regular, settings_.fontSize);
-  ui::TextArea area = ui::noteTextArea(c, hw::hasTouch());
+  ui::TextArea area = noteArea();
   if (hw::hasTouch() && oskVisible_) {
     const int avail = osk_.top(c) - area.y - 4;
     area.height = avail > font.lineHeight ? avail : font.lineHeight;
@@ -893,6 +962,13 @@ void App::editNote() {
   int doubleTapLastX = 0, doubleTapLastY = 0;
   int doubleTapSentX = 0, doubleTapSentY = 0;
   ui::NoteBarLayout noteBar;
+  // Cmd/Ctrl+H hides the bar at the top (name, page, battery) and the text moves
+  // up into its room. The same keys, a touch on the screen, or coming back into
+  // the note show it again.
+  if (barHidden_) {
+    barHidden_ = false;
+    applyLayout();
+  }
   ui::SelectionMenuLayout selLayout;
   bool selMenuVisible = false;
   bool pasteFloatVisible = false;
@@ -938,7 +1014,7 @@ void App::editNote() {
               doubleTapStartY = doubleTapLastY = doubleTapSentY = ly;
               holdSelectingText = false;
               lastInputMs_ = millis();
-              const ui::TextArea area = ui::noteTextArea(c, touch);
+              const ui::TextArea area = noteArea();
               if (editor_.beginHoldSelect(lastTapX - area.x, lastTapY - area.y)) dirty = true;
             }
           }
@@ -956,7 +1032,7 @@ void App::editNote() {
               doubleTapSentX = lx;
               doubleTapSentY = ly;
               doubleTapLastUpdateMs = millis();
-              const ui::TextArea area = ui::noteTextArea(c, touch);
+              const ui::TextArea area = noteArea();
               if (editor_.updateHoldSelect(lx - area.x, ly - area.y)) dirty = true;
             }
           }
@@ -981,7 +1057,7 @@ void App::editNote() {
             }
           }
           if (doubleTapDragged) {
-            const ui::TextArea area = ui::noteTextArea(c, touch);
+            const ui::TextArea area = noteArea();
             if (editor_.updateHoldSelect(doubleTapLastX - area.x, doubleTapLastY - area.y)) dirty = true;
             tapCount = 0;
           } else {
@@ -1012,12 +1088,25 @@ void App::editNote() {
       bool edited = false;
       bool full = false;
       if (ev.key == Key::None && touch) {
+        if (barHidden_) {
+          // Any touch brings the bar back, and does nothing else.
+          if (!tev.holdMove) {
+            barHidden_ = false;
+            applyLayout(true);
+            forcePage = true;
+            dirty = true;
+          }
+          tapCount = 0;
+          holdSelectingText = false;
+          doubleTapDragActive = false;
+          continue;
+        }
         if (doubleTapDragActive) continue;
         if (tev.holdMove || tev.holdEnd) {
           if (holdSelectingText) {
             int ex = 0, ey = 0;
             c.mapTouch(tev.endNx, tev.endNy, ex, ey);
-            const ui::TextArea area = ui::noteTextArea(c, touch);
+            const ui::TextArea area = noteArea();
             if (editor_.updateHoldSelect(ex - area.x, ey - area.y)) dirty = true;
           }
           if (tev.holdEnd) {
@@ -1039,7 +1128,7 @@ void App::editNote() {
             if (dx * dx + dy * dy <= kMultiTapRadiusPx * kMultiTapRadiusPx) {
               int ex = 0, ey = 0;
               c.mapTouch(tev.endNx, tev.endNy, ex, ey);
-              const ui::TextArea area = ui::noteTextArea(c, touch);
+              const ui::TextArea area = noteArea();
               editor_.beginHoldSelect(lastTapX - area.x, lastTapY - area.y);
               editor_.updateHoldSelect(ex - area.x, ey - area.y);
               tapCount = 0;
@@ -1187,7 +1276,7 @@ void App::editNote() {
           tapCount = 0;
           if (ty >= topBarH) {
             holdSelectingText = true;
-            const ui::TextArea area = ui::noteTextArea(c, touch);
+            const ui::TextArea area = noteArea();
             if (editor_.beginHoldSelect(tx - area.x, ty - area.y)) dirty = true;
           }
         } else if (ty >= topBarH) {
@@ -1202,7 +1291,7 @@ void App::editNote() {
             lastTapX = tx;
             lastTapY = ty;
           }
-          const ui::TextArea area = ui::noteTextArea(c, touch);
+          const ui::TextArea area = noteArea();
           const int rx = lastTapX - area.x;
           const int ry = lastTapY - area.y;
           bool changed = false;
@@ -1241,6 +1330,13 @@ void App::editNote() {
               saveNow();
             } else if (ev.ch == 'l') {
               forceClean = true;  // redraw cleanly, clearing ghosting
+            } else if (ev.ch == 'h' && !ev.repeat) {
+              barHidden_ = !barHidden_;
+              applyLayout(true);
+              forcePage = true;
+            } else if (ev.ch == 'z') {
+              // Undo; with Shift, redo. Held down, it steps on through the history.
+              edited = ev.shift ? editor_.redo() : editor_.undo();
             } else if (ev.ch == 'a' && !ev.repeat) {
               editor_.selectAll();
             } else if (ev.ch == 'b' && !ev.repeat) {
@@ -1377,6 +1473,7 @@ void App::editNote() {
       saveNow();
       rememberPosition();
       if (noteSettings()) return;
+      barHidden_ = false;
       applyLayout();
       dirty = true;
       forcePage = true;
@@ -1426,8 +1523,12 @@ void App::editNote() {
         selMenuVisible = showSelBar;
         pasteFloatVisible = showPasteFloat;
       }
+      if (barHidden_ && saveFailed_) {
+        barHidden_ = false;  // a failed save always shows
+        applyLayout(true);
+      }
       c.clear();
-      const ui::TextArea area = ui::noteTextArea(c, touch);
+      const ui::TextArea area = noteArea();
       const uint32_t drawStart = millis();
       const bool scrolled = editor_.draw(c, area.x, area.y);
       if (millis() - drawStart > 25) Serial.printf("[edit] draw %u ms\n", static_cast<unsigned>(millis() - drawStart));
@@ -1458,7 +1559,9 @@ void App::editNote() {
       } else {
         selLayout = {};
       }
-      if (touch) {
+      if (barHidden_) {
+        noteBar = {};
+      } else if (touch) {
         // Notices: a failed save, Caps Lock, and the formats the next typed
         // character will have (B, I, U).
         const xcore::SelectionFormat typing = editor_.typingFormat();
@@ -1501,7 +1604,140 @@ std::string formatNoteDetail(const storage::NoteInfo& info) {
 }
 }  // namespace
 
+// The X4's home: a plain list, worked with the buttons or the keyboard.
+void App::mainMenuText() {
+  enum Action { New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
+  constexpr size_t kRecentShown = 3;
+  struct Entry {
+    Action action;
+    std::string note;  // for Recent
+  };
+  // What to keep selected when the menu is rebuilt: an action, plus the note for Recent.
+  Entry selected = noteName_.empty() ? Entry{New, {}} : Entry{Recent, noteName_};
+
+  for (;;) {
+    // The notes to offer: recently opened ones that still exist, topped up with
+    // other notes so there are three whenever the card has that many.
+    std::vector<std::string> recent;
+    for (const std::string& name : settings_.recent) {
+      if (recent.size() < kRecentShown && storage::noteExists(name)) recent.push_back(name);
+    }
+    if (recent.size() < kRecentShown) {
+      for (const std::string& name : storage::listNotes()) {
+        if (recent.size() >= kRecentShown) break;
+        if (std::find(recent.begin(), recent.end(), name) == recent.end()) recent.push_back(name);
+      }
+    }
+
+    ui::Menu menu;
+    menu.title = "XType";
+    std::vector<Entry> entries;
+    auto add = [&](Action a, const std::string& label, std::string value = {}) {
+      if (a == selected.action) menu.selected = static_cast<int>(entries.size());
+      entries.push_back({a, {}});
+      menu.add(label, std::move(value));
+    };
+    add(New, "New note");
+    menu.items.back().plus = true;
+    const std::vector<storage::NoteInfo> infos = storage::noteInfos(recent);
+    for (size_t k = 0; k < recent.size(); ++k) {
+      const std::string& name = recent[k];
+      storage::NoteInfo info = infos[k];
+      if (name == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());  // live, not as last recorded
+      if (name == selected.note && selected.action == Recent) menu.selected = static_cast<int>(entries.size());
+      entries.push_back({Recent, name});
+      // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
+      // moves parts to a further line when they do not fit on one.
+      menu.add(name, {}, true, formatNoteDetail(info));
+    }
+    add(AllNotes, "All notes", ">");
+    add(FontSettings, "Settings", ">");
+    menu.items.back().ruleAbove = true;
+    const size_t btIndex = entries.size();
+    add(Bluetooth, "Keyboard", bluetoothStatus());
+    const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
+    add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid);
+    add(Sync, "Sync / Save", ">");
+    if (hw::hasFrontlight()) {
+      add(Backlight, "Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
+    }
+    if (hw::launcherPresent()) add(Launcher, "Exit to Launcher");
+    if (hw::otherAppPresent()) add(OtherApp, "Switch to CrossPoint");
+
+    const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
+      const std::string st = bluetoothStatus();
+      if (m.items[btIndex].value == st) return false;
+      m.items[btIndex].value = st;
+      return true;
+    });
+    if (i < 0) {
+      if (noteName_.empty()) continue;  // nothing to go back to
+      wantEditor_ = true;
+      return;
+    }
+    selected = entries[static_cast<size_t>(i)];
+    switch (selected.action) {
+      case New:
+        newNote();
+        break;
+      case Recent:
+        if (selected.note == noteName_) {
+          wantEditor_ = true;
+        } else if (closeNoteSafely()) {
+          wantEditor_ = openNote(selected.note, 0);
+        }
+        break;
+      case AllNotes:
+        openNoteMenu();
+        break;
+      case FontSettings:
+        fontSettingsMenu();
+        break;
+      case Bluetooth:
+        bluetoothMenu();
+        break;
+      case Wifi:
+        wifiMenu();
+        break;
+      case Sync:
+        syncMenu();
+        break;
+      case Backlight:
+        backlightOverlay();
+        break;
+      case Launcher:
+        if (!saveNow()) break;  // never leave over unsaved text
+        rememberPosition();
+        progress("Exiting to Launcher", "Press OK when the Launcher start screen appears. If you press nothing, "
+                                        "Launcher starts XType again after a few seconds.",
+                 hw::Refresh::Clean);
+        storage::clockCheckpoint();
+        for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);
+        hw::exitToLauncher();
+      case OtherApp:
+        if (!saveNow()) break;  // never leave over unsaved text
+        rememberPosition();
+        progress("Switching to CrossPoint", "To come back, choose \"Switch to XType\" on CrossPoint's home screen.",
+                 hw::Refresh::Clean);
+        storage::clockCheckpoint();
+        for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);
+        hw::switchToOtherApp();  // returns only if it failed
+        keyboard::begin();
+        message("Could not switch", "The start-up setting could not be written. XType is still the firmware in use.");
+        break;
+    }
+    if (wantEditor_ && !noteName_.empty()) return;
+    wantEditor_ = false;
+    // After opening or creating a note that then failed to show, keep the menu on it.
+    if (!noteName_.empty() && (selected.action == New || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
+  }
+}
+
 void App::mainMenu() {
+  if (ui::plainUi()) {
+    mainMenuText();
+    return;
+  }
   constexpr size_t kRecentShown = 3;
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
@@ -1682,13 +1918,13 @@ void App::mainMenu() {
         bluetoothMenu();
         break;
       case ui::HomeAction::Wifi:
-        wifiSetup();
+        wifiMenu();
         break;
       case ui::HomeAction::Backlight:
         backlightOverlay();
         break;
       case ui::HomeAction::Sync:
-        syncNow();
+        syncMenu();
         break;
       case ui::HomeAction::Launcher:
         if (!saveNow()) break;  // never leave over unsaved text
@@ -1762,7 +1998,48 @@ std::string timezoneShortName(const std::string& posix) {
 }
 }  // namespace
 
+// The X4's settings: a plain list; OK steps the selected setting.
+void App::settingsMenuText() {
+  enum Item { Typeface, Size, Orient, Zone };
+  int selected = Typeface;
+  for (;;) {
+    ui::Menu menu;
+    menu.title = "Settings";
+    menu.add("Font", xcore::fontFamilyName(settings_.fontFamily));
+    menu.add("Font size", kSizeNames[settings_.fontSize]);
+    menu.add("Orientation", xcore::orientationName(settings_.orientation));
+    menu.add("Time zone", timezoneShortName(storage::timezone()));
+    menu.selected = selected;
+
+    const int i = runMenu(menu, "Select");
+    if (i < 0) return;
+    selected = i;
+    switch (i) {
+      case Typeface:
+        settings_.fontFamily = (settings_.fontFamily + 1) % xcore::fontFamilyCount();
+        xcore::setFontFamily(settings_.fontFamily);
+        break;
+      case Size:
+        settings_.fontSize = (settings_.fontSize + 1) % xcore::kNumBodySizes;
+        break;
+      case Orient:
+        settings_.orientation =
+            static_cast<xcore::Orientation>((static_cast<int>(settings_.orientation) + 1) % xcore::kOrientationCount);
+        hw::canvas().setOrientation(settings_.orientation);
+        break;
+      case Zone:
+        timezoneMenu();
+        continue;
+    }
+    storage::saveSettings(settings_);
+  }
+}
+
 void App::fontSettingsMenu() {
+  if (ui::plainUi()) {
+    settingsMenuText();
+    return;
+  }
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
   int focusedRow = 0;  // 0..4: Font, Size, Orient, TZ, Back
@@ -1947,7 +2224,62 @@ void App::timezoneMenu() {
   }
 }
 
+// Note settings as a plain list. True if the home screen was asked for.
+bool App::noteSettingsText() {
+  const bool touch = hw::hasTouch();
+  enum Action { Sync, Rename, Backlight, Home };
+  int selected = 0;
+  for (;;) {
+    if (noteName_.empty()) return false;
+    const storage::NoteInfo info = storage::noteInfos({noteName_}).front();
+    const uint32_t savedAt = info.savedAt ? info.savedAt : info.syncedAt;
+    const size_t words = editor_.wordCount();
+    ui::Menu menu;
+    menu.title = noteName_;
+    // A table at the top: when the note was last saved and last synced, and how
+    // long it was each time.
+    menu.addStat("Last saved", std::to_string(words) + (words == 1 ? " word" : " words"),
+                 savedAt ? storage::formatWhen(savedAt, false) : storage::clockValid() ? "Not yet" : "Time not known");
+    if (info.syncedAt) {
+      menu.addStat("Last synced", std::to_string(info.syncedWords) + (info.syncedWords == 1 ? " word" : " words"),
+                   storage::formatWhen(info.syncedAt, false));
+    } else {
+      menu.addStat("Last synced", "Not synced", " ");
+    }
+    std::vector<Action> actions;
+    menu.add("Save / Sync", drive::signedIn() ? "" : "Not signed in");
+    actions.push_back(Sync);
+    menu.add("Rename");
+    actions.push_back(Rename);
+    if (hw::hasFrontlight()) {
+      menu.add("Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
+      actions.push_back(Backlight);
+    }
+    menu.add("Go home", {}, false, {}, false, true);
+    actions.push_back(Home);
+    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    bool longBack = false;
+    const int i = runMenu(menu, "Select", nullptr, nullptr, &longBack);
+    if (i < 0) return touch && longBack;  // a long press of the Home button goes home
+    selected = i;
+    switch (actions[static_cast<size_t>(i)]) {
+      case Sync:
+        syncNow();
+        break;
+      case Rename:
+        renameNote();
+        break;
+      case Backlight:
+        backlightOverlay();
+        break;
+      case Home:
+        return true;
+    }
+  }
+}
+
 bool App::noteSettings() {
+  if (ui::plainUi()) return noteSettingsText();
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
   int selected = 0;
@@ -1977,7 +2309,7 @@ bool App::noteSettings() {
     {
       if (!state.note.empty()) state.note += "\n";
       state.note += "Formatting, on a keyboard: Cmd/Ctrl + B bold, I italic, U underline. With Shift: 1 2 3 heading, "
-                    "7 numbers, 8 bullets.";
+                    "7 numbers, 8 bullets. Cmd/Ctrl + H hides or shows the bar at the top of a note.";
     }
     state.hasBacklight = hw::hasFrontlight();
     state.backlightOn = settings_.backlightOn && settings_.backlightBrightness > 0;
@@ -2282,6 +2614,42 @@ void App::bluetoothPair() {
 
 // --- Wi-Fi -----------------------------------------------------------------------------
 
+// The Wi-Fi page: the saved networks, forgetting one, and finding a new one.
+void App::wifiMenu() {
+  int selected = 0;
+  for (;;) {
+    const std::vector<storage::WifiCredential> saved = storage::loadWifi();
+    ui::Menu menu;
+    menu.title = "Wi-Fi";
+    menu.add("Find a network", {}, false, {}, true);
+    for (const auto& cred : saved) menu.add(std::string("Forget ") + cred.ssid);
+    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    char note[72];
+    if (saved.empty()) {
+      snprintf(note, sizeof(note), "No network saved yet.");
+    } else {
+      snprintf(note, sizeof(note), "%d of %d networks saved. Used only when you sync.", static_cast<int>(saved.size()),
+               storage::kMaxWifiNetworks);
+    }
+    const int i = runMenu(menu, "Select", note);
+    if (i < 0) return;
+    selected = i;
+    if (i == 0) {
+      wifiSetup();
+    } else if (static_cast<size_t>(i - 1) < saved.size()) {
+      const std::string ssid = saved[static_cast<size_t>(i - 1)].ssid;
+      ui::Menu confirm;
+      confirm.title = "Forget \"" + ssid + "\"?";
+      confirm.add("Cancel");
+      confirm.add("Forget");
+      if (runMenu(confirm, "Select", "Its password is removed from this device.") == 1) {
+        storage::forgetWifi(ssid);
+        selected = 0;
+      }
+    }
+  }
+}
+
 void App::wifiSetup() {
   suspendNote();  // the Wi-Fi stack needs the memory the note buffer uses
   progress("Wi-Fi", "Looking for networks...");
@@ -2375,6 +2743,41 @@ void App::showSignIn(const char* url, const char* userCode) {
   hw::show(hw::Refresh::Clean);
 }
 
+// Sync / Save, from the home screen: sync now, or disconnect from Google Drive
+// so that the next sync can sign in to a different Google account.
+void App::syncMenu() {
+  int selected = 0;
+  for (;;) {
+    const bool signedIn = drive::signedIn();
+    ui::Menu menu;
+    menu.title = "Sync / Save";
+    menu.add("Sync now");
+    menu.add("Google Drive", signedIn ? "Connected" : "Not connected");
+    if (signedIn) menu.add("Disconnect Google Drive");
+    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    const int i = runMenu(menu, "Select",
+                          signedIn ? "Disconnect to sync with a different Google account."
+                                   : "Sync now asks you to sign in to Google.");
+    if (i < 0) return;
+    selected = i;
+    if (i == 2) {
+      ui::Menu confirm;
+      confirm.title = "Disconnect Google Drive?";
+      confirm.add("Cancel");
+      confirm.add("Disconnect");
+      if (runMenu(confirm, "Select", "Notes already in Drive stay there.") != 1) continue;
+      drive::signOut();
+      selected = 0;
+      message("Google Drive disconnected",
+              "The next sync asks you to sign in, and you can choose a different Google account then. Every note is "
+              "uploaded to that account. The files already in the old account's Drive stay where they are.");
+    } else {
+      // Not connected: the sync itself shows the sign-in screen.
+      syncNow();
+    }
+  }
+}
+
 void App::syncNow() {
   if (!drive::configured()) {
     message("Google Drive is not set up", "Create a Google OAuth client (type \"TVs and Limited Input devices\") and "
@@ -2383,8 +2786,20 @@ void App::syncNow() {
     return;
   }
   const std::vector<storage::WifiCredential> saved = storage::loadWifi();
+  // Offers the Wi-Fi page from a sync that has no network to use. True if the
+  // sync should be tried again.
+  auto offerWifi = [&](const char* title, const char* note) {
+    ui::Menu menu;
+    menu.title = title;
+    menu.add("Wi-Fi settings", {}, false, {}, true);
+    menu.add("Try again");
+    menu.add("Cancel");
+    const int i = runMenu(menu, "Select", note);
+    if (i == 0) wifiMenu();
+    return i == 1;
+  };
   if (saved.empty()) {
-    message("Wi-Fi is not set up", "Choose \"Wi-Fi\" in the menu first and connect to your hotspot or home network.");
+    if (offerWifi("Wi-Fi is not set up", "Syncing needs your hotspot or home network.")) syncNow();
     return;
   }
 
@@ -2406,7 +2821,9 @@ void App::syncNow() {
     }
     if (use) break;
   }
+  bool outOfRange = false;
   if (!use) {
+    outOfRange = true;
     failure = "None of your saved Wi-Fi networks is in range. Turn on your hotspot and try again.";
   } else {
     char body[160];
@@ -2460,6 +2877,10 @@ void App::syncNow() {
   if (!keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
   resumeNote();
   lastInputMs_ = millis();
+  if (outOfRange) {
+    if (offerWifi("No saved network in range", "Turn on your hotspot, or add this network.")) syncNow();
+    return;
+  }
   message(failure.empty() && result.ok ? "Backup complete" : "Google Drive",
           failure.empty() ? result.message.c_str() : failure.c_str());
 }

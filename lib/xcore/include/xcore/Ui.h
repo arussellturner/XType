@@ -16,6 +16,11 @@ inline constexpr int kBackBtnD = 44;  // diameter of submenu circle Back button
 
 void drawBackButton(Canvas& c, int x, int y, bool selected = false);
 
+// The plain, text-only look of the X4 (buttons, no touch screen): regular-weight
+// menu text and list menus with a bold title. Off by default (the X4 Pro look).
+void setPlainUi(bool on);
+bool plainUi();
+
 const Font& uiFont();      // menus and dialogs
 const Font& uiBoldFont();  // titles and the selected row
 const Font& smallFont();   // status and hint bars
@@ -97,6 +102,8 @@ struct MenuItem {
   std::string detail;
   bool submenu = false;  // draw right triangle indicator for submenu / subpage
   bool home = false;     // draw a home icon before the label
+  bool plus = false;     // draw a + before the label (plain menus)
+  bool ruleAbove = false;  // a hairline between this row and the one above (plain menus)
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
@@ -152,6 +159,8 @@ class Menu {
   std::vector<MenuStat> stats;
   std::vector<MenuItem> items;
   int selected = 0;
+  // The Back button (drawn with showBackChevron) has the focus instead of a row.
+  bool backFocused = false;
 
   void clear() {
     stats.clear();
@@ -249,6 +258,7 @@ struct BacklightLayout {
   int briMinusX = 0, briPlusX = 0, briBarX = 0, briBarW = 0, briRowY = 0, briRowH = 0;
   int warmMinusX = 0, warmPlusX = 0, warmBarX = 0, warmBarW = 0, warmRowY = 0, warmRowH = 0;
   int btnW = 0;
+  int doneX = 0, doneY = 0, doneW = 0, doneH = 0;
   bool hasWarmth = false;
 
   BacklightHit hitTest(int x, int y) const;
@@ -256,7 +266,9 @@ struct BacklightLayout {
   int sliderValue(BacklightAction slider, int x, int step = 1) const;
 };
 
-BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth);
+// A Done button runs along the bottom. `focus` marks what the arrow keys act
+// on: 0 on/off, 1 brightness, 2 warmth, 3 Done (-1: none).
+BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth, int focus = -1);
 
 enum class ConnState : uint8_t {
   Disconnected,  // X

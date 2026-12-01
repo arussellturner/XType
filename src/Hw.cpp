@@ -110,7 +110,9 @@ constexpr uint8_t kSeqPowerOff = 0x03;
 constexpr uint8_t kBorderParked = 0x80;  // the SDK's value before powering the rails down
 constexpr uint8_t kBorderActive = 0xC0;  // the SDK's value during refreshes
 constexpr uint32_t kBusyTimeoutMs = 3000;
-constexpr uint32_t kSettleAfterMs = 350;     // pause in typing before the settle pass
+// Pause in typing before the settle pass. Long enough that it does not start in
+// the gap between two words: a key pressed while it runs has to wait for it.
+constexpr uint32_t kSettleAfterMs = 600;
 // Every update scans the whole panel, and each scan nudges the pixels that are
 // not changing a little towards grey; over a couple of hundred updates with no
 // pause (a key held down) the whole screen turns speckled. So every so many
@@ -123,9 +125,10 @@ constexpr int kHoldEvery = 16;
 // electrode is held at its bias, and pixels that nothing is scanning drift
 // towards grey, faster in bright light (what CrossPoint calls sunlight fading,
 // and cures by powering down after every refresh). So they stay up only long
-// enough to cover the gaps in steady typing; the price is about 85 ms on the
+// enough to cover the pauses in steady writing (a moment's thought between
+// sentences included); the price is about 85 ms (X4) or 125 ms (X4 Pro) on the
 // first keystroke after a longer pause.
-constexpr uint32_t kRailsOffAfterMs = 2000;
+constexpr uint32_t kRailsOffAfterMs = 6000;
 
 enum class Lut : uint8_t { None, Type, TypeHold, Settle };
 
@@ -139,6 +142,10 @@ Lut g_lutLoaded = Lut::None;
 bool g_settlePending = false;
 int g_quickSinceHold = 0;
 uint32_t g_lastQuickMs = 0;
+// Where a quick update's time went, in microseconds: sending the new contents,
+// setting up, and the panel driving. The rest of the total is drawing compare
+// (before) and writing the old-image memory (after). For the log.
+uint32_t g_stage[3] = {};
 
 void epdWrite(uint8_t command, const uint8_t* data = nullptr, size_t len = 0) {
   const auto& d = BoardConfig::ACTIVE.display;
@@ -260,10 +267,17 @@ void epdRailsOff() {
 
 // Shows the window's new contents with the typing waveform (Type or TypeHold).
 bool epdQuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int rows) {
+  const uint32_t t0 = micros();
   epdLoadLut(lut);
+  const uint32_t t1 = micros();
   epdSetWindow(col0 * 8, row0, cols * 8, rows);
   epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
+  const uint32_t t2 = micros();
   const bool ok = epdActivate();
+  const uint32_t t3 = micros();
+  g_stage[0] += t2 - t1;  // sending the new contents
+  g_stage[1] += t1 - t0;  // waveform
+  g_stage[2] += t3 - t2;  // the panel driving (and powering up)
   // The panel now shows the new contents: write them to BOTH memories, as the
   // SDK does. Writing only RED is not enough: after an update the controller
   // no longer has the new contents behind the BW write address for this
@@ -320,6 +334,16 @@ constexpr uint8_t kUcCcset = 0x02;
 constexpr uint8_t kUcGateScan = 0x02;
 constexpr uint8_t kUcTssetFast = 0x5A;
 constexpr size_t kUcLutLen = 42;
+constexpr uint8_t kUcCmdPll = 0x30;
+constexpr uint8_t kUcPllDefault = 0x06;  // 50 Hz frames: what the panel's own waveforms are written for
+// Frame-rate setting for the quick updates; negative leaves the controller's own.
+// Measured on an X4 Pro, a quick update takes about 102 ms plus 20 ms a frame at
+// the default rate, and about 27 ms plus 5 ms a frame at the fastest (0x0F): the
+// fixed part shrinks with the frame time. So the quick updates run at 0x0F with
+// four times as many frames, and the rate is put back after each one.
+int g_ucPll = 0x0F;
+// How many of the quick updates' frames make one frame at the default rate.
+int ucFrameScale() { return g_ucPll >= 0x0F ? 4 : (g_ucPll >= 0x0C ? 2 : 1); }
 
 bool uc8179WaitIdle(bool waitForStart) {
   const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
@@ -348,9 +372,10 @@ void uc8179LoadLut(Lut which) {
     sel[2] = 0x80;  // black -> white
     sel[3] = 0x40;  // white -> black
   } else if (which == Lut::TypeHold) {
-    if (frames > 1) {
-      p0 = 1;
-      p1 = static_cast<uint8_t>(frames - 1);
+    const int holdFrames = ucFrameScale();  // one ordinary frame's worth
+    if (frames > holdFrames) {
+      p0 = static_cast<uint8_t>(holdFrames);
+      p1 = static_cast<uint8_t>(frames - holdFrames);
       sel[1] = 0x80;  // white holds white (phase 0)
       sel[2] = 0xA0;  // black -> white (phases 0 & 1)
       sel[3] = 0x50;  // white -> black (phases 0 & 1)
@@ -362,7 +387,7 @@ void uc8179LoadLut(Lut which) {
       sel[4] = 0x40;
     }
   } else {  // Lut::Settle
-    p0 = 4;
+    p0 = static_cast<uint8_t>(4 * ucFrameScale());
     sel[1] = 0x80;  // nudge white -> white
     sel[4] = 0x40;  // nudge black -> black
   }
@@ -420,6 +445,7 @@ void uc8179PrepareWaveform(Lut lut) {
   epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
   epdWrite1(kUcCmdCcset, kUcCcset);
   epdWrite1(kUcCmdTsset, kUcTssetFast);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
   uc8179LoadLut(lut);
   if (!g_railsOn) {
     epdWrite(kUcCmdPon);
@@ -429,13 +455,21 @@ void uc8179PrepareWaveform(Lut lut) {
 }
 
 bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int rows) {
+  const uint32_t t0 = micros();
   if (!uc8179WaitIdle(false)) return false;
   epdWrite(kUcCmdPtin);
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm2, fb, col0, row0, cols, rows);
+  const uint32_t t1 = micros();
   uc8179PrepareWaveform(lut);
+  const uint32_t t2 = micros();
   epdWrite(kUcCmdDrf);
   const bool ok = uc8179WaitIdle(true);
+  const uint32_t t3 = micros();
+  g_stage[0] += t1 - t0;  // sending the new contents
+  g_stage[1] += t2 - t1;  // registers, waveform, power-up
+  g_stage[2] += t3 - t2;  // the panel driving
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);  // the SDK's refreshes expect it
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm1, fb, col0, row0, cols, rows);
   uc8179ResetPartialWindow();
@@ -453,6 +487,7 @@ bool uc8179Settle() {
   uc8179PrepareWaveform(Lut::Settle);
   epdWrite(kUcCmdDrf);
   const bool ok = uc8179WaitIdle(true);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
   uc8179ResetPartialWindow();
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
@@ -531,7 +566,8 @@ struct Dirty {
 // without it the single bounding box is used.
 uint8_t* g_shadow = nullptr;
 bool g_shadowValid = false;
-constexpr int kMaxDirtyRects = 3;
+constexpr int kMaxDirtyRects = 4;
+constexpr int kDirtyColGap = 3;   // unchanged byte columns that part two changes side by side
 constexpr int kDirtyBandGap = 8;  // unchanged rows that still join two changes into one window
 
 void syncShadow(const uint8_t* fb) {
@@ -566,6 +602,51 @@ int splitDirty(const uint8_t* fb, Dirty* out) {
     if (c0 < d.c0) d.c0 = c0;
     if (c1 > d.c1) d.c1 = c1;
     lastChanged = r;
+  }
+  // A band can still be two small changes side by side with nothing between
+  // them (the cursor leaving the end of one line for the start of the next, as
+  // a jump by a word often does). Part such a band at its widest run of
+  // unchanged columns, so it too goes as small windows and not as a large one.
+  auto changedIn = [&](int r, int c0, int c1) {
+    return memcmp(fb + r * kCols + c0, g_shadow + r * kCols + c0, static_cast<size_t>(c1 - c0 + 1)) != 0;
+  };
+  auto fitRows = [&](Dirty& d) {
+    while (d.r0 < d.r1 && !changedIn(d.r0, d.c0, d.c1)) ++d.r0;
+    while (d.r1 > d.r0 && !changedIn(d.r1, d.c0, d.c1)) --d.r1;
+  };
+  const int bands = n;
+  for (int i = 0; i < bands && n < kMaxDirtyRects; ++i) {
+    Dirty& d = out[i];
+    if (d.c1 - d.c0 + 1 < 2 * kDirtyColGap) continue;
+    bool changed[kCols] = {};
+    for (int r = d.r0; r <= d.r1; ++r) {
+      const uint8_t* now = fb + r * kCols;
+      const uint8_t* was = g_shadow + r * kCols;
+      for (int c = d.c0; c <= d.c1; ++c) {
+        if (now[c] != was[c]) changed[c] = true;
+      }
+    }
+    int bestStart = -1, bestLen = 0;
+    for (int c = d.c0; c <= d.c1;) {
+      if (changed[c]) {
+        ++c;
+        continue;
+      }
+      int e = c;
+      while (e <= d.c1 && !changed[e]) ++e;
+      if (e - c > bestLen) {
+        bestLen = e - c;
+        bestStart = c;
+      }
+      c = e;
+    }
+    if (bestLen < kDirtyColGap) continue;
+    Dirty right = d;
+    right.c0 = bestStart + bestLen;
+    d.c1 = bestStart - 1;
+    fitRows(d);
+    fitRows(right);
+    out[n++] = right;
   }
   return n;
 }
@@ -964,6 +1045,8 @@ void show(Refresh mode) {
   const uint32_t start = millis();
   const uint8_t* fb = g_display.getFrameBuffer();
   const Dirty dirty = rehash(fb);
+  const uint32_t hashedMs = millis() - start;
+  g_stage[0] = g_stage[1] = g_stage[2] = 0;
   const bool hadBaseline = g_hashValid;
   g_hashValid = true;
   if (clean) {
@@ -1020,8 +1103,11 @@ void show(Refresh mode) {
     syncShadow(fb);
     g_settlePending = true;
     g_lastQuickMs = millis();
-    Serial.printf("[epd] quick %u ms (%u bytes, %d window%s)%s\n", static_cast<unsigned>(millis() - start),
-                  static_cast<unsigned>(quickBytes), nRects, nRects == 1 ? "" : "s", anyHold ? " hold" : "");
+    Serial.printf("[epd] quick %u ms (%u bytes, %d window%s)%s  compare %u, send %u, setup %u, drive %u ms\n",
+                  static_cast<unsigned>(millis() - start), static_cast<unsigned>(quickBytes), nRects,
+                  nRects == 1 ? "" : "s", anyHold ? " hold" : "", static_cast<unsigned>(hashedMs),
+                  static_cast<unsigned>(g_stage[0] / 1000), static_cast<unsigned>(g_stage[1] / 1000),
+                  static_cast<unsigned>(g_stage[2] / 1000));
     return;
   }
   // Panel's own waveform, through the SDK; small changes as a window.
@@ -1085,6 +1171,11 @@ void printPanelRegisters() {
 void setVcom(int value) {
   g_vcom = value;
   g_lutLoaded = Lut::None;
+}
+
+void setUcFrameRate(int pll) {
+  g_ucPll = pll > 0x0F ? 0x0F : pll;
+  g_lutLoaded = Lut::None;  // the hold and settle lengths follow the rate
 }
 
 void setFastFrames(int frames) {

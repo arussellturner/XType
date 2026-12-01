@@ -69,6 +69,7 @@ void Editor::snapTop() {
 int Editor::lineAdvance() const { return font_->lineHeight + font_->px / 8; }
 
 void Editor::reset(size_t cursor) {
+  clearUndo();
   cursor_ = cursor > buf_.size() ? buf_.size() : cursor;
   // A saved cursor can land inside a multi-byte character if the file changed
   // underneath it; back up to the start of that character.
@@ -224,6 +225,222 @@ size_t Editor::offsetAtX(const Line& line, int x) const {
 
 // --- Editing ----------------------------------------------------------------
 
+// --- Undo ---------------------------------------------------------------------------
+
+struct Editor::UndoScope {
+  Editor& ed;
+  UndoScope(Editor& e, UndoKind kind) : ed(e) { ed.undoBegin(kind); }
+  ~UndoScope() { ed.undoEnd(); }
+};
+
+namespace {
+constexpr uint32_t kUndoStepCost = 40;  // rough bookkeeping bytes per step and per change
+constexpr size_t kUndoMergeMax = 4096;  // a run of typing or deleting is not merged beyond this
+}  // namespace
+
+bool Editor::bufInsert(size_t pos, const char* text, size_t len) {
+  if (!buf_.insert(pos, text, len)) return false;
+  if (!undoReplaying_) {
+    const bool own = undoDepth_ == 0;  // a change outside any action: a step of its own
+    if (own) undoBegin(UndoKind::Other);
+    undoNote(true, pos, text, len);
+    if (own) undoEnd();
+  }
+  return true;
+}
+
+void Editor::bufErase(size_t pos, size_t len) {
+  const size_t size = buf_.size();
+  if (pos > size) pos = size;
+  if (len > size - pos) len = size - pos;
+  if (len == 0) return;
+  if (!undoReplaying_) {
+    const bool own = undoDepth_ == 0;
+    if (own) undoBegin(UndoKind::Other);
+    if (undoTooBig_ || len + open_.bytes > undoLimit_) {
+      undoTooBig_ = true;  // too much to keep a copy of
+    } else {
+      std::string gone(len, '\0');
+      buf_.copy(pos, len, gone.data());
+      undoNote(false, pos, gone.data(), len);
+    }
+    buf_.erase(pos, len);
+    if (own) undoEnd();
+    return;
+  }
+  buf_.erase(pos, len);
+}
+
+void Editor::undoBegin(UndoKind kind) {
+  if (undoDepth_++ > 0) return;
+  open_ = UndoStep{};
+  open_.kind = kind;
+  open_.cursorBefore = static_cast<uint32_t>(cursor_);
+  open_.bytes = kUndoStepCost;
+  undoTooBig_ = false;
+}
+
+void Editor::undoNote(bool insert, size_t pos, const char* text, size_t len) {
+  if (undoTooBig_ || len == 0) return;
+  if (len + open_.bytes > undoLimit_) {
+    undoTooBig_ = true;
+    return;
+  }
+  // Text typed on after the last insert, or removed just before the last
+  // removal (Backspace), extends that change instead of adding one.
+  if (!open_.ops.empty()) {
+    UndoOp& last = open_.ops.back();
+    if (insert && last.insert && pos == last.pos + last.text.size()) {
+      last.text.append(text, len);
+      open_.bytes += static_cast<uint32_t>(len);
+      return;
+    }
+    if (!insert && !last.insert && pos + len == last.pos) {
+      last.text.insert(0, text, len);
+      last.pos = static_cast<uint32_t>(pos);
+      open_.bytes += static_cast<uint32_t>(len);
+      return;
+    }
+    if (!insert && !last.insert && pos == last.pos) {  // Delete: the next text along
+      last.text.append(text, len);
+      open_.bytes += static_cast<uint32_t>(len);
+      return;
+    }
+  }
+  open_.ops.push_back(UndoOp{insert, static_cast<uint32_t>(pos), std::string(text, len)});
+  open_.bytes += kUndoStepCost + static_cast<uint32_t>(len);
+}
+
+void Editor::undoEnd() {
+  if (--undoDepth_ > 0) return;
+  if (undoTooBig_) {
+    // The text changed in a way the history could not record, so nothing in it
+    // can be replayed any more.
+    clearUndo();
+    return;
+  }
+  if (open_.ops.empty()) return;
+  open_.cursorAfter = static_cast<uint32_t>(cursor_);
+  redo_.clear();
+  const bool runBroken = undoRunBroken_;
+  undoRunBroken_ = false;
+  // A run of typing joins the step before it up to the end of a word (and the
+  // spaces after it); a run of Backspace or Delete joins into one step.
+  if (!undo_.empty()) {
+    UndoStep& prev = undo_.back();
+    const bool contiguous = !runBroken && prev.cursorAfter == open_.cursorBefore &&
+                            prev.bytes + open_.bytes < kUndoMergeMax;
+    bool join = false;
+    if (contiguous) {
+      if (open_.kind == UndoKind::Typing) join = prev.kind == UndoKind::Typing;
+      if (open_.kind == UndoKind::TypingSpace) join = prev.kind == UndoKind::Typing || prev.kind == UndoKind::TypingSpace;
+      if (open_.kind == UndoKind::Backspace) join = prev.kind == UndoKind::Backspace;
+      if (open_.kind == UndoKind::Delete) join = prev.kind == UndoKind::Delete;
+    }
+    if (join) {
+      for (UndoOp& op : open_.ops) {
+        UndoOp& last = prev.ops.back();
+        uint32_t added = static_cast<uint32_t>(op.text.size());
+        if (op.insert && last.insert && op.pos == last.pos + last.text.size()) {
+          last.text += op.text;
+        } else if (!op.insert && !last.insert && op.pos + op.text.size() == last.pos) {
+          last.text.insert(0, op.text);
+          last.pos = op.pos;
+        } else if (!op.insert && !last.insert && op.pos == last.pos) {
+          last.text += op.text;
+        } else {
+          prev.ops.push_back(std::move(op));
+          added += kUndoStepCost;
+        }
+        prev.bytes += added;
+        undoBytes_ += added;
+      }
+      prev.cursorAfter = open_.cursorAfter;
+      prev.kind = open_.kind;
+      open_ = UndoStep{};
+      undoTrim();
+      return;
+    }
+  }
+  undoBytes_ += open_.bytes;
+  undo_.push_back(std::move(open_));
+  open_ = UndoStep{};
+  undoTrim();
+}
+
+void Editor::undoTrim() {
+  size_t drop = 0;
+  while (undoBytes_ > undoLimit_ && drop < undo_.size()) {
+    undoBytes_ -= undo_[drop].bytes;
+    ++drop;
+  }
+  if (drop > 0) undo_.erase(undo_.begin(), undo_.begin() + static_cast<std::ptrdiff_t>(drop));
+}
+
+void Editor::setUndoLimit(size_t bytes) {
+  undoLimit_ = bytes;
+  undoTrim();
+}
+
+void Editor::clearUndo() {
+  undo_.clear();
+  redo_.clear();
+  undoBytes_ = 0;
+  open_ = UndoStep{};
+  undoTooBig_ = false;
+}
+
+// Replays a step backwards (undo) or forwards (redo). False if the text could
+// not be put back (no memory for it), in which case the history is dropped.
+bool Editor::undoApply(UndoStep& step, bool forward) {
+  undoReplaying_ = true;
+  bool ok = true;
+  const size_t n = step.ops.size();
+  for (size_t k = 0; k < n && ok; ++k) {
+    const UndoOp& op = step.ops[forward ? k : n - 1 - k];
+    if (op.insert == forward) {
+      ok = buf_.insert(op.pos, op.text.data(), op.text.size());
+    } else {
+      buf_.erase(op.pos, op.text.size());
+    }
+  }
+  undoReplaying_ = false;
+  undoRunBroken_ = true;  // typing after an undo or redo starts a step of its own
+  size_t at = forward ? step.cursorAfter : step.cursorBefore;
+  if (at > buf_.size()) at = buf_.size();
+  cursor_ = anchor_ = canon(at);
+  hasPending_ = false;
+  keepView_ = false;
+  afterEdit();
+  return ok;
+}
+
+bool Editor::undo() {
+  if (undo_.empty()) return false;
+  UndoStep step = std::move(undo_.back());
+  undo_.pop_back();
+  undoBytes_ -= step.bytes;
+  if (!undoApply(step, false)) {
+    clearUndo();
+    return true;
+  }
+  redo_.push_back(std::move(step));
+  return true;
+}
+
+bool Editor::redo() {
+  if (redo_.empty()) return false;
+  UndoStep step = std::move(redo_.back());
+  redo_.pop_back();
+  if (!undoApply(step, true)) {
+    clearUndo();
+    return true;
+  }
+  undoBytes_ += step.bytes;
+  undo_.push_back(std::move(step));
+  return true;
+}
+
 void Editor::afterEdit() {
   preferredX_ = -1;
   // An edit can pull a word up onto the line above the top of the screen, so
@@ -248,10 +465,10 @@ void Editor::eraseRange(size_t a, size_t b) {
   if (b > size) b = size;
   if (a >= b) return;
   const uint8_t after = styleAt(b);
-  buf_.erase(a, b - a);
+  bufErase(a, b - a);
   if (a < buf_.size() && buf_.at(a) != '\n' && styleAt(a) != after) {
     const char code = rt::styleCode(after);
-    buf_.insert(a, &code, 1);  // one byte where more than one was just removed: it fits
+    bufInsert(a, &code, 1);  // one byte where more than one was just removed: it fits
   }
   cursor_ = anchor_ = a;
   hasPending_ = false;
@@ -262,13 +479,14 @@ void Editor::eraseRange(size_t a, size_t b) {
 }
 
 bool Editor::insert(const char* text, size_t len) {
+  UndoScope undoScope(*this, UndoKind::Other);
   if (len == 0) return false;
   if (hasSelection()) {
     const size_t selLen = selEnd() - selStart();
     if (len > selLen && buf_.size() - selLen + len > buf_.capacity()) return false;
     eraseRange(selStart(), selEnd());
   }
-  if (!buf_.insert(cursor_, text, len)) return false;
+  if (!bufInsert(cursor_, text, len)) return false;
   cursor_ += len;
   anchor_ = cursor_;
   hasPending_ = false;
@@ -278,6 +496,7 @@ bool Editor::insert(const char* text, size_t len) {
 }
 
 bool Editor::backspace() {
+  UndoScope undoScope(*this, hasSelection() ? UndoKind::Other : UndoKind::Backspace);
   if (hasSelection()) return deleteSelection();
   const size_t ps = paraStart(cursor_);
   size_t lead = ps;  // end of the codes the paragraph starts with
@@ -286,7 +505,7 @@ bool Editor::backspace() {
     // At the start of the paragraph's text. A heading or list item becomes a
     // plain paragraph first; a plain one joins the paragraph above.
     if (kindAt(ps) != rt::Kind::Para) {
-      buf_.erase(ps, 1);
+      bufErase(ps, 1);
       cursor_ = anchor_ = canon(cursor_ > ps ? cursor_ - 1 : ps);
       hasPending_ = false;
       keepView_ = false;
@@ -302,6 +521,7 @@ bool Editor::backspace() {
 }
 
 bool Editor::del() {
+  UndoScope undoScope(*this, hasSelection() ? UndoKind::Other : UndoKind::Delete);
   if (hasSelection()) return deleteSelection();
   const size_t size = buf_.size();
   size_t i = cursor_;
@@ -317,6 +537,7 @@ bool Editor::del() {
 }
 
 bool Editor::deleteWordBack() {
+  UndoScope undoScope(*this, UndoKind::Other);
   if (hasSelection()) return deleteSelection();
   if (cursor_ == 0) return false;
   const size_t from = cursor_;
@@ -609,6 +830,7 @@ size_t Editor::canon(size_t pos) const {
 }
 
 void Editor::settle(bool select) {
+  if (undoDepth_ == 0) undoRunBroken_ = true;
   cursor_ = canon(cursor_);
   if (!select) anchor_ = cursor_;
 }
@@ -655,7 +877,7 @@ void Editor::normalizePara(size_t pos) {
       ++i;
       continue;
     }
-    buf_.erase(i, 1);
+    bufErase(i, 1);
     if (cursor_ > i) --cursor_;
     if (anchor_ > i) --anchor_;
     if (pendingAt_ > i) --pendingAt_;
@@ -748,8 +970,8 @@ bool Editor::applyStyle(size_t a, size_t b, uint8_t bit, bool on) {
   size_t selLen = out.size();
   if (b < buf_.size() && buf_.at(b) != '\n' && now != was) out.push_back(rt::styleCode(was));
   if (out.size() > b - a && buf_.size() + (out.size() - (b - a)) > buf_.capacity()) return false;
-  buf_.erase(a, b - a);
-  if (!buf_.insert(a, out.data(), out.size())) {
+  bufErase(a, b - a);
+  if (!bufInsert(a, out.data(), out.size())) {
     afterEdit();  // out of memory part-way: the text is intact but for its styles
     return false;
   }
@@ -768,6 +990,7 @@ bool Editor::applyStyle(size_t a, size_t b, uint8_t bit, bool on) {
 }
 
 bool Editor::toggleStyle(uint8_t bit) {
+  UndoScope undoScope(*this, UndoKind::Other);
   if (bit != rt::kBold && bit != rt::kItalic && bit != rt::kUnderline) return false;
   if (!hasSelection()) {
     // For what is typed next. Nothing is written until then.
@@ -798,6 +1021,7 @@ bool Editor::toggleStyle(uint8_t bit) {
 }
 
 bool Editor::toggleKind(rt::Kind kind) {
+  UndoScope undoScope(*this, UndoKind::Other);
   // The paragraphs to change: those the selection touches (one that it only
   // reaches the start of does not count), or the cursor's.
   const size_t a = selStart();
@@ -827,14 +1051,14 @@ bool Editor::toggleKind(rt::Kind kind) {
     const bool has = kindAt(ps) != rt::Kind::Para;
     int delta = 0;
     if (allMatch) {
-      buf_.erase(ps, 1);
+      bufErase(ps, 1);
       delta = -1;
     } else if (has) {
       if (buf_.at(ps) == code) continue;
-      buf_.erase(ps, 1);
-      buf_.insert(ps, &code, 1);
+      bufErase(ps, 1);
+      bufInsert(ps, &code, 1);
     } else {
-      if (!buf_.insert(ps, &code, 1)) continue;
+      if (!bufInsert(ps, &code, 1)) continue;
       delta = 1;
     }
     changed = true;
@@ -867,7 +1091,7 @@ bool Editor::typeNewline() {
   const bool list = kind == rt::Kind::Bullet || kind == rt::Kind::Numbered;
   if (list && paraEmpty(ps)) {
     // Enter on an empty list item ends the list.
-    buf_.erase(ps, 1);
+    bufErase(ps, 1);
     cursor_ = anchor_ = canon(ps);
     keepView_ = false;
     afterEdit();
@@ -884,7 +1108,7 @@ bool Editor::typeNewline() {
   std::string s = "\n";
   if (list) s.push_back(rt::kindCode(kind));
   if (rest && style) s.push_back(rt::styleCode(style));  // the rest keeps the style it had
-  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  if (!bufInsert(cursor_, s.data(), s.size())) return false;
   const size_t brk = cursor_;
   cursor_ += s.size();
   anchor_ = cursor_;
@@ -901,6 +1125,9 @@ bool Editor::typeNewline() {
 }
 
 bool Editor::type(const char* text, size_t len) {
+  UndoScope undoScope(*this, len != 1 || hasSelection() || text[0] == '\n' ? UndoKind::Other
+                                    : text[0] == ' '                                  ? UndoKind::TypingSpace
+                                                                                      : UndoKind::Typing);
   if (len == 0) return false;
   if (hasSelection()) {
     const size_t selLen = selEnd() - selStart();
@@ -917,7 +1144,7 @@ bool Editor::type(const char* text, size_t len) {
   s.push_back(rt::styleCode(want));
   s.append(text, len);
   s.push_back(rt::styleCode(here));
-  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  if (!bufInsert(cursor_, s.data(), s.size())) return false;
   cursor_ += 1 + len;
   anchor_ = cursor_;
   hasPending_ = false;
@@ -928,6 +1155,7 @@ bool Editor::type(const char* text, size_t len) {
 }
 
 bool Editor::paste(const char* text, size_t len) {
+  UndoScope undoScope(*this, UndoKind::Other);
   if (len == 0) return false;
   if (hasSelection()) {
     const size_t selLen = selEnd() - selStart();
@@ -951,12 +1179,12 @@ bool Editor::paste(const char* text, size_t len) {
   if (s.empty()) return false;
   const uint8_t before = styleAt(cursor_);
   const size_t first = cursor_;
-  if (!buf_.insert(cursor_, s.data(), s.size())) return false;
+  if (!bufInsert(cursor_, s.data(), s.size())) return false;
   cursor_ += s.size();
   // What follows keeps the style it had.
   if (cursor_ < buf_.size() && buf_.at(cursor_) != '\n' && styleAt(cursor_) != before) {
     const char code = rt::styleCode(before);
-    buf_.insert(cursor_, &code, 1);
+    bufInsert(cursor_, &code, 1);
   }
   anchor_ = cursor_;
   hasPending_ = false;

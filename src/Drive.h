@@ -34,7 +34,10 @@ Result sync(Ui& ui);
 // has the next sync rename that file instead of uploading a second copy.
 void noteRenamed(const std::string& from, const std::string& to);
 
-// Forgets the Google sign-in (the next sync shows the QR code again).
+// Disconnects from Google Drive: forgets the sign-in and which Drive folder and
+// files the notes went to. The next sync shows the QR code again, and whichever
+// Google account signs in then gets a copy of every note. Files already in the
+// old account's Drive are left alone.
 void signOut();
 bool signedIn();
 

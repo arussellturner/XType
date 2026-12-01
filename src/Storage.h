@@ -105,8 +105,11 @@ bool setGoogleClient(const std::string& id, const std::string& secret);
 // --- Settings (SD card) --------------------------------------------------------
 // Frames of the quick typing waveform's main phase (20 ms each): what the
 // original X4 has always used, and the shorter one chosen for the X4 Pro.
-inline constexpr int kTypingFramesX4 = 6;
-inline constexpr int kTypingFramesPro = 3;
+inline constexpr int kTypingFramesX4 = 4;
+// The X4 Pro's panel is run at four times its usual frame rate during quick
+// updates, so these are 5 ms frames: 12 of them drive the ink for as long as 3
+// ordinary ones did, in a little over half the total time.
+inline constexpr int kTypingFramesPro = 12;
 
 inline constexpr size_t kMaxRecent = 5;
 
@@ -136,6 +139,8 @@ std::vector<WifiCredential> loadWifi();
 // Adds or updates a network and moves it to the front; the oldest is dropped
 // when the list is full.
 void rememberWifi(const WifiCredential& cred);
+// Removes a saved network and its password.
+void forgetWifi(const std::string& ssid);
 
 std::string loadRefreshToken();
 void saveRefreshToken(const std::string& token);  // "" erases it

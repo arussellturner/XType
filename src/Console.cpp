@@ -82,6 +82,7 @@ constexpr NamedKey kKeys[] = {
     {"ctrl-end", Key::End, 0, true, false},          {"ctrl-left", Key::Left, 0, true, false},
     {"ctrl-right", Key::Right, 0, true, false},      {"ctrl-bksp", Key::Backspace, 0, true, false},
     {"ctrl-s", Key::Char, 's', true, false},
+    {"ctrl-z", Key::Char, 'z', true, false},         {"ctrl-shift-z", Key::Char, 'z', true, true},
     {"ctrl-l", Key::Char, 'l', true, false},         {"ctrl-a", Key::Char, 'a', true, false},
     {"ctrl-b", Key::Char, 'b', true, false},         {"ctrl-i", Key::Char, 'i', true, false},
     {"ctrl-u", Key::Char, 'u', true, false},         {"ctrl-comma", Key::Char, ',', true, false},
@@ -195,6 +196,9 @@ void run(char* line) {
   } else if (strncmp(cmd, "lut ", 4) == 0) {
     hw::setFastFrames(atoi(cmd + 4));
     Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strncmp(cmd, "pll ", 4) == 0) {
+    hw::setUcFrameRate(static_cast<int>(strtol(cmd + 4, nullptr, 0)));
+    Serial.printf("OK frame-rate setting %ld for quick updates (not saved)\n", strtol(cmd + 4, nullptr, 0));
   } else if (strncmp(cmd, "txwait ", 7) == 0) {
     g_logWaitMs = static_cast<uint32_t>(strtoul(cmd + 7, nullptr, 0));
     Serial.printf("OK log lines wait up to %u ms for the port (not saved)\n", static_cast<unsigned>(g_logWaitMs));

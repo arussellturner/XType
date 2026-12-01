@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "xcore/Canvas.h"
 #include "xcore/Font.h"
@@ -84,6 +85,18 @@ class Editor {
   bool type(const char* text, size_t len);
   // Text from selectedText(): inserted with its formatting.
   bool paste(const char* text, size_t len);
+
+  // Undo and redo. Each edit is one step, except that a run of typing is undone
+  // a word at a time and a run of Backspace or Delete all at once. A new edit
+  // after an undo drops what could have been redone. The history holds at most
+  // setUndoLimit() bytes (oldest steps go first; one edit larger than the limit
+  // clears it), and reset() empties it. True if the text changed.
+  bool undo();
+  bool redo();
+  bool canUndo() const { return !undo_.empty(); }
+  bool canRedo() const { return !redo_.empty(); }
+  void setUndoLimit(size_t bytes);
+  void clearUndo();
 
   // Changes how much of the text area is in view (rows in the plain layout,
   // px in the rendered one) without moving the view unless the cursor would
@@ -189,6 +202,38 @@ class Editor {
   bool liveEnsureVisible();
   void liveDrawLine(Canvas& canvas, const VLine& line, int x0, int y, bool showCursor) const;
   bool liveDraw(Canvas& canvas, int x0, int y0, bool showCursor);
+
+  // Every change to the text goes through these two, which note it for undo.
+  bool bufInsert(size_t pos, const char* text, size_t len);
+  void bufErase(size_t pos, size_t len);
+  struct UndoOp {
+    bool insert;       // text was put in at pos; otherwise it was taken out from there
+    uint32_t pos;
+    std::string text;
+  };
+  enum class UndoKind : uint8_t { Other, Typing, TypingSpace, Backspace, Delete };
+  struct UndoStep {
+    std::vector<UndoOp> ops;  // in the order they were made
+    uint32_t cursorBefore = 0;
+    uint32_t cursorAfter = 0;
+    UndoKind kind = UndoKind::Other;
+    uint32_t bytes = 0;
+  };
+  struct UndoScope;  // one user action: opens a step, closes it on the way out
+  void undoBegin(UndoKind kind);
+  void undoEnd();
+  void undoNote(bool insert, size_t pos, const char* text, size_t len);
+  void undoTrim();
+  bool undoApply(UndoStep& step, bool forward);
+  std::vector<UndoStep> undo_;
+  std::vector<UndoStep> redo_;
+  UndoStep open_;             // the step being recorded
+  int undoDepth_ = 0;
+  bool undoReplaying_ = false;
+  bool undoTooBig_ = false;   // the open step outgrew the limit: the history cannot hold it
+  bool undoRunBroken_ = false;  // the cursor was moved since the last step: a run of typing ends
+  size_t undoBytes_ = 0;
+  size_t undoLimit_ = 16 * 1024;
 
   TextBuffer& buf_;
   rt::Parser parser_;

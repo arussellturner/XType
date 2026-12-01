@@ -2332,6 +2332,189 @@ static void testFormatting() {
 
 // Random formatting and editing: the invariants hold, the commands that only
 // format never change the text that shows, and nothing trips the sanitizers.
+static void testUndo() {
+  TextBuffer b;
+  CHECK(b.allocate(4096));
+  Editor ed(b);
+  ed.setLiveLayout(2, 420, 300);
+  ed.reset(0);
+  auto typeStr = [&](const char* s) {
+    for (const char* p = s; *p; ++p) CHECK(ed.type(p, 1));
+  };
+  CHECK(!ed.undo());
+  CHECK(!ed.redo());
+
+  // Typing is undone a word (and the spaces after it) at a time.
+  typeStr("one two  three");
+  CHECK(ed.undo());
+  CHECK(contents(b) == "one two  ");
+  CHECK(ed.cursor() == 9);
+  CHECK(ed.undo());
+  CHECK(contents(b) == "one ");
+  CHECK(ed.undo());
+  CHECK(contents(b) == "");
+  CHECK(!ed.undo());
+  CHECK(ed.redo());
+  CHECK(ed.redo());
+  CHECK(contents(b) == "one two  ");
+  CHECK(ed.cursor() == 9);
+  CHECK(ed.redo());
+  CHECK(contents(b) == "one two  three");
+  CHECK(!ed.redo());
+
+  // A new edit after an undo drops the redo.
+  CHECK(ed.undo());
+  typeStr("four");
+  CHECK(contents(b) == "one two  four");
+  CHECK(!ed.redo());
+
+  // A run of Backspace is one step, and comes back whole.
+  for (int i = 0; i < 6; ++i) CHECK(ed.backspace());
+  CHECK(contents(b) == "one two");
+  CHECK(ed.undo());
+  CHECK(contents(b) == "one two  four");
+  CHECK(ed.cursor() == 13);
+
+  // Moving the cursor ends a run of typing.
+  typeStr("x");
+  ed.left();
+  ed.right();
+  typeStr("y");
+  CHECK(ed.undo());
+  CHECK(contents(b) == "one two  fourx");
+  CHECK(ed.undo());
+  CHECK(contents(b) == "one two  four");
+
+  // Formatting, a heading and typing over a selection each undo in one step.
+  const std::string plain = contents(b);
+  ed.docStart();
+  for (int i = 0; i < 3; ++i) ed.right(true);
+  CHECK(ed.toggleStyle(rt::kBold));
+  CHECK(contents(b) != plain);
+  const std::string bold = contents(b);
+  CHECK(ed.undo());
+  CHECK(contents(b) == plain);
+  CHECK(ed.redo());
+  CHECK(contents(b) == bold);
+  CHECK(ed.undo());
+  CHECK(ed.toggleHeading(1));
+  CHECK(ed.undo());
+  CHECK(contents(b) == plain);
+  ed.selectAll();
+  typeStr("Z");
+  CHECK(visible(contents(b)) == "Z");
+  CHECK(ed.undo());
+  CHECK(contents(b) == plain);
+
+  // Enter, a list continuing, and paste.
+  ed.docEnd();
+  CHECK(ed.toggleList(false));
+  const std::string list = contents(b);
+  CHECK(ed.type("\n", 1));
+  typeStr("item");
+  CHECK(ed.undo());
+  CHECK(ed.undo());
+  CHECK(contents(b) == list);
+  CHECK(ed.paste("pasted text", 11));
+  CHECK(ed.undo());
+  CHECK(contents(b) == list);
+
+  // Undoing everything gives back the empty note; redoing everything, the text.
+  typeStr(" end");  // a new edit, so nothing undone earlier is still waiting to be redone
+  const std::string full = contents(b);
+  int steps = 0;
+  while (ed.undo()) ++steps;
+  CHECK(contents(b) == "");
+  CHECK(steps > 0);
+  while (ed.redo()) --steps;
+  CHECK(steps == 0);
+  CHECK(contents(b) == full);
+
+  // The history is bounded: old steps go, and an edit too large to keep clears it.
+  ed.reset(0);
+  CHECK(!ed.canUndo());
+  ed.setUndoLimit(400);
+  ed.selectAll();
+  ed.del();
+  ed.clearUndo();
+  for (int i = 0; i < 40; ++i) {
+    typeStr("word");
+    CHECK(ed.type("\n", 1));
+  }
+  int kept = 0;
+  while (ed.undo()) ++kept;
+  CHECK(kept > 0 && kept < 80);
+  CHECK(!contents(b).empty());  // the oldest steps were dropped, so not everything came back out
+  while (ed.redo()) {
+  }
+  ed.setUndoLimit(100);
+  ed.selectAll();
+  CHECK(ed.del());  // more than the limit can hold
+  CHECK(!ed.canUndo());
+  CHECK(contents(b).empty());
+}
+
+// Random edits, then undo all the way and redo all the way: the text must come
+// back exactly both times.
+static void testUndoFuzz(uint32_t seed) {
+  TextBuffer b;
+  CHECK(b.allocate(8192));
+  Editor ed(b);
+  ed.setLiveLayout(1, 300, 200);
+  ed.reset(0);
+  ed.setUndoLimit(1 << 20);
+  uint32_t rng = seed * 2654435761u + 1;
+  auto next = [&]() {
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+  };
+  std::vector<std::string> states;
+  states.push_back(contents(b));
+  for (int i = 0; i < 400; ++i) {
+    const std::string before = contents(b);
+    const uint32_t op = next() % 20;
+    const bool sel = next() % 5 == 0;
+    switch (op) {
+      case 0: ed.backspace(); break;
+      case 1: ed.del(); break;
+      case 2: ed.deleteWordBack(); break;
+      case 3: ed.toggleStyle(static_cast<uint8_t>(1u << (next() % 3))); break;
+      case 4: ed.toggleHeading(1 + static_cast<int>(next() % 3)); break;
+      case 5: ed.toggleList(next() % 2 == 0); break;
+      case 6: ed.type("\n", 1); break;
+      case 7: {
+        const std::string clip = "a \x11pasted\x10 bit\nmore";
+        ed.paste(clip.data(), clip.size());
+        break;
+      }
+      case 8: ed.left(sel); break;
+      case 9: ed.right(sel); break;
+      case 10: ed.wordLeft(sel); break;
+      case 11: ed.up(sel); break;
+      case 12: ed.down(sel); break;
+      default: {
+        const char ch = "abc de fg "[next() % 10];
+        ed.type(&ch, 1);
+        break;
+      }
+    }
+    // Every change to the text must be recorded: undo straight after gives it back.
+    if (contents(b) != before && next() % 4 == 0) {
+      const std::string after = contents(b);
+      CHECK(ed.undo());
+      CHECK(ed.redo());
+      CHECK(contents(b) == after);
+    }
+  }
+  const std::string full = contents(b);
+  int steps = 0;
+  while (ed.undo()) ++steps;
+  CHECK(contents(b).empty());
+  while (ed.redo()) --steps;
+  CHECK(steps == 0);
+  CHECK(contents(b) == full);
+}
+
 static void testFormattingFuzz(uint32_t seed) {
   std::mt19937 rng(seed);
   TextBuffer b;
@@ -2534,6 +2717,8 @@ int main() {
   testEditorSelection();
   testFormatting();
   for (uint32_t seed = 1; seed <= 6; ++seed) testFormattingFuzz(seed);
+  testUndo();
+  for (uint32_t seed = 1; seed <= 8; ++seed) testUndoFuzz(seed);
   testRtf();
   testImportMarkdown();
   testBacklightPanel();

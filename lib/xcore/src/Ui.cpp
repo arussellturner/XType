@@ -1,5 +1,6 @@
 #include "xcore/Ui.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -11,6 +12,7 @@ namespace {
 constexpr int kBarPad = 5;   // vertical padding inside status/hint bars
 constexpr int kRowPad = 7;        // vertical padding inside menu rows
 constexpr int kTouchRowPad = 18;  // extra vertical padding for touch tap targets
+constexpr int kListTouchRowPad = 11;  // the list look by touch: rows a finger can hit
 constexpr int kSideBarW = 36;  // width of vertical button indicator bar in landscape
 constexpr int kTextTopGap = 6;
 constexpr int kTextBottomGap = 4;
@@ -48,9 +50,16 @@ TextArea controlArea(const Canvas& c, bool reserveButtonBar) {
   return dialogArea(c);
 }
 
-const Font& uiFont() { return face(Face::Bold, 1); }
+namespace {
+bool g_plainUi = false;
+}
+
+void setPlainUi(bool on) { g_plainUi = on; }
+bool plainUi() { return g_plainUi; }
+
+const Font& uiFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 1); }
 const Font& uiBoldFont() { return face(Face::Bold, 1); }
-const Font& smallFont() { return face(Face::Bold, 0); }
+const Font& smallFont() { return face(g_plainUi ? Face::Regular : Face::Bold, 0); }
 
 int statusBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
 int hintBarHeight() { return smallFont().lineHeight + 2 * kBarPad; }
@@ -119,7 +128,26 @@ void fillRounded(Canvas& c, int x, int y, int w, int h, int r, bool black) {
   }
 }
 
+// The plain look's button or box: a square 1 px outline, filled when selected.
+void drawPlainBox(Canvas& c, int x, int y, int w, int h, bool selected) {
+  c.fillRect(x, y, w, h, true);
+  if (!selected && w > 2 && h > 2) c.fillRect(x + 1, y + 1, w - 2, h - 2, false);
+}
+
+// fillRounded, or a plain rectangle in the plain look.
+void fillShape(Canvas& c, int x, int y, int w, int h, int r, bool black) {
+  if (g_plainUi) {
+    c.fillRect(x, y, w, h, black);
+  } else {
+    fillRounded(c, x, y, w, h, r, black);
+  }
+}
+
 void drawShadowCard(Canvas& c, int x, int y, int w, int h, int r, bool selected) {
+  if (g_plainUi) {
+    drawPlainBox(c, x, y, w, h, selected);
+    return;
+  }
   fillRounded(c, x + 4, y + 4, w, h, r, true);
   fillRounded(c, x, y, w, h, r, true);
   fillRounded(c, x + 2, y + 2, w - 4, h - 4, r - 2, selected);
@@ -130,6 +158,10 @@ void drawShadowPill(Canvas& c, int x, int y, int w, int h, bool selected) {
 }
 
 void drawTinyPill(Canvas& c, int x, int y, int w, int h, bool selected) {
+  if (g_plainUi) {
+    drawPlainBox(c, x, y, w, h, selected);
+    return;
+  }
   const int r = h / 2;
   fillRounded(c, x + 2, y + 2, w, h, r, true);
   fillRounded(c, x, y, w, h, r, true);
@@ -663,10 +695,17 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const Font& vf = face(Face::Bold, 0);
   int y = area.y;
   const bool touch = !reserveButtonBar;
-  const int rowPad = touch ? kTouchRowPad : kRowPad;
+  // Two looks. Bubble: the rounded touch UI, with note cards and dotted rules.
+  // List: plain rows under a bold title, worked with buttons or by touch.
+  const bool bubble = touch && !g_plainUi;
+  const int rowPad = bubble ? kTouchRowPad : touch ? kListTouchRowPad : kRowPad;
   const int rowH = f.lineHeight + 2 * rowPad;
   const int detailH = df.lineHeight + 2;
-  int titleH = showBackChevron ? (kBackBtnD + 4 + 10) : 0;
+  // With buttons (no touch screen) the menu is plain text: a bold title, then
+  // one row per item, notes included.
+  const bool textTitle = !bubble && !title.empty();
+  const int listTitleH = touch ? std::max(tf.lineHeight + 12, 46) : tf.lineHeight + 12;
+  int titleH = showBackChevron ? (kBackBtnD + 4 + 10) : textTitle ? listTitleH : 0;
   layout.titleY = y;
   layout.titleH = titleH;
   const int statCols =
@@ -679,7 +718,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const int headH = hasSub ? vf.lineHeight + 12 : 0;
   const int cellH = hasSub ? headH + f.lineHeight + df.lineHeight + 16 : df.lineHeight + vf.lineHeight + 16;
   const int cardH = statRows * cellH;
-  const int cardBlockH = stats.empty() ? 0 : cardH + (touch ? 10 : 8);
+  const int cardBlockH = stats.empty() ? 0 : cardH + (bubble ? 10 : 8);
   const int count = static_cast<int>(items.size());
   constexpr int kMarkerW = 6;
   constexpr int kLabelIndent = 16;
@@ -688,14 +727,24 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kCardPadX = 18;
   constexpr int kCardPadY = 10;
   constexpr int kCardGap = 10;
+  // Plain menus: each note sits in a thin outline with a folded corner.
+  constexpr int kNoteBoxX = 12;    // left edge of the outline, past the selection bar
+  constexpr int kNoteBoxPad = 8;   // outline to its contents
+  constexpr int kNoteBoxGap = 4;   // above and below the row's text, inside the outline
+  constexpr int kNoteFold = 10;
+  constexpr int kPlusW = 13;
   const int cardW = area.width - kCardShadow;
-  const int labelIndent = touch ? 0 : kLabelIndent;
+  const int labelIndent = bubble ? 0 : kLabelIndent;
   auto labelXOf = [&](const MenuItem& it) {
-    if (it.note) return area.x + kCardPadX + kNoteIconW + 10;
+    if (it.note && bubble) return area.x + kCardPadX + kNoteIconW + 10;
+    if (it.note) return area.x + kNoteBoxX + kNoteBoxPad + kNoteIconW + 8;
+    if (it.plus && !bubble) return area.x + labelIndent + kPlusW + 8;
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
   };
   auto detailOf = [&](const MenuItem& it) {
-    const int rightLimit = it.note ? (area.x + cardW - kCardPadX) : (area.x + area.width);
+    const int rightLimit = !it.note ? (area.x + area.width)
+                           : bubble  ? (area.x + cardW - kCardPadX)
+                                    : (area.x + area.width - kNoteBoxPad);
     return wrapDetailLines(df, it.detail, rightLimit - labelXOf(it));
   };
   // Row heights are needed several times over for paging; work the wrapping out once.
@@ -712,8 +761,9 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     return ch;
   };
   auto heightOf = [&](int i) {
-    if (items[static_cast<size_t>(i)].note) return cardHeightOf(i) + kCardShadow + kCardGap;
-    return rowH + detailRows[static_cast<size_t>(i)] * detailH;
+    const bool isNote = items[static_cast<size_t>(i)].note;
+    if (bubble && isNote) return cardHeightOf(i) + kCardShadow + kCardGap;
+    return rowH + detailRows[static_cast<size_t>(i)] * detailH + (isNote ? 2 * kNoteBoxGap : 0);
   };
 
   // Rows differ in height, so pages are found by filling the space top-down. A
@@ -739,11 +789,11 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       }
     }
   };
-  const bool noteCards = !items.empty() && items[0].note;
+  const bool noteCards = bubble && !items.empty() && items[0].note;
   int avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
   computePages(avail);
-  if (!showBackChevron && pageStarts.size() > 1) {
-    titleH = touch ? 40 : (df.lineHeight + 8);
+  if (!showBackChevron && !textTitle && pageStarts.size() > 1) {
+    titleH = bubble ? 40 : (df.lineHeight + 8);
     layout.titleH = titleH;
     avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
     computePages(avail);
@@ -757,27 +807,35 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   }
 
   if (showBackChevron) {
-    drawBackButton(c, area.x, y, false);
+    drawBackButton(c, area.x, y, backFocused);
     layout.backX = area.x;
     layout.backY = y;
     layout.backW = kBackBtnD;
     layout.backH = kBackBtnD;
   }
+  // By bubble, the title sits beside the Back button, level with the page buttons.
+  const int headCy = showBackChevron ? (y + kBackBtnD / 2) : (y + titleH / 2 - (textTitle ? 5 : 0));
+  const int headX = area.x + (showBackChevron ? kBackBtnD + 12 : 0);
+  const int headBase = headCy - tf.lineHeight / 2 + tf.ascent;
   if (pages > 1) {
     if (touch) {
-      const int cy = showBackChevron ? (y + kBackBtnD / 2) : (y + titleH / 2);
-      layout.pageNav = drawPageNav(c, area.x + area.width, cy, page, pages);
+      layout.pageNav = drawPageNav(c, area.x + area.width, headCy, page, pages);
+      if (textTitle) c.drawTextEllipsis(tf, headX, headBase, title.c_str(), layout.pageNav.prevX - 12 - headX);
     } else {
       char buf[24];
       snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
       const Font& sf = smallFont();
       const int numW = sf.textWidth(buf);
-      c.drawText(sf, area.x + area.width - numW, y + sf.ascent, buf);
+      c.drawText(sf, area.x + area.width - numW, y + (textTitle ? tf.ascent : sf.ascent), buf);
+      if (textTitle) c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width - numW - 16);
     }
+  } else if (textTitle && touch) {
+    c.drawTextEllipsis(tf, headX, headBase, title.c_str(), area.x + area.width - headX);
+  } else if (textTitle) {
+    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width);
   }
-  if (showBackChevron && touch) c.hline(area.x, y + titleH - 6, area.width);
+  if (showBackChevron && bubble) c.hline(area.x, y + titleH - 6, area.width);
   y += titleH;
-  (void)tf;
   if (!stats.empty()) {
     c.drawRect(area.x, y, area.width, cardH);
     const int colW = area.width / statCols;
@@ -827,9 +885,9 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     const int h = heightOf(i);
     if (i > first && used + h > avail) break;
     used += h;
-    if (it.note) {
+    if (it.note && bubble) {
       const int noteCardH = cardHeightOf(i);
-      const bool sel = !touch && i == selected;
+      const bool sel = !bubble && i == selected;
       drawShadowCard(c, area.x, y, cardW, noteCardH, kCardR, sel);
       const bool fg = !sel;
       const int labelX = labelXOf(it);
@@ -849,8 +907,21 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       continue;
     }
     layout.rows.push_back({i, y, h});
-    if (!touch && i == selected) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
-    const int baseline = y + rowPad + f.ascent;
+    if (!bubble && i == selected && !backFocused) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
+    if (it.ruleAbove && !bubble && i > first) c.hline(area.x + kLabelIndent, y, area.width - kLabelIndent);
+    const int textTop = y + (it.note ? kNoteBoxGap : 0);
+    const int baseline = textTop + rowPad + f.ascent;
+    if (it.note) {
+      const int x0 = area.x + kNoteBoxX, x1 = area.x + area.width - 1;
+      const int y0 = y + 2, y1 = y + h - 3;
+      c.vline(x0, y0, y1 - y0 + 1);
+      c.hline(x0, y1, x1 - x0 + 1);
+      c.hline(x0, y0, x1 - x0 + 1 - kNoteFold);
+      c.vline(x1, y0 + kNoteFold, y1 - y0 + 1 - kNoteFold);
+      for (int k = 0; k <= kNoteFold; ++k) c.pixel(x1 - kNoteFold + k, y0 + k);  // the fold
+      c.vline(x1 - kNoteFold, y0, kNoteFold);
+      c.hline(x1 - kNoteFold, y0 + kNoteFold, kNoteFold);
+    }
     const bool showSubmenu = it.submenu || it.value == ">";
     const bool hasValue = !it.value.empty() && it.value != ">";
     int rightUsed = 0;
@@ -865,15 +936,23 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     }
     const int labelX = labelXOf(it);
     if (it.home) drawHomeIcon(c, area.x + labelIndent, baseline - kHomeIconH + 1);
-    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), area.x + area.width - labelX - rightUsed);
+    if (it.note) drawNoteIcon(c, area.x + kNoteBoxX + kNoteBoxPad, baseline - kNoteIconH);
+    if (it.plus && !bubble) {
+      const int px = area.x + labelIndent, cy = baseline - (f.ascent * 2) / 5;
+      c.fillRect(px, cy - 1, kPlusW, 2);
+      c.fillRect(px + kPlusW / 2 - 1, cy - kPlusW / 2, 2, kPlusW);
+    }
+    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
+                       area.x + area.width - labelX - rightUsed - (it.note ? kNoteFold + 2 : 0));
     if (!it.detail.empty()) {
-      int detailBase = y + rowH - rowPad + 2 + df.ascent;
+      int detailBase = textTop + rowH - rowPad + 2 + df.ascent;
+      const int detailRight = area.x + area.width - (it.note ? kNoteBoxPad : 0);
       for (const std::string& line : detailOf(it)) {
-        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), area.x + area.width - labelX);
+        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), detailRight - labelX);
         detailBase += detailH;
       }
     }
-    if (touch) {
+    if (bubble) {
       for (int dx = area.x + labelIndent; dx < area.x + area.width; dx += 4) {
         c.pixel(dx, y + h - 1);
       }
@@ -1132,6 +1211,9 @@ BacklightHit BacklightLayout::hitTest(int x, int y) const {
   if (x < panelX || x >= panelX + panelW || y < panelY || y >= panelY + panelH) {
     return {BacklightAction::Close, 0};
   }
+  if (doneW > 0 && x >= doneX && x < doneX + doneW && y >= doneY - 4 && y < doneY + doneH + 4) {
+    return {BacklightAction::Close, 0};
+  }
   if (x >= toggleX - 6 && x < toggleX + toggleW + 6 && y >= toggleY - 6 && y < toggleY + toggleH + 6) {
     return {BacklightAction::Toggle, 0};
   }
@@ -1156,7 +1238,7 @@ BacklightHit BacklightLayout::hitTest(int x, int y) const {
   return {};
 }
 
-BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth) {
+BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth, int focus) {
   BacklightLayout layout;
   const Font& f = uiFont();
   const Font& bf = uiBoldFont();
@@ -1172,10 +1254,11 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
   constexpr int kCardR = kBtnD / 2;
   constexpr int kShadow = 4;
   constexpr int kGap = 16;
+  constexpr int kDoneH = 44;
 
   const int panelW = c.width() - 2 * kOuterX;
   const int panelH = kHeadH + 14 + f.lineHeight + 10 + kRowH +
-                     (hasWarmth ? (12 + f.lineHeight + 10 + kRowH) : 0) + 18 + kShadow;
+                     (hasWarmth ? (12 + f.lineHeight + 10 + kRowH) : 0) + 18 + kDoneH + 16 + kShadow;
 
   layout.panelX = kOuterX;
   layout.panelY = kOuterY;
@@ -1185,9 +1268,9 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
   layout.hasWarmth = hasWarmth;
 
   // White card with 2px frame, corners matched to circle button radius, and drop shadow.
-  fillRounded(c, kOuterX + kShadow, kOuterY + kShadow, panelW, panelH, kCardR, true);
-  fillRounded(c, kOuterX, kOuterY, panelW, panelH, kCardR, true);
-  fillRounded(c, kOuterX + 2, kOuterY + 2, panelW - 4, panelH - 4, kCardR - 2, false);
+  if (!g_plainUi) fillRounded(c, kOuterX + kShadow, kOuterY + kShadow, panelW, panelH, kCardR, true);
+  fillShape(c, kOuterX, kOuterY, panelW, panelH, kCardR, true);
+  fillShape(c, kOuterX + 2, kOuterY + 2, panelW - 4, panelH - 4, kCardR - 2, false);
 
   // Header: title + sliding toggle switch.
   c.drawText(bf, kOuterX + kPadX, kOuterY + (kHeadH - bf.lineHeight) / 2 + bf.ascent, "Backlight");
@@ -1195,15 +1278,15 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
   layout.toggleH = 34;
   layout.toggleX = kOuterX + panelW - kPadX - layout.toggleW;
   layout.toggleY = kOuterY + (kHeadH - layout.toggleH) / 2;
-  fillRounded(c, layout.toggleX, layout.toggleY, layout.toggleW, layout.toggleH, 17, true);
+  fillShape(c, layout.toggleX, layout.toggleY, layout.toggleW, layout.toggleH, 17, true);
   if (!on) {
-    fillRounded(c, layout.toggleX + 2, layout.toggleY + 2, layout.toggleW - 4, layout.toggleH - 4, 15, false);
+    fillShape(c, layout.toggleX + 2, layout.toggleY + 2, layout.toggleW - 4, layout.toggleH - 4, 15, false);
   }
   constexpr int kKnob = 26;
   constexpr int kKnobR = 13;
   const int knobY = layout.toggleY + 4;
   const int knobX = on ? (layout.toggleX + layout.toggleW - kKnob - 4) : (layout.toggleX + 4);
-  fillRounded(c, knobX, knobY, kKnob, kKnob, kKnobR, !on);
+  fillShape(c, knobX, knobY, kKnob, kKnob, kKnobR, !on);
   c.hline(kOuterX, kOuterY + kHeadH, panelW);
 
   auto drawSliderRow = [&](int y, const char* label, const char* valText, int pct, int& minusX, int& plusX,
@@ -1229,8 +1312,8 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
 
     constexpr int kTrackH = 12;
     const int trackY = rowY + (kRowH - kTrackH) / 2;
-    fillRounded(c, barX, trackY, barW, kTrackH, kTrackH / 2, true);
-    fillRounded(c, barX + 2, trackY + 2, barW - 4, kTrackH - 4, (kTrackH - 4) / 2, false);
+    fillShape(c, barX, trackY, barW, kTrackH, kTrackH / 2, true);
+    fillShape(c, barX + 2, trackY + 2, barW - 4, kTrackH - 4, (kTrackH - 4) / 2, false);
 
     constexpr int kThumbD = 26;
     constexpr int kThumbR = 13;
@@ -1238,13 +1321,13 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
     if (thumbCx < barX + kThumbR) thumbCx = barX + kThumbR;
     if (thumbCx > barX + barW - kThumbR) thumbCx = barX + barW - kThumbR;
     const int fillW = thumbCx - barX - 2;
-    if (fillW > 0) fillRounded(c, barX + 2, trackY + 2, fillW, kTrackH - 4, (kTrackH - 4) / 2, true);
+    if (fillW > 0) fillShape(c, barX + 2, trackY + 2, fillW, kTrackH - 4, (kTrackH - 4) / 2, true);
 
     const int thumbX = thumbCx - kThumbR;
     const int thumbY = rowY + (kRowH - kThumbD) / 2;
-    fillRounded(c, thumbX + 2, thumbY + 2, kThumbD, kThumbD, kThumbR, true);
-    fillRounded(c, thumbX, thumbY, kThumbD, kThumbD, kThumbR, true);
-    fillRounded(c, thumbX + 3, thumbY + 3, kThumbD - 6, kThumbD - 6, kThumbR - 3, false);
+    if (!g_plainUi) fillRounded(c, thumbX + 2, thumbY + 2, kThumbD, kThumbD, kThumbR, true);
+    fillShape(c, thumbX, thumbY, kThumbD, kThumbD, kThumbR, true);
+    fillShape(c, thumbX + 3, thumbY + 3, kThumbD - 6, kThumbD - 6, kThumbR - 3, false);
     fillRounded(c, thumbCx - 4, rowY + kRowH / 2 - 4, 8, 8, 4, true);
   };
 
@@ -1276,6 +1359,24 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
     y = layout.warmRowY + kRowH;
   }
 
+  // Done, the full width of the panel: closes it by touch, or with Enter once
+  // the arrow keys have reached it.
+  layout.doneX = kOuterX + kPadX;
+  layout.doneY = y + 18;
+  layout.doneW = panelW - 2 * kPadX - kShadow;
+  layout.doneH = kDoneH;
+  drawShadowPill(c, layout.doneX, layout.doneY, layout.doneW, layout.doneH, focus == 3);
+  c.drawText(bf, layout.doneX + (layout.doneW - bf.textWidth("Done")) / 2,
+             layout.doneY + (kDoneH - bf.lineHeight) / 2 + bf.ascent, "Done", focus != 3);
+
+  // The row the arrow keys act on: a bar at its left, as in the menus.
+  if (focus == 0) {
+    c.fillRect(kOuterX + 7, kOuterY + 10, 6, kHeadH - 20);
+  } else if (focus == 1 || (focus == 2 && hasWarmth)) {
+    const int rowY = focus == 1 ? layout.briRowY : layout.warmRowY;
+    const int top = rowY - (f.lineHeight + 10);
+    c.fillRect(kOuterX + 7, top, 6, rowY + kRowH - top);
+  }
   return layout;
 }
 
@@ -1944,6 +2045,10 @@ SelectionAction SelectionMenuLayout::hitTest(int x, int y) const {
 namespace {
 
 void drawSmallCircleBtn(Canvas& c, int x, int y, int d, bool active) {
+  if (g_plainUi) {
+    drawPlainBox(c, x, y, d, d, active);
+    return;
+  }
   const int r = d / 2;
   fillRounded(c, x + 3, y + 3, d, d, r, true);
   fillRounded(c, x, y, d, d, r, true);

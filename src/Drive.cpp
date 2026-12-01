@@ -465,7 +465,17 @@ bool configured() {
 
 bool signedIn() { return !storage::loadRefreshToken().empty(); }
 
-void signOut() { storage::saveRefreshToken(""); }
+void signOut() {
+  storage::saveRefreshToken("");
+  // The folder and file ids on record belong to the account being left. Without
+  // them the next sync finds or makes the folder in whichever account signs in,
+  // and uploads every note to it.
+  JsonDocument manifest;
+  loadManifest(manifest);
+  manifest["files"].to<JsonObject>();
+  manifest["folderId"] = "";
+  saveManifest(manifest);
+}
 
 Result sync(Ui& ui) {
   Result res;

@@ -86,6 +86,7 @@ static void pageLabel(const Editor& ed, bool touch, char* out, size_t n) {
 }
 
 int main(int argc, char** argv) {
+  ui::setPlainUi(true);  // the list UI, as shipped on both devices
   const std::string out = argc > 1 ? argv[1] : ".";
   Canvas c(g_fb.data());
   TextBuffer buf;
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
       c.setOrientation(oc.o);
 
       // The note as it reads on the X4 (buttons, status bar).
+      ui::setPlainUi(true);
       for (int size : {0, 2, 4}) {
         const ui::TextArea area = ui::noteTextArea(c, false);
         Editor ed(buf);
@@ -118,9 +120,12 @@ int main(int argc, char** argv) {
         save(c, out + "/note" + famTag + "_" + oc.tag + "_size" + std::to_string(size) + ".pbm");
       }
 
+      ui::setPlainUi(true);
+
       // A selection on the X4: the key commands along the bottom.
       // The same on the X4 Pro: top bar and tappable buttons.
       for (int touch = 0; touch < 2; ++touch) {
+        ui::setPlainUi(true);
         ui::TextArea area = ui::noteTextArea(c, touch != 0);
         area.height -= ui::selectionBarHeight(c, touch == 0);
         Editor ed(buf);
@@ -149,6 +154,7 @@ int main(int argc, char** argv) {
         save(c, out + "/select" + famTag + "_" + oc.tag + (touch ? "_touch" : "") + ".pbm");
         ed.toggleStyle(rt::kBold);  // leave the shared text as it was
       }
+      ui::setPlainUi(true);
 
       c.clear();
       ui::drawSleepScreen(c);
@@ -157,53 +163,136 @@ int main(int argc, char** argv) {
       ui::drawSleepScreen(c, "The last changes could not be saved.");
       save(c, out + "/sleep_warning" + famTag + "_" + oc.tag + ".pbm");
 
-      // Home, with buttons (X4) and without (X4 Pro).
-      for (int touch = 0; touch < 2; ++touch) {
-        ui::HomeState home;
-        home.recent = {{"Morning pages", "64 words \xC2\xB7 synced"},
-                       {"Chapter seven", "1,204 words \xC2\xB7 not synced"},
-                       {"Shopping list", "8 words \xC2\xB7 synced"}};
-        home.keyboard = ui::ConnState::Connected;
-        home.wifi = ui::ConnState::Disconnected;
-        home.hasBacklight = touch != 0;
-        home.showOtherApp = touch != 0;
-        home.showLauncher = touch == 0;
-        home.selected = 1;
-        home.showFocus = touch == 0;
-        c.clear();
-        ui::drawStatusBar(c, "XType", "87%");
-        ui::drawHomeScreen(c, home, touch == 0);
-        if (!touch) {
-          const bool swap = oc.o == Orientation::Landscape;
-          const ui::ButtonIcon icons[4] = {
-              ui::ButtonIcon::Back,
-              ui::ButtonIcon::Confirm,
-              swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up,
-              swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down,
-          };
-          ui::drawButtonBar(c, icons);
-        }
-        save(c, out + "/menu" + famTag + "_" + oc.tag + (touch ? "_touch" : "") + ".pbm");
-      }
-
+      // Home on the X4: a plain list worked with the buttons. The same look
+      // serves its settings and note settings.
       {
-        ui::SettingsState st;
-        st.fontFamily = family;
-        st.orientation = oc.o == Orientation::Portrait ? 0 : 1;
-        st.timezoneShort = "Pacific";
+        ui::setPlainUi(true);
+        const bool swap = oc.o == Orientation::Landscape;
+        const ui::ButtonIcon icons[4] = {
+            ui::ButtonIcon::Back,
+            ui::ButtonIcon::Confirm,
+            swap ? ui::ButtonIcon::Down : ui::ButtonIcon::Up,
+            swap ? ui::ButtonIcon::Up : ui::ButtonIcon::Down,
+        };
+        ui::Menu menu;
+        menu.title = "XType";
+        menu.add("New note");
+        menu.items.back().plus = true;
+        menu.add("Morning pages", "", true, "64 words \xC2\xB7 saved 11/30/26 9:02 AM \xC2\xB7 synced 11/30/26 9:05 AM");
+        menu.add("Chapter seven", "", true, "1204 words \xC2\xB7 saved 11/29/26 8:14 PM \xC2\xB7 not synced");
+        menu.add("Shopping list", "", true, "8 words \xC2\xB7 not synced");
+        menu.add("All notes", ">");
+        menu.add("Settings", ">");
+        menu.items.back().ruleAbove = true;
+        menu.add("Keyboard", "Connected");
+        menu.add("Wi-Fi", "Not set up");
+        menu.add("Sync / Save", ">");
+        menu.add("Exit to Launcher");
+        menu.selected = 2;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
-        ui::drawSettingsScreen(c, st, false);
-        save(c, out + "/settings" + famTag + "_" + oc.tag + "_touch.pbm");
+        menu.draw(c);
+        ui::drawButtonBar(c, icons);
+        save(c, out + "/menu" + famTag + "_" + oc.tag + ".pbm");
+
+        ui::Menu set;
+        set.title = "Settings";
+        set.add("Font", fontFamilyName(family));
+        set.add("Font size", "M");
+        set.add("Orientation", orientationName(oc.o));
+        set.add("Time zone", "Pacific");
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        set.draw(c);
+        ui::drawButtonBar(c, icons);
+        save(c, out + "/settings" + famTag + "_" + oc.tag + ".pbm");
+
+        ui::Menu note;
+        note.title = "Morning pages";
+        note.addStat("Last saved", "64 words", "11/30/26 9:02 AM");
+        note.addStat("Last synced", "61 words", "11/29/26 9:05 PM");
+        note.add("Save / Sync", "");
+        note.add("Rename");
+        note.add("Go home", {}, false, {}, false, true);
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        note.draw(c);
+        ui::drawButtonBar(c, icons);
+        save(c, out + "/note_settings" + famTag + "_" + oc.tag + ".pbm");
+
+        ui::TextField field;
+        field.text = "Chapter seven";
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        ui::drawTextEntry(c, "New note", "Type a name, then press Enter.", field, nullptr);
+        ui::drawHintBar(c, "Enter: create   Esc: cancel");
+        save(c, out + "/entry" + famTag + "_" + oc.tag + ".pbm");
+        ui::setPlainUi(true);
       }
 
-      ui::TextField field;
-      field.text = "Chapter seven";
-      c.clear();
-      ui::drawStatusBar(c, "XType", "87%");
-      ui::drawTextEntry(c, "New note", "Type a name, then press Enter.", field, nullptr);
-      ui::drawHintBar(c, "Enter: create   Esc: cancel");
-      save(c, out + "/entry" + famTag + "_" + oc.tag + ".pbm");
+      // The same lists on the X4 Pro: worked by touch, so no button bar, a Back
+      // button on inner pages, and square buttons to turn the page.
+      {
+        ui::Menu menu;
+        menu.title = "XType";
+        menu.add("New note");
+        menu.items.back().plus = true;
+        menu.add("Morning pages", "", true, "64 words \xC2\xB7 saved 11/30/26 9:02 AM \xC2\xB7 synced 11/30/26 9:05 AM");
+        menu.add("Chapter seven", "", true, "1204 words \xC2\xB7 saved 11/29/26 8:14 PM \xC2\xB7 not synced");
+        menu.add("Shopping list", "", true, "8 words \xC2\xB7 not synced");
+        menu.add("All notes", ">");
+        menu.add("Settings", ">");
+        menu.items.back().ruleAbove = true;
+        menu.add("Keyboard", "Connected");
+        menu.add("Wi-Fi", "Not set up");
+        menu.add("Sync / Save", ">");
+        menu.add("Backlight", "Off");
+        menu.add("Switch to CrossPoint");
+        menu.selected = 2;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        menu.draw(c, false, false);
+        save(c, out + "/menu" + famTag + "_" + oc.tag + "_touch.pbm");
+
+        ui::Menu set;
+        set.title = "Settings";
+        set.add("Font", fontFamilyName(family));
+        set.add("Font size", "M");
+        set.add("Orientation", orientationName(oc.o));
+        set.add("Time zone", "Pacific");
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        set.draw(c, false, true);
+        save(c, out + "/settings" + famTag + "_" + oc.tag + "_touch.pbm");
+
+        ui::Menu pnote;
+        pnote.title = "Morning pages";
+        pnote.addStat("Last saved", "64 words", "11/30/26 9:02 AM");
+        pnote.addStat("Last synced", "Not synced", " ");
+        pnote.add("Save / Sync", "");
+        pnote.add("Rename");
+        pnote.add("Backlight", "Off");
+        pnote.add("Go home", {}, false, {}, false, true);
+        pnote.backFocused = true;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        pnote.draw(c, false, true);
+        save(c, out + "/note_settings" + famTag + "_" + oc.tag + "_touch.pbm");
+
+        ui::Menu zones;
+        zones.title = "Time zone";
+        for (int k = 0; k < 23; ++k) zones.add("Zone " + std::to_string(k + 1), k == 3 ? "Active" : "");
+        zones.selected = 3;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        zones.draw(c, false, true);
+        save(c, out + "/zones" + famTag + "_" + oc.tag + "_touch.pbm");
+
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        ui::drawBacklightPanel(c, true, 60, 40, true, 3);
+        save(c, out + "/backlight" + famTag + "_" + oc.tag + "_touch.pbm");
+      }
 
       c.clear();
       ui::drawStatusBar(c, "XType", "87%");

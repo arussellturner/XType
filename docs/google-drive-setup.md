@@ -81,6 +81,14 @@ content, using your two values:
 Later syncs upload only notes that changed, and skip steps 2 to 4 until the
 weekly sign-in expiry comes round.
 
+## Using a different Google account
+
+On the home screen choose **Sync / Save**, then **Disconnect Google Drive**.
+XType forgets the sign-in and which Drive folder and files your notes went to.
+The next **Sync now** shows the sign-in code again; sign in with whichever
+Google account you want. Every note is then uploaded to that account's `XType`
+folder. The files already in the first account's Drive are not touched.
+
 ## What sync does and does not do
 
 - One way: device to Drive. Each note is a Rich Text (`.rtf`) file in the `XType` folder; a

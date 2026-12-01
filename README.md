@@ -32,9 +32,10 @@ A Bluetooth keyboard has been paired and typed on, Wi-Fi joined, the Google
 sign-in completed, and a sync run: both notes on the test device then showed a
 sync time, and the clock it set survived a restart.
 
-That was with earlier builds. The current one, which replaces Markdown with
-built-in formatting and Rich Text notes, has so far been run on the X4 Pro only
-(see [Not yet verified](#not-yet-verified)).
+That was with earlier builds. The current one has been flashed and used on both
+devices, but its latest changes (undo, the faster screen updates, arrow-key menu
+navigation) were only run on the X4 Pro; see
+[Not yet verified](#not-yet-verified).
 
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
@@ -135,9 +136,13 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In every orientation on the X4, each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. On the touch-enabled X4 Pro the button boxes are hidden and everything is tapped directly: round buttons for the actions, rounded cards for notes, and `<` / `>` page controls. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
+In every orientation on the X4, each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. The touch-enabled X4 Pro shows the same plain lists without the button boxes: tap a row to choose it, tap the square Back button beside the title to go back, and tap the square `<` / `>` buttons to turn the page of a long list. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
 
-The home screen has buttons for New note, All notes, Sync, Keyboard, Wi-Fi and Settings (Keyboard and Wi-Fi show whether each is connected), with the most recent notes below.
+Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On the X4 Pro, Up from the first row (or Down from the last) reaches the Back button, and Enter there goes back.
+
+The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, Sync / Save and, on the X4 Pro, Backlight.
+
+An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note cards) is kept in the source as the "Bubble UI": the git tag `bubble-ui` is a snapshot of it, and one line in `App::begin()` (`ui::setPlainUi(...)`) switches it back on.
 
 | Menu item | What it does |
 | --- | --- |
@@ -146,8 +151,9 @@ The home screen has buttons for New note, All notes, Sync, Keyboard, Wi-Fi and S
 | All notes | Lists every note in `/XType/notes` |
 | Settings | Font (Serif or Sans), Font size (XS to XL), Orientation, and **Time zone** (23 global zones saved to `/XType/config.json`) |
 | Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
-| Wi-Fi | Pick a network and type its password; remembered for syncing |
-| Sync / Save | Uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)), with automatic 3× clock handshake retries |
+| Wi-Fi | **Find a network** (pick one and type its password; up to four are remembered for syncing) and a **Forget** row for each saved network |
+| Sync / Save | **Sync now** uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)), with automatic 3× clock handshake retries. **Disconnect Google Drive** forgets the sign-in so the next sync can use a different Google account; every note is then uploaded to that account, and the files in the old account's Drive are left alone. If no saved network is in range, the sync offers **Wi-Fi settings**, **Try again** or **Cancel** |
+| Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
 
@@ -175,6 +181,8 @@ cycles portrait, landscape and their flipped versions.
 | Shift + arrows, Home, End, Page Up/Down | Highlight text |
 | Ctrl+A | Highlight the whole note |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (formatting included) |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo (see below) |
+| Ctrl+H | Hide or show the bar at the top; the text moves up into its room. A touch on the screen, or leaving and re-entering the note, also brings it back |
 | Ctrl+, or the OK button | Note settings (see below) |
 | Tap / swipe note (X4 Pro) | Tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch; swipe up/down or left/right to scroll half a page |
 | Ctrl+S | Save now (saving is otherwise automatic) |
@@ -195,6 +203,13 @@ dropped "key up" packet can never print runaway text. Only `Backspace`,
 at 5 s, and cleared on any report change, touch, or button press). While a
 repeatable key is held, XType also polls the keyboard every 150 ms via GATT and
 stops repeating if no answer arrives within 450 ms.
+
+Undo takes back typing a word at a time, a run of Backspace or Delete in one
+step, and a formatting change, paste or cut in one step each; a new edit after
+an undo discards what could have been redone. The history lasts while the note
+stays open (it is cleared when the note is opened, and on returning from the
+menu) and is limited in size: about 256 KB on the X4 Pro and 12 KB on the X4,
+oldest steps dropped first. An edit larger than the limit clears it.
 
 The bar at the top of a note shows the note's name, the page, and on the X4
 the battery level. On the X4 Pro it also has the on-screen keyboard button,
@@ -250,11 +265,11 @@ back to check it, and only then is the old file removed.
 In a note, press the OK button or `Cmd/Ctrl+,` or on X4 Pro short-press the
 bottom capacitive Home button (short-pressing again returns to the note;
 long-pressing exits straight to the Home menu). The screen shows the note's
-name, a card with **Last saved** and **Last synced** (each with its word
-count), and buttons for **Sync** (starts a Google Drive sync directly from the
-open note, with up to 3 handshake retries), **Rename** (the next sync renames
-the Drive file instead of uploading a copy), **Home**, and on the X4 Pro the
-backlight. A reminder of the formatting key commands is at the bottom.
+name and a table of **Last saved** and **Last synced** (each with its word
+count and time), then **Save / Sync** (starts a Google Drive sync directly from
+the open note, with up to 3 handshake retries), **Rename** (the next sync
+renames the Drive file instead of uploading a copy), **Backlight** on the X4
+Pro, and **Go home**.
 
 The X4 has no battery-backed clock. XType sets its clock from the network at
 each sync and carries it across sleep and restarts with the chip's low-power
@@ -272,13 +287,20 @@ has one way of updating the screen, tuned for how soon a change shows:
 
 - **Everything is a quick update**: typing, moving the cursor, highlighting,
   page flips, menus and changes of screen. Only the pixels that changed are
-  driven, with XType's own short waveform (6 frames on the X4's SSD1677, 3 on
-  the X4 Pro's UC8179), and only the changed region is sent to the panel. On
-  the X4 Pro an update takes about 170 ms for a keystroke and up to about
-  320 ms for a whole screen (measured); on the X4, the same waveform measured
-  about 130 ms per keystroke in earlier builds.
-- **When you pause** (about a third of a second), a short settle pass darkens
-  the new text. It does not flash the screen.
+  driven, with XType's own short waveform, and only the changed region is sent
+  to the panel. On the X4 Pro (UC8179) a keystroke takes about 97 ms
+  (measured). Its panel is run at its fastest frame rate for these updates:
+  measured, an update cost about 102 ms plus 20 ms a frame at the usual rate
+  and about 27 ms plus 5 ms a frame at the fastest, so the same drive time (12
+  short frames in place of 3 long ones) takes a little over half as long. On
+  the X4 (SSD1677) the waveform is 4 frames of 20 ms; 6 frames measured about
+  130 ms per keystroke in earlier builds, and the 4-frame timing has not been
+  measured.
+- **When you pause** (about 0.6 s), a short settle pass darkens the new text.
+  It does not flash the screen. The pause is long enough that the pass does not
+  start between two words and hold up the next key.
+- **Small changes far apart** (the cursor leaving one line for another) are
+  sent on the X4 Pro as separate small windows rather than one large one.
 - **A clean refresh**, the one that flashes the whole screen black and white
   and removes all ghosting, happens only: when you ask for it (a quick press
   of the power button, or Ctrl+L in a note), on message, sleep and hand-over
@@ -297,10 +319,10 @@ is the one in a panel maker's own partial waveform (`lut_fast_metalio` in the
 FreeInk SDK), which does it on every update.
 
 Some ghosting does build up between clean refreshes; that is the price of the
-speed. The panel's power is dropped two seconds after the last update, because
+speed. The panel's power is dropped six seconds after the last update, because
 a powered panel that is not being updated fades towards grey, faster in bright
-light; the first keystroke after such a pause takes about 90 ms longer while it
-powers up again.
+light; the first keystroke after such a pause takes about 90 ms longer on the
+X4 and 125 ms on the X4 Pro while it powers up again.
 
 ### Saving
 
@@ -360,12 +382,20 @@ note at the cursor.
   remain untested in hardware).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
-- **The original X4 with this build.** Everything from "notes are Rich Text
-  files" on (formatting by key command, the selection bar with the key
-  commands, the one-time conversion of older notes, the screen updates as
-  described under [Screen speed](#screen-speed)) was written, flashed and used
-  on an X4 Pro. The X4 image is built from the same source and passes the same
-  host tests, but has not been run on an X4 since.
+- **The original X4 with the latest changes.** The X4 has run this version up
+  to and including the Wi-Fi page. What came after was flashed and tried on the
+  X4 Pro only: the shorter 4-frame typing waveform (an X4-only change, so not
+  seen on any device yet), the later settle pass and longer powered time,
+  undo/redo, arrow-key menu navigation, the new note-settings table, and
+  Ctrl+H moving the text up. The X4 image is built from the same source and
+  passes the same host tests.
+- Undo and redo on a device: covered by host tests (including random edits
+  undone and redone in full), not yet used for real writing.
+- Disconnecting Google Drive and signing in to a second account, and the
+  Wi-Fi page's Forget: written and compiled, not exercised on a device by the
+  author.
+- Whether text drawn at the X4 Pro's fastest frame rate is as dark and even as
+  before. It was timed, not judged by eye by the author.
 - Opening a note's `.rtf` file in Word, Google Docs or Pages. The files were
   checked with macOS `textutil`, which read the text, bold, italic, underline
   and heading sizes back correctly.

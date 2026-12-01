@@ -13,3 +13,5 @@ config.json
 .backup/
 # Web flasher firmware payloads are built on demand and pushed only to gh-pages.
 web/firmware/
+# Local snapshot of the X4 Pro rounded UI (source + firmware). The source is also the git tag "bubble-ui".
+Bubble UI.zip
