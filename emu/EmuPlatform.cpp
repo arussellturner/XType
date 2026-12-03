@@ -815,6 +815,7 @@ void cancelRepeat() {}
 bool connected() { return BleHid.isConnected(); }
 const char* connectedName() { return BleHid.connectedName(); }
 bool capsLock() { return g_ble.capsLock; }
+bool hasPairedDevices() { return BleHid.pairedCount() > 0; }
 
 }  // namespace keyboard
 
@@ -916,6 +917,9 @@ void drainBackButtons() {
   int k = 0, rep = 0;
   while (js_pop_button(&k, &rep)) {}
 }
+
+void setPowerSaving(bool) {}
+void setBleActive(bool) {}
 
 bool pollTouch(TouchEvent& ev) {
   if (!g_isPro) return false;

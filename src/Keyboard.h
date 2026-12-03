@@ -14,6 +14,7 @@ bool begin();
 // Returns false if it has not finished shutting down yet; call again.
 bool end();
 bool running();
+bool hasPairedDevices();
 
 // Call every loop pass: drives reconnection, decodes reports, runs auto-repeat.
 void poll();

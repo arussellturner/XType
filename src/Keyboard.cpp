@@ -6,6 +6,9 @@
 #include <freertos/queue.h>
 
 #include <atomic>
+#include <cstring>
+
+#include "Hw.h"
 
 namespace keyboard {
 
@@ -133,13 +136,19 @@ bool begin() {
   if (!g_reports) return false;
   BleHid.setReportTap(onReport);
   BleHid.setAnswerTap(onAnswer);
-  return BleHid.begin("XType");
+  const bool ok = BleHid.begin("XType");
+  hw::setBleActive(ok);
+  return ok;
 }
 
 bool end() {
-  if (!BleHid.isRunning() && !BleHid.isStopping()) return true;
+  if (!BleHid.isRunning() && !BleHid.isStopping()) {
+    hw::setBleActive(false);
+    return true;
+  }
   const bool done = BleHid.end(1000);
   if (done) {
+    hw::setBleActive(false);
     if (g_reports) xQueueReset(g_reports);
     g_decoder.reset();
     g_wasConnected = false;
@@ -148,6 +157,11 @@ bool end() {
 }
 
 bool running() { return BleHid.isRunning(); }
+
+bool hasPairedDevices() {
+  freeink::PairedHidDevice dev{};
+  return BleHid.firstSavedBond(dev);
+}
 
 bool g_keyLog = false;
 

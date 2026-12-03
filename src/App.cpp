@@ -150,7 +150,10 @@ void App::begin() {
     Serial.printf("[notes] %d converted to Rich Text\n", converted);
   }
 
-  if (!keyboard::begin()) Serial.println("[bt] Bluetooth failed to start");
+  // Keep BLE off at boot on an unpaired X4 Pro (uses touch / OSK); X4 or paired devices start it immediately.
+  if (!hw::hasTouch() || keyboard::hasPairedDevices()) {
+    if (!keyboard::begin()) Serial.println("[bt] Bluetooth failed to start");
+  }
   logHeap("after keyboard::begin");
 
   if (!settings_.lastNote.empty() && storage::noteExists(settings_.lastNote)) {
@@ -170,6 +173,7 @@ void App::run() {
 // --- Event pump --------------------------------------------------------------------
 
 bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
+  constexpr uint32_t kIdlePowerSaveMs = 3000;
   const uint32_t start = millis();
   for (;;) {
     const uint32_t pollStart = millis();
@@ -178,11 +182,13 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
       Serial.printf("[bt] poll blocked for %u ms\n", static_cast<unsigned>(millis() - pollStart));
     }
     if (keyboard::pop(ev)) {
+      hw::setPowerSaving(false);
       lastInputMs_ = millis();
       return true;
     }
     hw::TouchEvent tev;
     if (hw::pollTouch(tev)) {
+      hw::setPowerSaving(false);
       lastInputMs_ = millis();
       keyboard::cancelRepeat();
       if (hw::hasFrontlight() && !inBacklight_ && (tev.swipe || tev.holdEnd)) {
@@ -209,6 +215,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
       return true;
     }
     if (hw::pollButton(ev) || console::poll(ev)) {
+      hw::setPowerSaving(false);
       lastInputMs_ = millis();
       keyboard::cancelRepeat();
       if (ev.key == Key::BtnLight && hw::hasFrontlight() && !inBacklight_) {
@@ -234,7 +241,11 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
       lastClockCheckpointMs_ = millis();
       storage::clockCheckpoint();
     }
-    delay(5);
+    const bool idleMode = millis() - lastInputMs_ >= kIdlePowerSaveMs;
+    hw::setPowerSaving(idleMode);
+    const uint32_t elapsed = millis() - start;
+    const uint32_t rem = elapsed < waitMs ? waitMs - elapsed : 0;
+    delay(idleMode ? std::min<uint32_t>(30, rem > 0 ? rem : 1) : 5);
   }
 }
 
@@ -2524,12 +2535,15 @@ void App::bluetoothMenu() {
       char addr[18];
       strlcpy(addr, BleHid.paired(static_cast<uint8_t>(i - 2)).addr, sizeof(addr));
       BleHid.forget(addr);
+      if (hw::hasTouch() && BleHid.pairedCount() == 0) {
+        for (int tries = 0; tries < 20 && !keyboard::end(); ++tries) delay(50);
+      }
     }
   }
 }
 
 void App::bluetoothPair() {
-  if (!BleHid.isRunning()) {
+  if (!BleHid.isRunning() && !keyboard::begin()) {
     message("Bluetooth is off", "Bluetooth could not be started. Restart the device and try again.");
     return;
   }
@@ -2781,6 +2795,7 @@ void App::syncMenu() {
 }
 
 void App::syncNow() {
+  hw::setPowerSaving(false);
   if (!drive::configured()) {
     message("Google Drive is not set up", "Create a Google OAuth client (type \"TVs and Limited Input devices\") and "
                                           "put its ID and secret in /XType/config.json on the SD card. The setup "
@@ -2805,9 +2820,12 @@ void App::syncNow() {
     return;
   }
 
+  const bool restartBt = !hw::hasTouch() || keyboard::hasPairedDevices() || keyboard::running();
   suspendNote();
-  progress("Google Drive", "Turning Bluetooth off while syncing (the keyboard reconnects afterwards)...");
-  for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
+  if (restartBt || keyboard::running()) {
+    progress("Google Drive", "Turning Bluetooth off while syncing (the keyboard reconnects afterwards)...");
+    for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
+  }
   logHeap("sync: BLE off");
 
   std::string failure;
@@ -2876,7 +2894,7 @@ void App::syncNow() {
   }
 
   net::off();
-  if (!keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
+  if (restartBt && !keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
   resumeNote();
   lastInputMs_ = millis();
   if (outOfRange) {

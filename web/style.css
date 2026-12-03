@@ -591,8 +591,46 @@ a:hover {
   word-break: break-word;
 }
 
+.support-bar {
+  margin-top: 32px;
+  padding: 16px 20px;
+  border: 1.5px solid var(--rule);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+
+.support-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  color: var(--muted);
+  flex: 1 1 280px;
+  max-width: 520px;
+}
+
+.support-copy strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.support-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.support-action .bmc-btn-container {
+  line-height: 0;
+}
+
 .footer {
-  margin-top: 36px;
+  margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--rule);
   display: flex;

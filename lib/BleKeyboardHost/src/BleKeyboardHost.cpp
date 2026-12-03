@@ -684,6 +684,8 @@ bool BleKeyboardHost::begin(const char* hostName) {
     Serial.println("[BleHid] begin: NimBLEDevice::init() failed");
     return false;
   }
+  // Desk range (1-3 m) does not need full TX power; 0 dBm trims radio TX bursts.
+  NimBLEDevice::setPower(0);
 
   // HID page-turner reports are a few bytes; request the minimum ATT MTU so the
   // host doesn't reserve large per-connection GATT buffers. On RAM-constrained

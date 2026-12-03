@@ -53,6 +53,10 @@ bool pollButton(xcore::KeyEvent& ev);
 // Discards stale Back / Home-key presses queued before a screen settled.
 void drainBackButtons();
 
+// Adaptive power saving (lowers CPU clock and polling cadence when idle).
+void setPowerSaving(bool idle);
+void setBleActive(bool active);
+
 // Touch support (X4 Pro GT911). When hasTouch() is false, pollTouch() returns false.
 bool hasTouch();
 struct TouchEvent {

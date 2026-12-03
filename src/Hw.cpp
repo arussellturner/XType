@@ -8,6 +8,7 @@
 #include <PowerManager.h>
 #include <SDCardManager.h>
 #include <SPI.h>
+#include <WiFi.h>
 #include <XteinkDetect.h>
 #include <driver/gpio.h>
 #include <esp_heap_caps.h>
@@ -19,6 +20,8 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <esp_sleep.h>
+
+#include <atomic>
 
 namespace hw {
 
@@ -130,7 +133,44 @@ constexpr int kHoldEvery = 16;
 // enough to cover the pauses in steady writing (a moment's thought between
 // sentences included); the price is about 85 ms (X4) or 125 ms (X4 Pro) on the
 // first keystroke after a longer pause.
-constexpr uint32_t kRailsOffAfterMs = 6000;
+constexpr uint32_t kRailsOffAfterMs = 3000;
+
+uint32_t g_normalCpuMhz = 0;
+uint32_t g_currentCpuMhz = 0;
+bool g_idlePowerSave = false;
+bool g_busyPowerSave = false;
+bool g_bleActive = false;
+bool g_frontlightOn = false;
+std::atomic<bool> g_buttonIdleMode{false};
+DRAM_ATTR SemaphoreHandle_t g_epdBusySem = nullptr;
+
+void IRAM_ATTR epdBusyIsr() {
+  if (!g_epdBusySem) return;
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(g_epdBusySem, &woken);
+  if (woken) portYIELD_FROM_ISR();
+}
+
+void applyCpuPowerState() {
+  if (g_normalCpuMhz == 0) return;
+  const bool wantLow = (g_idlePowerSave || g_busyPowerSave) && (WiFi.getMode() == WIFI_MODE_NULL);
+  // ESP32 BLE PHY needs APB >= 80 MHz; frontlight LEDC and active USB CDC stay at 80 MHz too.
+  const uint32_t target =
+      !wantLow ? g_normalCpuMhz : (g_bleActive || g_frontlightOn || static_cast<bool>(Serial)) ? 80u : 20u;
+  if (target != g_currentCpuMhz && setCpuFrequencyMhz(target)) {
+    g_currentCpuMhz = target;
+  }
+}
+
+void beginBusyPowerSave() {
+  g_busyPowerSave = true;
+  applyCpuPowerState();
+}
+
+void endBusyPowerSave() {
+  g_busyPowerSave = false;
+  applyCpuPowerState();
+}
 
 enum class Lut : uint8_t { None, Type, TypeHold, Settle };
 
@@ -168,12 +208,29 @@ void epdWrite1(uint8_t command, uint8_t value) { epdWrite(command, &value, 1); }
 // False if the panel stayed busy past the timeout (it is then left alone).
 bool epdWaitIdle() {
   const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
+  for (int i = 0; i < 10 && digitalRead(busyPin) != HIGH; ++i) delay(1);
+  if (digitalRead(busyPin) != HIGH) return true;
+  if (g_epdBusySem) {
+    beginBusyPowerSave();
+    xSemaphoreTake(g_epdBusySem, 0);
+    attachInterrupt(digitalPinToInterrupt(busyPin), epdBusyIsr, FALLING);
+    if (digitalRead(busyPin) == HIGH) {
+      xSemaphoreTake(g_epdBusySem, pdMS_TO_TICKS(kBusyTimeoutMs));
+    }
+    detachInterrupt(digitalPinToInterrupt(busyPin));
+    endBusyPowerSave();
+    return digitalRead(busyPin) == LOW;
+  }
+  beginBusyPowerSave();
   const uint32_t start = millis();
-  delay(1);  // BUSY rises a moment after the command
   while (digitalRead(busyPin) == HIGH) {
-    if (millis() - start > kBusyTimeoutMs) return false;
+    if (millis() - start > kBusyTimeoutMs) {
+      endBusyPowerSave();
+      return false;
+    }
     delay(1);
   }
+  endBusyPowerSave();
   return true;
 }
 
@@ -375,11 +432,16 @@ bool uc8179WaitIdle(bool waitForStart) {
   } else {
     delay(1);
   }
+  if (waitForStart) beginBusyPowerSave();
   const uint32_t start = millis();
   while (digitalRead(busyPin) == LOW) {
-    if (millis() - start > kBusyTimeoutMs) return false;
-    delay(1);
+    if (millis() - start > kBusyTimeoutMs) {
+      if (waitForStart) endBusyPowerSave();
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS((millis() - start) >= 10 ? 2 : 1));
   }
+  if (waitForStart) endBusyPowerSave();
   return true;
 }
 
@@ -752,6 +814,7 @@ constexpr int kButtonCount = sizeof(kButtons) / sizeof(kButtons[0]);
 constexpr int kButtonQueueLen = 16;
 constexpr int kTouchQueueLen = 16;
 constexpr uint32_t kButtonSampleMs = 10;
+constexpr uint32_t kButtonIdleSampleMs = 40;
 QueueHandle_t g_buttonQueue = nullptr;
 QueueHandle_t g_touchQueue = nullptr;
 portMUX_TYPE g_touchLiveMux = portMUX_INITIALIZER_UNLOCKED;
@@ -799,6 +862,7 @@ void buttonTask(void*) {
   float contactStartNx = 0, contactStartNy = 0;
   float contactCurNx = 0, contactCurNy = 0;
   for (;;) {
+    bool anyActive = false;
     if (g_wireMutex) xSemaphoreTake(g_wireMutex, portMAX_DELAY);
     g_input.update();
     if (g_wireMutex) xSemaphoreGive(g_wireMutex);
@@ -806,6 +870,7 @@ void buttonTask(void*) {
       const bool pressed = g_input.isPressed(b.index);
       const bool rawPressed =
           b.index == InputManager::BTN_POWER && g_input.isPowerButtonPhysicallyPressed();
+      if (pressed || b.down) anyActive = true;
       if (!b.armed) {
         if (!pressed && !rawPressed) {
           if (++b.releasedSamples >= kArmReleaseSamples) b.armed = true;
@@ -827,12 +892,16 @@ void buttonTask(void*) {
     for (int i = 0; i < kButtonCount; ++i) {
       const xcore::Key key = kButtons[i].key;
       if (key == xcore::Key::BtnPower || key == xcore::Key::BtnConfirm) continue;  // handled above
-      if (g_input.wasPressed(kButtons[i].index)) send(key);
+      if (g_input.wasPressed(kButtons[i].index)) {
+        send(key);
+        anyActive = true;
+      }
     }
     if (g_input.hasTouch()) {
       float liveNx = 0, liveNy = 0;
       const bool liveDown = g_input.isTouchHeldAt(liveNx, liveNy);
       if (liveDown) {
+        anyActive = true;
         if (!contactActive) {
           contactActive = true;
           contactStartNx = liveNx;
@@ -844,8 +913,14 @@ void buttonTask(void*) {
 
       // X4 Pro has no physical OK/Back GPIO buttons; map touch coordinates to
       // touch events and the GT911 capacitive Home key to Back.
-      if (g_input.wasHomeKeyTapped()) send(xcore::Key::BtnBack);
-      if (g_input.wasHomeKeyLongPressed()) send(xcore::Key::BtnBackLong);
+      if (g_input.wasHomeKeyTapped()) {
+        send(xcore::Key::BtnBack);
+        anyActive = true;
+      }
+      if (g_input.wasHomeKeyLongPressed()) {
+        send(xcore::Key::BtnBackLong);
+        anyActive = true;
+      }
       auto sendTouch = [](float nx, float ny, float endNx, float endNy, bool longPress, bool swipe,
                           bool holdMove = false, bool holdEnd = false) {
         if (!g_touchQueue) return;
@@ -896,6 +971,7 @@ void buttonTask(void*) {
           }
         }
       }
+      if (contactActive || holdActive || emitted) anyActive = true;
       portENTER_CRITICAL(&g_touchLiveMux);
       g_touchDown = liveDown;
       if (liveDown) {
@@ -904,7 +980,10 @@ void buttonTask(void*) {
       }
       portEXIT_CRITICAL(&g_touchLiveMux);
     }
-    vTaskDelay(pdMS_TO_TICKS(kButtonSampleMs));
+    if (anyActive) g_buttonIdleMode.store(false, std::memory_order_relaxed);
+    const uint32_t sampleMs =
+        (g_buttonIdleMode.load(std::memory_order_relaxed) && !anyActive) ? kButtonIdleSampleMs : kButtonSampleMs;
+    vTaskDelay(pdMS_TO_TICKS(sampleMs));
   }
 }
 
@@ -1015,7 +1094,10 @@ bool begin() {
   const auto& d = BoardConfig::ACTIVE.display;
   SPI.begin(d.sclk, spiMisoPin(), d.mosi, d.cs);
 
+  g_normalCpuMhz = getCpuFrequencyMhz();
+  g_currentCpuMhz = g_normalCpuMhz;
   g_wireMutex = xSemaphoreCreateMutex();
+  if (!g_epdBusySem) g_epdBusySem = xSemaphoreCreateBinary();
   g_input.begin();
   // Seed the I2C fuel gauge before the touch polling task starts using Wire.
   batteryPercent();
@@ -1023,6 +1105,7 @@ bool begin() {
   if (g_input.hasTouch()) g_touchQueue = xQueueCreate(kTouchQueueLen, sizeof(TouchEvent));
   if (g_buttonQueue) xTaskCreate(buttonTask, "buttons", 3072, nullptr, 3, nullptr);
   g_sdReady = SdMan.begin();
+  g_display.setBusyWaitHooks(beginBusyPowerSave, endBusyPowerSave);
   g_display.begin();
   g_canvas.setFramebuffer(g_display.getFrameBuffer());
   g_canvas.clear();
@@ -1067,6 +1150,19 @@ void setFrontlight(bool on, int brightness, int warmth) {
   auto phys = [&](uint32_t logical) { return fl.activeHigh ? logical : full - logical; };
   ledcWrite(fl.gpio, phys(coolDuty));
   if (dual) ledcWrite(fl.gpioWarm, phys(warmDuty));
+  g_frontlightOn = (on && brightness > 0);
+  applyCpuPowerState();
+}
+
+void setPowerSaving(bool idle) {
+  g_idlePowerSave = idle;
+  g_buttonIdleMode.store(idle, std::memory_order_relaxed);
+  applyCpuPowerState();
+}
+
+void setBleActive(bool active) {
+  g_bleActive = active;
+  applyCpuPowerState();
 }
 
 // The flashing clean-up refresh of whatever the canvas holds: every pixel is
@@ -1087,6 +1183,8 @@ static void cleanRefresh() {
 }
 
 void show(Refresh mode) {
+  setPowerSaving(false);
+  if (g_busyPowerSave) endBusyPowerSave();
   const bool uc = supportsQuickUc8179();
   if (uc && !g_shadow) {
     g_shadow = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(kRows) * kCols, MALLOC_CAP_SPIRAM));
@@ -1204,6 +1302,7 @@ void idle() {
   if (!g_railsOn || !supportsQuick()) return;
   const uint32_t since = millis() - g_lastQuickMs;
   if (g_settlePending && since >= kSettleAfterMs) {
+    setPowerSaving(false);
     if (supportsQuickUc8179()) {
       uc8179Settle();
     } else {
@@ -1212,6 +1311,7 @@ void idle() {
     g_lastQuickMs = millis() - kSettleAfterMs;  // keep the rails-off timer measuring from the last real update
   }
   if (since >= kRailsOffAfterMs) {
+    setPowerSaving(false);
     if (supportsQuickUc8179()) {
       uc8179RailsOff();
     } else {
@@ -1353,6 +1453,8 @@ uint32_t freeHeap() { return ESP.getFreeHeap(); }
 uint32_t largestFreeBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
 
 void deepSleep() {
+  setPowerSaving(false);
+  endBusyPowerSave();
   parkFrontlight(true);
   if (supportsQuickUc8179()) {
     uc8179RailsOff();
@@ -1366,6 +1468,8 @@ void deepSleep() {
 }
 
 void restart() {
+  setPowerSaving(false);
+  endBusyPowerSave();
   parkFrontlight(false);
   SdMan.shutdown();
   ESP.restart();
@@ -1382,6 +1486,8 @@ bool launcherPresent() {
 }
 
 void exitToLauncher() {
+  setPowerSaving(false);
+  endBusyPowerSave();
   parkFrontlight(true);
   if (supportsQuickUc8179()) {
     uc8179RailsOff();
@@ -1505,6 +1611,8 @@ bool switchToOtherApp() {
   }
   Serial.printf("[boot] next start: %s (record %u, sequence %u)\n", dest->label, static_cast<unsigned>(offset / kSector),
                 static_cast<unsigned>(sequence));
+  setPowerSaving(false);
+  endBusyPowerSave();
   parkFrontlight(false);
   if (supportsQuickUc8179()) {
     uc8179RailsOff();
