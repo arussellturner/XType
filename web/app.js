@@ -569,6 +569,32 @@ function initEvents() {
       // ignore clipboard errors
     }
   });
+
+  function setSiteView(view, updateHash) {
+    const isEmu = view === "emulator";
+    $("nav-flasher").classList.toggle("selected", !isEmu);
+    $("nav-flasher").setAttribute("aria-selected", String(!isEmu));
+    $("nav-emulator").classList.toggle("selected", isEmu);
+    $("nav-emulator").setAttribute("aria-selected", String(isEmu));
+    $("view-flasher").classList.toggle("hidden", isEmu);
+    $("view-emulator").classList.toggle("hidden", !isEmu);
+    document.querySelector(".page")?.classList.toggle("emu-wide", isEmu);
+    if (updateHash) {
+      const targetHash = isEmu ? "#emulator" : "#flasher";
+      if (location.hash !== targetHash) history.replaceState(null, "", targetHash);
+    }
+    window.dispatchEvent(new CustomEvent("xtype-view-change", { detail: { view } }));
+  }
+
+  $("nav-flasher").addEventListener("click", () => setSiteView("flasher", true));
+  $("nav-emulator").addEventListener("click", () => setSiteView("emulator", true));
+  window.addEventListener("hashchange", () => {
+    setSiteView(location.hash === "#emulator" ? "emulator" : "flasher", false);
+  });
+
+  if (location.hash === "#emulator") {
+    setSiteView("emulator", false);
+  }
 }
 
 initEvents();

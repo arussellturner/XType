@@ -592,7 +592,7 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
   if (longBackOut) *longBackOut = false;
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
-  const bool showBack = touch && menu.title != "XType";
+  const bool showBack = menu.allowBack && menu.title != "XType";
   bool dirty = true;
   hw::Refresh mode = hw::Refresh::Page;
   bool wasConnected = keyboard::connected();
@@ -1632,6 +1632,7 @@ void App::mainMenuText() {
 
     ui::Menu menu;
     menu.title = "XType";
+    menu.allowBack = false;
     std::vector<Entry> entries;
     auto add = [&](Action a, const std::string& label, std::string value = {}) {
       if (a == selected.action) menu.selected = static_cast<int>(entries.size());

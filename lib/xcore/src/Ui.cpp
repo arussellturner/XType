@@ -826,10 +826,15 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
       const Font& sf = smallFont();
       const int numW = sf.textWidth(buf);
-      c.drawText(sf, area.x + area.width - numW, y + (textTitle ? tf.ascent : sf.ascent), buf);
-      if (textTitle) c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width - numW - 16);
+      const int pageBase = showBackChevron ? (headCy - sf.lineHeight / 2 + sf.ascent)
+                                           : (y + (textTitle ? tf.ascent : sf.ascent));
+      c.drawText(sf, area.x + area.width - numW, pageBase, buf);
+      if (textTitle) {
+        const int titleBase = showBackChevron ? headBase : (y + tf.ascent);
+        c.drawTextEllipsis(tf, headX, titleBase, title.c_str(), area.x + area.width - numW - 16 - headX);
+      }
     }
-  } else if (textTitle && touch) {
+  } else if (textTitle && (touch || showBackChevron)) {
     c.drawTextEllipsis(tf, headX, headBase, title.c_str(), area.x + area.width - headX);
   } else if (textTitle) {
     c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width);

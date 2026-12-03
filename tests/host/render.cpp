@@ -203,7 +203,7 @@ int main(int argc, char** argv) {
         set.add("Time zone", "Pacific");
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
-        set.draw(c);
+        set.draw(c, true, true);
         ui::drawButtonBar(c, icons);
         save(c, out + "/settings" + famTag + "_" + oc.tag + ".pbm");
 
@@ -214,9 +214,10 @@ int main(int argc, char** argv) {
         note.add("Save / Sync", "");
         note.add("Rename");
         note.add("Go home", {}, false, {}, false, true);
+        note.backFocused = true;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
-        note.draw(c);
+        note.draw(c, true, true);
         ui::drawButtonBar(c, icons);
         save(c, out + "/note_settings" + famTag + "_" + oc.tag + ".pbm");
 

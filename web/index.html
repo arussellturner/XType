@@ -13,8 +13,8 @@
         <div class="brand">
           <div class="logo-mark" aria-hidden="true">XT</div>
           <div class="title-block">
-            <h1>XType Web Flasher</h1>
-            <p class="subtitle">Install XType alone or dual-booting with CrossPoint Reader over USB.</p>
+            <h1>XType Flasher &amp; Emulator</h1>
+            <p class="subtitle">Try XType live in your browser or flash Xteink X4 &amp; X4 Pro over USB.</p>
           </div>
         </div>
         <div class="topbar-meta">
@@ -26,6 +26,16 @@
         </div>
       </header>
 
+      <nav class="site-tabs" role="tablist" aria-label="XType mode">
+        <button type="button" class="site-tab selected" id="nav-flasher" role="tab" aria-selected="true">
+          Flash firmware
+        </button>
+        <button type="button" class="site-tab" id="nav-emulator" role="tab" aria-selected="false">
+          Try emulator <span class="tab-pill">X4 &amp; X4 Pro</span>
+        </button>
+      </nav>
+
+      <div id="view-flasher">
       <div class="banner banner-err hidden" id="serial-unsupported" role="alert">
         <strong>Web Serial is not available in this browser.</strong>
         Open this page in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or
@@ -224,6 +234,114 @@
           <pre class="log-output" id="log-output"></pre>
         </div>
       </details>
+      </div>
+
+      <section class="emu-view hidden" id="view-emulator" aria-label="XType Browser Emulator">
+        <div class="section-header emu-top-row">
+          <h2>Interactive Firmware Emulator</h2>
+          <span class="pill" id="emu-status-pill">Loading WASM…</span>
+        </div>
+
+        <div class="device-tabs" role="tablist" aria-label="Emulated hardware">
+          <button type="button" class="emu-device-tab selected" id="emu-tab-x4" data-emu-device="x4" role="tab" aria-selected="true">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4</span>
+              <span class="badge badge-ok">Buttons + BLE</span>
+            </div>
+            <div class="tab-sub">480×800 e-paper · Plain list UI · Physical front &amp; side keys</div>
+          </button>
+          <button type="button" class="emu-device-tab" id="emu-tab-x4pro" data-emu-device="x4pro" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4 Pro</span>
+              <span class="badge badge-ok">Touch + Frontlight</span>
+            </div>
+            <div class="tab-sub">480×800 e-paper · Capacitive touch · On-screen keyboard · Backlight</div>
+          </button>
+        </div>
+
+        <div class="banner banner-err hidden" id="emu-error" role="alert"></div>
+
+        <div class="emu-workspace">
+          <div class="emu-stage">
+            <div class="emu-device" id="emu-device" data-device="x4" data-orient="portrait">
+              <div class="emu-screen-column">
+                <div class="emu-screen-wrap" id="emu-screen-wrap" tabindex="0" aria-label="Emulated e-paper display (click to focus keyboard input)">
+                  <canvas id="emu-canvas" width="480" height="800"></canvas>
+                  <div class="emu-frontlight" id="emu-frontlight" aria-hidden="true"></div>
+                </div>
+                <div class="emu-x4-front" id="emu-x4-front" aria-label="X4 front buttons">
+                  <button type="button" class="emu-hw-btn" id="btn-x4-back" title="Back (short) / Home (hold)">
+                    <span class="emu-btn-icon">↩</span>
+                    <span class="emu-btn-lbl">Back</span>
+                  </button>
+                  <button type="button" class="emu-hw-btn" id="btn-x4-ok" title="OK (short: note menu / select; hold: action)">
+                    <span class="emu-btn-icon">✓</span>
+                    <span class="emu-btn-lbl">OK</span>
+                  </button>
+                  <button type="button" class="emu-hw-btn" id="btn-x4-up" title="Up / Previous">
+                    <span class="emu-btn-icon">▲</span>
+                    <span class="emu-btn-lbl">Up</span>
+                  </button>
+                  <button type="button" class="emu-hw-btn" id="btn-x4-down" title="Down / Next">
+                    <span class="emu-btn-icon">▼</span>
+                    <span class="emu-btn-lbl">Down</span>
+                  </button>
+                </div>
+                <div class="emu-x4pro-front hidden" id="emu-x4pro-front" aria-label="X4 Pro bottom capacitive button">
+                  <button type="button" class="emu-cap-btn" id="btn-pro-home" title="Tap: note menu / back · Hold: Home screen">
+                    <span class="emu-cap-dot" aria-hidden="true"></span>
+                    <span>Home / Note menu (hold for Home)</span>
+                  </button>
+                </div>
+              </div>
+              <div class="emu-side-rail" aria-label="Side buttons">
+                <button type="button" class="emu-side-btn" id="btn-side-up" title="Side Up / Page Up">PgUp</button>
+                <button type="button" class="emu-side-btn" id="btn-side-down" title="Side Down / Page Down">PgDn</button>
+                <button type="button" class="emu-side-btn hidden" id="btn-side-light" title="Open Backlight overlay (or swipe down from top edge)">Light</button>
+                <button type="button" class="emu-side-btn" id="btn-side-power" title="Power (short: clean refresh; hold: sleep)">Power</button>
+              </div>
+            </div>
+            <div class="emu-canvas-hint" id="emu-focus-hint">
+              Click the screen to type directly from your keyboard. Notes persist locally in this browser.
+            </div>
+          </div>
+
+          <aside class="emu-sidebar">
+            <div class="panel emu-card">
+              <h3>Simulator controls</h3>
+              <div class="emu-control-list">
+                <button type="button" class="btn btn-primary hidden" id="btn-emu-wake">Wake / Return to XType</button>
+                <button type="button" class="btn btn-primary hidden" id="btn-emu-approve-drive">Approve Demo Google Sign-In</button>
+                <button type="button" class="btn" id="btn-emu-bt">BLE Keyboard: Connected</button>
+                <div class="emu-row-split">
+                  <button type="button" class="btn" id="btn-emu-download-rtf">Download .rtf</button>
+                  <button type="button" class="btn" id="btn-emu-reset">Reset demo</button>
+                </div>
+              </div>
+              <p class="help-hint" id="emu-note-indicator">No active note</p>
+            </div>
+
+            <div class="panel emu-card">
+              <h3>Keyboard &amp; controls</h3>
+              <ul class="emu-guide-list" id="emu-guide-x4">
+                <li><strong>Esc</strong> / <strong>Back</strong>: Leave note or go back</li>
+                <li><strong>Enter</strong> / <strong>OK</strong>: Open per-note menu / select</li>
+                <li><strong>Arrows</strong> / <strong>PgUp / PgDn</strong>: Move cursor, scroll, or navigate menus (<em>Up from top item focuses Back</em>)</li>
+                <li><strong>Ctrl/Cmd + B / I / U</strong>: Bold, italic, underline</li>
+                <li><strong>Ctrl/Cmd + Shift + 1 / 2 / 3 / 7 / 8</strong>: Headings &amp; lists</li>
+                <li><strong>Ctrl/Cmd + H</strong>: Hide top bar · <strong>Ctrl/Cmd + L</strong>: Clean refresh</li>
+              </ul>
+              <ul class="emu-guide-list hidden" id="emu-guide-x4pro">
+                <li><strong>Tap</strong>: Place cursor, toggle top bar icons or on-screen keyboard, tap Back / rows</li>
+                <li><strong>Hold + drag</strong>: Select text for Cut / Copy / Format bar</li>
+                <li><strong>Top-edge swipe down</strong> (or <strong>Light</strong>): Open brightness &amp; warmth overlay</li>
+                <li><strong>Bottom button</strong>: Tap for Note settings / Back, hold for Home screen</li>
+                <li><strong>Ctrl/Cmd + B / I / U</strong> &amp; <strong>Shift + 1/2/3/7/8</strong>: Full formatting shortcuts</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </section>
 
       <footer class="footer">
         <span>XType is open-source writing firmware for Xteink X4 &amp; X4 Pro with optional one-way Google Drive (<code>drive.file</code>) note backup. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
@@ -240,5 +358,6 @@
     </main>
 
     <script type="module" src="./app.js"></script>
+    <script type="module" src="./emulator.js"></script>
   </body>
 </html>

@@ -161,6 +161,8 @@ class Menu {
   int selected = 0;
   // The Back button (drawn with showBackChevron) has the focus instead of a row.
   bool backFocused = false;
+  // False on home menus that have nowhere higher to go.
+  bool allowBack = true;
 
   void clear() {
     stats.clear();

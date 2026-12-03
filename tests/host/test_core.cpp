@@ -1453,6 +1453,55 @@ static void testTouchKeyboard() {
   }
   CHECK(subArrowLit);
 
+  // Plain (X4) inner menus support focusable Back button without overlapping single- or multi-page titles.
+  {
+    ui::setPlainUi(true);
+    ui::Menu x4Menu;
+    CHECK(x4Menu.allowBack);
+    x4Menu.title = "Note settings";
+    x4Menu.add("Save / Sync");
+    x4Menu.add("Go home", {}, false, {}, false, true);
+    c.clear();
+    const ui::MenuLayout plain1 = x4Menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(plain1.backW > 0);
+    CHECK(plain1.backH > 0);
+    CHECK(!bitAtPanel(plain1.backX + 2, plain1.backY + 2));  // hollow box when unfocused
+    bool gapClear = true;
+    for (int y = plain1.backY; y < plain1.backY + plain1.backH; ++y) {
+      for (int x = plain1.backX + plain1.backW + 2; x < plain1.backX + plain1.backW + 10; ++x) {
+        if (bitAtPanel(x, y)) gapClear = false;
+      }
+    }
+    CHECK(gapClear);
+    bool titleLit = false;
+    for (int y = plain1.backY; y < plain1.backY + plain1.backH; ++y) {
+      for (int x = plain1.backX + plain1.backW + 12; x < plain1.backX + 160; ++x) {
+        if (bitAtPanel(x, y)) titleLit = true;
+      }
+    }
+    CHECK(titleLit);
+
+    x4Menu.backFocused = true;
+    c.clear();
+    const ui::MenuLayout plainFocused = x4Menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(bitAtPanel(plainFocused.backX + 2, plainFocused.backY + 2));  // solid black box when focused
+
+    ui::Menu x4Paged;
+    x4Paged.title = "Time zone";
+    for (int i = 0; i < 20; ++i) x4Paged.add("Zone " + std::to_string(i));
+    c.clear();
+    const ui::MenuLayout plain2 = x4Paged.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(plain2.pages > 1);
+    bool pagedGapClear = true;
+    for (int y = plain2.backY; y < plain2.backY + plain2.backH; ++y) {
+      for (int x = plain2.backX + plain2.backW + 2; x < plain2.backX + plain2.backW + 10; ++x) {
+        if (bitAtPanel(x, y)) pagedGapClear = false;
+      }
+    }
+    CHECK(pagedGapClear);
+    ui::setPlainUi(false);
+  }
+
   // Editor::tap in plain and rendered modes.
   TextBuffer ebuf;
   CHECK(ebuf.allocate(512));

@@ -43,6 +43,12 @@ if [ -f "$ROOT/docs/XType-Guide.pdf" ]; then
   cp "$ROOT/docs/XType-Guide.pdf" "$OUT/XType-Guide.pdf"
 fi
 
+if command -v em++ >/dev/null 2>&1 || [ -x /opt/homebrew/bin/em++ ]; then
+  "$ROOT/scripts/build_emu.sh"
+elif [ ! -f "$ROOT/web/emu/xtype_emu.wasm" ]; then
+  echo "Warning: em++ not found; web/emu/ WASM emulator was not built." >&2
+fi
+
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 
 "$PY" - "$OUT" "$COMMIT" <<'PYEOF'
