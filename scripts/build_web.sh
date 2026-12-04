@@ -2,21 +2,25 @@
 # Assembles web/firmware/ and web/firmware/manifest.json for the static Web
 # Serial flasher (Xteink X3, X4, and X4 Pro).
 #
-# By default, preserves existing web/firmware/x4pro/* and X4 Pro WASM binaries
-# unless --update-x4pro is passed or those outputs are missing.
+# Updates X3, X4, and X4 Pro firmware and WASM emulator binaries by default
+# (pass --skip-x4pro to keep an existing web/firmware/x4pro snapshot).
 #
-# Usage: scripts/build_web.sh [--update-x4pro]
+# Usage: scripts/build_web.sh [--skip-x4pro] [--update-x4pro]
 set -eu
 
-UPDATE_X4PRO=0
+UPDATE_X4PRO=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --update-x4pro)
       UPDATE_X4PRO=1
       shift
       ;;
+    --skip-x4pro)
+      UPDATE_X4PRO=0
+      shift
+      ;;
     *)
-      echo "Unknown option: $1 (usage: scripts/build_web.sh [--update-x4pro])" >&2
+      echo "Unknown option: $1 (usage: scripts/build_web.sh [--skip-x4pro] [--update-x4pro])" >&2
       exit 1
       ;;
   esac

@@ -409,8 +409,9 @@
       </p>
       <ul>
         <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake. On X4 Pro, BLE stays powered down until at least one keyboard is paired to maximize battery life.</li>
-        <li><strong>On Xteink X3 &amp; X4</strong>: In Landscape, icon boxes (<code>▲</code>, <code>▼</code>, <code>✓</code>, <code>↩</code>) align along the right edge beside the front buttons, and both the front and side rocker keys rotate automatically with the screen orientation. Across <strong>Keyboard</strong>, <strong>Wi-Fi</strong>, and <strong>Sync / Save</strong>, the currently active item sits with a checkmark in the upper-right header alongside Switch, Pair / Find, and Forget rows separated by hairline rules.</li>
+        <li><strong>On Xteink X3 &amp; X4</strong>: In Landscape, icon boxes (<code>▲</code>, <code>▼</code>, <code>✓</code>, <code>↩</code>) align along the right edge beside the front buttons, and both the front and side rocker keys rotate automatically with the screen orientation.</li>
         <li><strong>On Xteink X4 Pro</strong>: Tap any row directly, tap the square <strong>&larr;</strong> Back button beside inner-menu titles, or tap <span style="white-space: nowrap;"><code>&lt;</code> / <code>&gt;</code></span> to turn list pages. When no Bluetooth keyboard is connected inside a note, a <strong>Keyboard not connected</strong> pill in the top bar opens pairing directly. Menus also work from a keyboard on all devices (Up/Down move, Enter/Right selects, Esc/Left goes back).</li>
+        <li><strong>Unified settings layout (X3, X4 &amp; X4 Pro)</strong>: Across <strong>Keyboard</strong>, <strong>Wi-Fi</strong>, and <strong>Sync / Save</strong> on all three devices, the currently active keyboard, network, or Google Drive status sits with a checkmark in the upper-right header alongside Switch, Pair / Find / Sync now (with <code>Last synced</code>), and Forget / Disconnect rows separated by hairline rules.</li>
       </ul>
 
       <div class="screens-pair">
@@ -419,8 +420,8 @@
           <span>X4 Pro Home: tap rows, Backlight, or Switch to CrossPoint</span>
         </div>
         <div class="screen-card">
-          <img src="{{IMG_KEYBOARD}}" alt="X4 Keyboard pairing menu in Landscape" />
-          <span>Keyboard menu: header checkmark, switch, pair, or forget (X4)</span>
+          <img src="{{IMG_KEYBOARD}}" alt="Keyboard pairing menu in Landscape" />
+          <span>Keyboard menu: header checkmark, switch, pair, or forget (X3, X4 &amp; X4 Pro)</span>
         </div>
       </div>
 
@@ -578,7 +579,7 @@
           to controller RAM, and drives short custom LUTs: <strong>X4 (SSD1677)</strong> runs 4 frames at 50 Hz (~86 ms warm, zero per-keystroke background blink), <strong>X3 (UC8253, 792&times;528)</strong> sends changed-row <code>PTL</code> strips + <code>DRF</code> at max PLL <code>0x0F</code> (14 frames, ~205 ms warm), and <strong>X4 Pro (UC8179)</strong> runs 12 short frames (~97 ms measured).
         </li>
         <li>
-          <strong>Anti-greying, idle deep sleep &amp; split refresh policy</strong>: On X3 &amp; X4, analog rails stay warm for <strong>1.5 s</strong> while typing or moving in menus. On X4 (SSD1677), <code>TypeHold</code> fires at 200 Hz (trailing 10 ms hold) every 8th quick update so sustained typing stays clean without keystroke blinking, <code>Settle</code> runs at 600 ms (40 ms), and <strong>Deep Sleep Mode 2 (<code>0x10 = 0x03</code>)</strong> engages after <strong>2.5 s</strong> idle so bright desk light never greys or speckles a static page (waking cleanly in ~296 ms quick / ~378 ms page, while <code>0xFC</code>/<code>0x3C</code> factory partials reload internal temperature, ~499 ms). On X3 (UC8253), <code>TypeHold</code> (5 frames) runs every 16th update, <code>Settle</code> runs at 600 ms, and <code>POF</code> + full-window reset drop the rails after 1.5 s (~127 ms PON). Paired-keyboard reconnect status stays on <code>Searching…</code> to eliminate spurious idle menu redraws; transitions &gt;8 KB use factory partial waveforms, and full clean refreshes run on Power, <code>Ctrl+L</code>, message/sleep screens, and every 250 quick updates.
+          <strong>Anti-greying, idle deep sleep &amp; split refresh policy</strong>: On X3, X4 &amp; X4 Pro, analog rails stay warm for <strong>1.5 s</strong> while typing or moving in menus. On X4 (SSD1677), <code>TypeHold</code> fires at 200 Hz (trailing 10 ms hold) every 8th quick update so sustained typing stays clean without keystroke blinking, <code>Settle</code> runs at 600 ms (40 ms), and <strong>Deep Sleep Mode 2 (<code>0x10 = 0x03</code>)</strong> engages after <strong>2.5 s</strong> idle so bright desk light never greys or speckles a static page (waking cleanly in ~296 ms quick / ~378 ms page, while <code>0xFC</code>/<code>0x3C</code> factory partials reload internal temperature, ~499 ms). On X3 (UC8253), <code>TypeHold</code> (5 frames) runs every 16th update, <code>Settle</code> runs at 600 ms, and <code>POF</code> + full-window reset drop the rails after 1.5 s (~127 ms PON). Paired-keyboard reconnect status stays on <code>Searching…</code> to eliminate spurious idle menu redraws; transitions &gt;8 KB use factory partial waveforms, and full clean refreshes run on Power, <code>Ctrl+L</code>, message/sleep screens, and every 250 quick updates.
         </li>
         <li>
           <strong>ISR <code>BUSY</code> wait, adaptive clock scaling &amp; radio trim</strong>: While waiting on refreshes or after 3 s of input inactivity, XType waits on a falling-edge GPIO interrupt (X4) or 1–2 ms poll (X3 / X4 Pro) and steps the CPU down to <strong>20 MHz</strong> (or <strong>80 MHz</strong> when BLE, frontlight PWM, or active USB CDC needs APB), trims BLE TX power to <code>0 dBm</code>, and gates the X3 SD rail on <code>GPIO13</code> alongside the <code>BQ27220</code> gauge.

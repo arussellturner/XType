@@ -2,22 +2,25 @@
 # Compiles the real XType firmware UI, editor, RTF codec, bitmap fonts, and QR
 # generator to WebAssembly for the interactive browser emulator (web/emu/).
 #
-# By default builds X4 (800x480) and X3 (792x528), preserving any existing
-# tested X4 Pro snapshot in web/emu/xtype_emu_x4pro.{js,wasm} unless
-# --update-x4pro is passed.
+# Builds X4/X4 Pro (800x480) and X3 (792x528) and updates xtype_emu_x4pro.{js,wasm}
+# by default (pass --skip-x4pro to preserve an existing X4 Pro snapshot).
 #
-# Usage: scripts/build_emu.sh [--update-x4pro]
+# Usage: scripts/build_emu.sh [--skip-x4pro] [--update-x4pro]
 set -euo pipefail
 
-UPDATE_X4PRO=0
+UPDATE_X4PRO=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --update-x4pro)
       UPDATE_X4PRO=1
       shift
       ;;
+    --skip-x4pro)
+      UPDATE_X4PRO=0
+      shift
+      ;;
     *)
-      echo "Unknown option: $1 (usage: scripts/build_emu.sh [--update-x4pro])" >&2
+      echo "Unknown option: $1 (usage: scripts/build_emu.sh [--skip-x4pro] [--update-x4pro])" >&2
       exit 1
       ;;
   esac
