@@ -73,11 +73,12 @@
         </div>
 
         <div class="banner hidden" id="x3-notice">
-          <strong>Xteink X3 side-by-side install &amp; backup tip:</strong>
-          On stock two-slot Xteink X3 units, <strong>Side-by-Side with Stock X3</strong> installs XType into
-          <code>ota_1</code> (<code>0x780000</code>) and updates <code>otadata</code> cleanly, leaving your stock
-          firmware untouched in <code>ota_0</code> (<code>0x10000</code>). You can also expand <strong>More tools</strong>
-          below to save a <strong>Backup full flash (16 MB)</strong> first.
+          <strong>Xteink X3 dual boot &amp; first-time backup tip:</strong>
+          Before flashing an X3 for the first time, expand <strong>More tools</strong> below and run
+          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware.
+          <strong>Dual Boot: XType + CrossPoint</strong> installs XType (<code>ota_0</code>) alongside patched
+          CrossPoint Reader (<code>ota_1</code>) with two-way switching from each app's main menu, while keeping
+          SD card files, Wi-Fi networks, Bluetooth pairings, and NVS intact.
         </div>
 
         <div class="banner hidden" id="x4pro-notice">
@@ -213,7 +214,7 @@
             <div class="tool-item">
               <div class="tool-text">
                 <strong>Backup full flash (16 MB)</strong>
-                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before flashing an X4 Pro for the first time.</span>
+                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before flashing an X3 or X4 Pro for the first time.</span>
               </div>
               <button type="button" class="btn" id="btn-backup" disabled>Download 16 MB Backup</button>
             </div>

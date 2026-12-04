@@ -162,7 +162,7 @@ export function classifyLayout(parsed) {
   ) {
     return {
       id: "stock_x3",
-      label: "Stock Xteink X3 two-slot layout (stock in ota_0, XType in ota_1)",
+      label: "Stock Xteink X3 layout (0x770000 slots)",
       nvsSize,
       nvsPreserved5Pages,
       canUpdateXtypeOnly: true,
@@ -190,7 +190,7 @@ export function dualBootBlankSegment(parsed) {
     return {
       address: 0xe000,
       size: 0x2000,
-      note: "Blanking otadata (0xE000-0xFFFF) so the X4 starts XType; 20 KB settings storage (0x9000-0xDFFF) kept whole.",
+      note: "Blanking otadata (0xE000-0xFFFF) so the device starts XType; 20 KB settings storage (0x9000-0xDFFF) kept whole.",
     };
   }
   return {

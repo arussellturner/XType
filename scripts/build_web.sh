@@ -107,7 +107,7 @@ def check_app(rel_path, max_bytes=0x640000):
         sys.exit(f"App image exceeds 0x{max_bytes:x} slot: {full} ({len(data)} bytes)")
 
 for app, limit in (
-    ("x3/XType.bin", 0x770000),
+    ("x3/XType.bin", 0x640000),
     ("x4/XType.bin", 0x640000),
     ("x4/CrossPoint-XType.bin", 0x640000),
     ("x4pro/XType-x4pro.bin", 0x640000),
@@ -127,7 +127,9 @@ manifest = {
             "files": {
                 "bootloader": entry("x3/bootloader.bin"),
                 "partitions_standalone": entry("partitions_standalone.bin"),
+                "partitions_dual": entry("partitions_dual.bin"),
                 "xtype": entry("x3/XType.bin"),
+                "crosspoint": entry("x4/CrossPoint-XType.bin"),
             },
         },
         "x4": {

@@ -315,8 +315,8 @@
       <h1>XType</h1>
       <p class="lead">
         Distraction-free writing firmware for the Xteink X3, X4, and X4 Pro — defaulting to Landscape
-        for comfortable wide-line typing, fast custom e-paper refreshes, and seamless multi-slot
-        booting alongside stock X3 firmware or CrossPoint Reader.
+        for comfortable wide-line typing, fast custom e-paper refreshes, and seamless dual-booting
+        alongside CrossPoint Reader.
       </p>
 
       <div class="cover-grid">
@@ -326,7 +326,7 @@
         </div>
         <div class="cover-box">
           <div class="k">Multi-Slot Boot</div>
-          <div class="v">XType &harr; CrossPoint / Stock X3<br />Web Flasher &amp; WASM Emulator</div>
+          <div class="v">XType &harr; CrossPoint Dual Boot<br />Web Flasher &amp; WASM Emulator</div>
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
@@ -362,7 +362,7 @@
             <ul>
               <li>16 MB two-slot flash layout</li>
               <li>Switching back and forth on-device</li>
-              <li>X3 stock slot &amp; CrossPoint dual boot</li>
+              <li>X3, X4 &amp; X4 Pro dual-boot support</li>
               <li>Shared NVS, UI themes &amp; updates</li>
               <li>USB recovery back to XType</li>
             </ul>
@@ -399,7 +399,7 @@
       <ol>
         <li>Open the XType Web Flasher (<code>https://xtype.aboutrussell.com/</code>) in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or <strong>Opera</strong>. You can also switch to the <strong>Try emulator</strong> tab (<code>#emulator</code>) to test the real X3, X4, and X4 Pro firmware compiled to WebAssembly right in your browser.</li>
         <li>Select your device: <strong>Xteink X3</strong> (ESP32-C3, 792&times;528), <strong>Xteink X4</strong> (ESP32-C3, 800&times;480), or <strong>Xteink X4 Pro</strong> (ESP32-S3 — expand <em>More tools</em> and run <strong>Download 16 MB Backup</strong> before your first flash; recommended on X3 too).</li>
-        <li>Pick either <strong>Side-by-Side with Stock X3</strong> / <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
+        <li>Pick either <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
         <li>Connect the device over USB-C, wake it (hold power ~1 s if asleep), click <strong>Connect via USB</strong>, verify the detected chip &amp; layout, and click <strong>Flash</strong>. Wait for all regions to verify MD5 checksums and restart.</li>
       </ol>
 
@@ -719,12 +719,13 @@
       </div>
 
       <div class="callout">
-        <strong>Xteink X3 Two-Slot Layout (<code>ota_0</code> Stock + <code>ota_1</code> XType)</strong><br />
-        Stock Xteink X3 devices already use two 7.44 MB OTA slots (<code>ota_0</code> at <code>0x10000</code>,
-        <code>ota_1</code> at <code>0x780000</code>) and <code>otadata</code> at <code>0xE000</code>. Both the Web
-        Flasher (<strong>Side-by-Side with Stock X3</strong>) and <code>scripts/flash_app.sh --bin dist/XType-x3.bin
-        --start-xtype</code> install XType into <code>ota_1</code> and write a CRC-checked <code>otadata</code> entry so
-        your stock X3 firmware stays completely intact in <code>ota_0</code>.
+        <strong>Xteink X3, X4 &amp; X4 Pro Unified Dual Boot</strong><br />
+        All three devices use the same two-way <strong>Dual Boot: XType + CrossPoint</strong> flow (shared
+        <code>partitions_dual.csv</code> on X3 and X4; <code>0x640000</code> slots on X4 Pro). Expand
+        <em>More tools &rarr; Download 16 MB Backup</em> before flashing an X3 or X4 Pro for the first time so you
+        can restore stock firmware anytime. Legacy two-slot stock X3 installs (<code>ota_1</code> at
+        <code>0x780000</code>) also remain supported by <strong>Update XType Only</strong> and
+        <strong>Force boot to XType</strong>.
       </div>
 
       <h3>3. Updating or Recovering Over USB</h3>
@@ -732,12 +733,13 @@
         <li>
           <strong>Force boot back to XType</strong>: Connect your X3, X4, or X4 Pro in the Web Flasher, open
           <em>More tools</em>, and click <strong>Force boot to XType</strong> — or run
-          <code>scripts/flash_app.sh --start-xtype</code> (pass <code>--bin dist/XType-x3.bin</code> on X3). This selects
-          XType's slot cleanly without touching your notes, stock/CrossPoint firmware, or saved NVS settings.
+          <code>scripts/flash_app.sh --start-xtype</code> (pass <code>--bin dist/XType-x3.bin</code> on X3). This
+          selects XType's slot cleanly without touching your notes, CrossPoint/stock firmware, or saved NVS settings.
         </li>
         <li>
           <strong>Fast XType-only updates</strong>: Choose <strong>Update XType only</strong> in the Web Flasher (or
-          <code>scripts/flash_app.sh</code>) to update XType's active slot in place without rewriting other partitions.
+          <code>scripts/flash_app.sh</code>), or flash Dual Boot from the command line with
+          <code>scripts/flash_dual.sh [--x3] --replace-firmware dist/CrossPoint-XType.bin</code>.
         </li>
       </ul>
     </section>

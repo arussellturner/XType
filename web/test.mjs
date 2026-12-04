@@ -239,6 +239,26 @@ test("validateAppImage & buildFlashPlan enforce safety rules", () => {
     ]
   );
 
+  const stockX3Parsed = parsePartitionTable(
+    makeTable([
+      { label: "nvs", type: 1, subtype: 0x02, offset: 0x9000, size: 0x5000 },
+      { label: "otadata", type: 1, subtype: 0x00, offset: 0xe000, size: 0x2000 },
+      { label: "app0", type: 0, subtype: 0x10, offset: 0x10000, size: 0x770000 },
+      { label: "app1", type: 0, subtype: 0x11, offset: 0x780000, size: 0x770000 },
+    ])
+  );
+  const dualFromStockX3 = buildFlashPlan("dual", stockX3Parsed, images);
+  assert.deepEqual(
+    dualFromStockX3.map((s) => [s.address, s.data.length]),
+    [
+      [0x0, images.bootloader.length],
+      [0x8000, images.partitionsDual.length],
+      [0xe000, 0x2000],
+      [0x10000, images.xtype.length],
+      [0x650000, images.crosspoint.length],
+    ]
+  );
+
   const dualFromDual = buildFlashPlan("dual", dualParsed, images);
   assert.equal(dualFromDual[2].address, 0xe000);
   assert.equal(dualFromDual[2].data.length, 0x2000);
@@ -261,7 +281,9 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
   for (const devId of ["x3", "x4", "x4pro"]) {
     const dev = manifest.devices[devId];
     assert.ok(dev, `missing device ${devId}`);
-    const slotLimit = devId === "x3" ? X3_STOCK_SLOT_BYTES : APP_SLOT_BYTES;
+    for (const reqKey of ["bootloader", "partitions_standalone", "partitions_dual", "xtype", "crosspoint"]) {
+      assert.ok(dev.files[reqKey], `${devId} missing ${reqKey}`);
+    }
     for (const [key, info] of Object.entries(dev.files)) {
       const full = path.join(__dirname, info.path);
       const data = new Uint8Array(fs.readFileSync(full));
@@ -269,7 +291,7 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
       const sha = crypto.createHash("sha256").update(data).digest("hex");
       assert.equal(sha, info.sha256, `${devId}.${key} sha256 mismatch`);
       if (key === "bootloader") validateBootloaderImage(data);
-      if (key === "xtype" || key === "crosspoint") validateAppImage(data, slotLimit, `${devId}.${key}`);
+      if (key === "xtype" || key === "crosspoint") validateAppImage(data, APP_SLOT_BYTES, `${devId}.${key}`);
     }
   }
 });

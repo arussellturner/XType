@@ -8,7 +8,7 @@ import {
 } from "./partitions.js";
 
 const DEVICES = {
-  x3: { id: "x3", label: "Xteink X3", chip: "ESP32-C3", hasCrosspointDual: false },
+  x3: { id: "x3", label: "Xteink X3", chip: "ESP32-C3", hasCrosspointDual: true },
   x4: { id: "x4", label: "Xteink X4", chip: "ESP32-C3", hasCrosspointDual: true },
   x4pro: { id: "x4pro", label: "Xteink X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
 };
@@ -94,14 +94,6 @@ function setProgress(active, label = "", pct = 0, detail = "") {
   $("progress-detail").textContent = detail;
 }
 
-function syncModeForDevice() {
-  if (state.device === "x3" && state.mode === "dual") {
-    state.mode = "x3_stock_dual";
-  } else if (state.device !== "x3" && state.mode === "x3_stock_dual") {
-    state.mode = "dual";
-  }
-}
-
 function updateSizes() {
   const devManifest = state.manifest?.devices?.[state.device];
   if (!devManifest?.files) {
@@ -113,11 +105,6 @@ function updateSizes() {
   const xtypeSize = state.localXtype ? state.localXtype.bytes.length : f.xtype.size;
   const standaloneTotal = f.bootloader.size + f.partitions_standalone.size + xtypeSize;
   $("standalone-size").textContent = `${DEVICES[state.device].label} download: ${formatMB(standaloneTotal)}`;
-
-  if (state.device === "x3") {
-    $("dual-size").textContent = `${DEVICES.x3.label} download: ${formatMB(xtypeSize)} (stock firmware untouched)`;
-    return;
-  }
 
   const cpSize = state.localCrosspoint ? state.localCrosspoint.bytes.length : f.crosspoint.size;
   const dualTotal = f.bootloader.size + f.partitions_dual.size + xtypeSize + cpSize;
@@ -148,10 +135,10 @@ function safetyAssessment() {
     };
   }
   const layoutId = state.layout?.id;
-  if (state.device === "x3" && (layoutId === "dual" || layoutId === "launcher")) {
+  if (state.device === "x3" && layoutId === "launcher") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches Xteink X4, but Xteink X3 is selected above.",
+      text: "Device mismatch: partition table matches Xteink X4 (Launcher-X4), but Xteink X3 is selected above.",
     };
   }
   if (state.device === "x4" && layoutId === "stock_x3") {
@@ -160,13 +147,7 @@ function safetyAssessment() {
       text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 is selected above.",
     };
   }
-  if (state.device === "x3" && state.mode === "x3_stock_dual" && layoutId !== "stock_x3") {
-    return {
-      ok: false,
-      text: "Side-by-Side requires the stock X3 two-slot layout — choose XType Only above, or check your device.",
-    };
-  }
-  if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "dual" && layoutId !== "launcher") {
+  if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "launcher") {
     return {
       ok: true,
       text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 vs X4 tab above)`,
@@ -187,25 +168,8 @@ function updateUI() {
   $("x3-notice").classList.toggle("hidden", !isX3);
   $("x4pro-notice").classList.toggle("hidden", !isPro);
 
-  const dualCard = $("mode-dual");
-  dualCard.dataset.mode = isX3 ? "x3_stock_dual" : "dual";
-  $("mode-dual-title").textContent = isX3 ? "Side-by-Side with Stock X3" : "Dual Boot: XType + CrossPoint";
-  $("mode-dual-badge").textContent = "Recommended";
-  $("mode-dual-desc").textContent = isX3
-    ? "Writes XType into the second stock slot (ota_1 at 0x780000) and switches otadata to boot XType, leaving the stock X3 firmware untouched in ota_0."
-    : "Installs XType and patched CrossPoint Reader side by side. Switch between them from each app's main menu; whichever was selected last boots across sleep and power-off.";
-  $("mode-dual-notes").innerHTML = isX3
-    ? "<li>Stock X3 firmware in <code>ota_0</code> (<code>0x10000</code>) is left completely intact as a fallback.</li>" +
-      "<li>SD card files, Wi-Fi networks, Bluetooth pairings, and NVS are kept.</li>" +
-      "<li>Requires a stock X3 two-slot partition table (<code>0x10000</code> / <code>0x780000</code>).</li>"
-    : "<li>SD card files, XType settings, Wi-Fi, Bluetooth pairing, and NVS are kept.</li>" +
-      "<li>CrossPoint in-app OTA/SD updates are disabled so they cannot overwrite XType.</li>" +
-      "<li><strong>Switch to XType</strong> works in all CrossPoint UI themes (list home menus, Cover Grid's <code>XT</code> tab, and Settings).</li>";
-
-  $("mode-dual").classList.toggle("selected", state.mode === "dual" || state.mode === "x3_stock_dual");
+  $("mode-dual").classList.toggle("selected", state.mode === "dual");
   $("mode-standalone").classList.toggle("selected", state.mode === "standalone");
-
-  $("picker-crosspoint").classList.toggle("hidden", isX3);
 
   for (const el of document.querySelectorAll(".device-tab, .mode-card")) {
     el.disabled = state.busy;
@@ -215,11 +179,9 @@ function updateUI() {
 
   const devLabel = DEVICES[state.device].label;
   $("btn-flash").textContent =
-    state.mode === "x3_stock_dual"
-      ? `Flash ${devLabel}: Side-by-Side (Stock + XType)`
-      : state.mode === "dual"
-        ? `Flash ${devLabel}: Dual Boot (XType + CrossPoint)`
-        : `Flash ${devLabel}: XType Only`;
+    state.mode === "dual"
+      ? `Flash ${devLabel}: Dual Boot (XType + CrossPoint)`
+      : `Flash ${devLabel}: XType Only`;
 
   const connected = Boolean(state.esploader);
   const serialSupported = "serial" in navigator;
@@ -423,7 +385,7 @@ async function connectDevice(useFilters) {
       if (layout.id === "stock_x3") {
         state.connectedDeviceId = "x3";
         state.device = "x3";
-      } else if (layout.id === "dual" || layout.id === "launcher") {
+      } else if (layout.id === "launcher") {
         state.connectedDeviceId = "x4";
         state.device = "x4";
       } else {
@@ -436,7 +398,6 @@ async function connectDevice(useFilters) {
     } else {
       state.connectedDeviceId = null;
     }
-    syncModeForDevice();
 
     logLine(`[info] Detected ${chipDesc} (${chipName}), flash=${flashSize}, layout=${layout.id}`);
     setProgress(false);
@@ -505,12 +466,7 @@ async function runFlashMode(mode) {
     await disconnectDevice();
     setProgress(false);
 
-    if (mode === "x3_stock_dual") {
-      setBanner(
-        "status-ok",
-        "Done! XType is installed in ota_1 alongside your stock Xteink X3 firmware in ota_0 and is restarting into XType."
-      );
-    } else if (mode === "dual") {
+    if (mode === "dual") {
       setBanner(
         "status-ok",
         `Done! Dual Boot (XType + CrossPoint) is flashed to your ${DEVICES[state.device].label} and restarting into XType. Use "Switch to CrossPoint" in XType's menu, and "Switch to XType" on CrossPoint's home screen.`
@@ -612,26 +568,23 @@ function initEvents() {
     if (state.busy) return;
     state.device = "x3";
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x3";
-    syncModeForDevice();
     updateUI();
   });
   $("tab-x4").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4";
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x4";
-    syncModeForDevice();
     updateUI();
   });
   $("tab-x4pro").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4pro";
-    syncModeForDevice();
     updateUI();
   });
 
   $("mode-dual").addEventListener("click", () => {
     if (state.busy) return;
-    state.mode = state.device === "x3" ? "x3_stock_dual" : "dual";
+    state.mode = "dual";
     updateUI();
   });
   $("mode-standalone").addEventListener("click", () => {

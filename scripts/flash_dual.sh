@@ -14,19 +14,27 @@
 # 0x9000 (XType's and CrossPoint's layouts): keyboard pairing, Wi-Fi passwords,
 # Google sign-in, CrossPoint's own settings.
 #
-# Usage: scripts/flash_dual.sh --replace-firmware <crosspoint-firmware.bin> [serial-port]
+# Usage: scripts/flash_dual.sh [--x3] --replace-firmware <crosspoint-firmware.bin> [serial-port]
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$ROOT/.tools/venv/bin/python"
 BIN="$ROOT/dist/XType.bin"
 BOOT="$ROOT/.pio/build/x4/bootloader.bin"
+DEVICE_NAME="X4"
 CSV="$ROOT/partitions_dual.csv"
 GEN="$HOME/.platformio/packages/framework-arduinoespressif32/tools/gen_esp32part.py"
 
+if [ "${1:-}" = "--x3" ]; then
+  BIN="$ROOT/dist/XType-x3.bin"
+  BOOT="$ROOT/.pio/build/x3/bootloader.bin"
+  DEVICE_NAME="X3"
+  shift
+fi
+
 if [ "${1:-}" != "--replace-firmware" ] || [ -z "${2:-}" ]; then
-  echo "This replaces the firmware on the X4 with XType and CrossPoint side by side." >&2
+  echo "This replaces the firmware on the $DEVICE_NAME with XType and CrossPoint side by side." >&2
   echo "If that is what you want:" >&2
-  echo "  scripts/flash_dual.sh --replace-firmware <crosspoint-firmware.bin> [serial-port]" >&2
+  echo "  scripts/flash_dual.sh [--x3] --replace-firmware <crosspoint-firmware.bin> [serial-port]" >&2
   echo "Build the CrossPoint image with crosspoint/build.sh first." >&2
   exit 1
 fi
@@ -107,4 +115,4 @@ $ESPTOOL --chip esp32c3 --port "$PORT" --after no-reset erase-region $ERASE
 # shellcheck disable=SC2086
 $ESPTOOL --chip esp32c3 --port "$PORT" --baud 921600 write-flash \
   0x0 "$BOOT" 0x8000 "$TABLE" 0x10000 "$BIN" 0x650000 "$OTHER"
-echo "Done. The X4 restarts into XType; its menu now ends with \"Switch to CrossPoint\"."
+echo "Done. The $DEVICE_NAME restarts into XType; its menu now ends with \"Switch to CrossPoint\"."

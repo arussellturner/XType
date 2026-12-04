@@ -3,7 +3,7 @@
 A bare-bones, distraction-free writing firmware for the **Xteink X3**
 (ESP32-C3, 792×528), **Xteink X4** (ESP32-C3, 800×480), and **Xteink X4 Pro**
 (ESP32-S3, 800×480), all verified on physical hardware. Install it in your
-browser over USB alongside stock X3 firmware or
+browser over USB alongside
 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), as
 the sole firmware, or launch it on the X4 through
 [Launcher-X4](https://github.com/juicecultus/Launcher-X4).
@@ -39,9 +39,10 @@ remaining untested edge cases).
 **Xteink X3 (ESP32-C3, 792×528)** images (`dist/XType-x3.bin`, about 2.8 MB)
 are verified on physical X3 (`UC8253`) hardware: BQ27220 fuel gauge, GPIO13
 SD rail gating, `PTL` partial-strip typing at max PLL (`0x0F`, ~205 ms),
-clean-refresh rail reset (`~2.1 s`), BLE keyboard typing, and side-by-side
-installation in `ota_1` (`0x780000`) while keeping stock X3 firmware intact in
-`ota_0`.
+clean-refresh rail reset (`~2.1 s`), BLE keyboard typing, and full two-way
+**Dual Boot (`XType + CrossPoint`)** using `partitions_dual.csv` (`XType-x3.bin`
+in `ota_0`, `CrossPoint-XType.bin` in `ota_1`), switching cleanly from XType into
+CrossPoint and back while keeping NVS Wi-Fi and BLE pairings intact.
 
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
@@ -61,33 +62,31 @@ Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 1. Choose **Xteink X3**, **Xteink X4**, or **Xteink X4 Pro**. *(Before flashing
    an X4 Pro — or X3 — for the first time, expand **More tools** and download
    a **16 MB flash backup** first.)*
-2. Choose **Side-by-Side with Stock X3** / **Dual Boot: XType + CrossPoint**, or
-   **XType Only**.
+2. Choose **Dual Boot: XType + CrossPoint** (recommended) or **XType Only**.
 3. Plug your device in via USB-C (hold power ~1 s if asleep), click **Connect via
    USB**, verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout, and
    click **Flash**.
 
 All firmware binaries are verified with SHA-256 before flashing and checked by
 on-chip MD5 after writing; existing SD card files and NVS settings (Wi-Fi,
-keyboard pairing, Google sign-in, stock X3 firmware in `ota_0`, and X4 Pro panel
-calibration) are preserved.
+keyboard pairing, Google sign-in, and X4 Pro panel calibration) are preserved.
 
 ### From the command line (X3 & X4)
 
 Build `dist/XType.bin` (X4) or `dist/XType-x3.bin` (X3) first (see
-[Building](#building); binaries are not kept on `main`). On a stock two-slot X3,
-run `scripts/flash_app.sh --bin dist/XType-x3.bin --start-xtype` to install into
-`ota_1` while keeping stock X3 firmware untouched in `ota_0`. On X4, choose one
-of three ways:
+[Building](#building); binaries are not kept on `main`). Then choose one of the
+following (on X3 you can also update a legacy stock two-slot `ota_1` install via
+`scripts/flash_app.sh --bin dist/XType-x3.bin --start-xtype`):
 
 ### Side by side with CrossPoint
 
 ```sh
 crosspoint/build.sh
-scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
+scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin          # X4
+scripts/flash_dual.sh --x3 --replace-firmware dist/CrossPoint-XType.bin     # X3
 ```
 
-with the X4 awake and connected over USB. This puts XType and a patched build
+with the X3 or X4 awake and connected over USB. This puts XType and a patched build
 of CrossPoint Reader (`crosspoint/switch-to-xtype.patch`) in separate app
 slots (`partitions_dual.csv`):
 
@@ -102,7 +101,7 @@ slots (`partitions_dual.csv`):
 - Both firmwares share the chip's `nvs` storage (including Bluetooth bond
   records, so a CrossPoint BLE page-turner and XType's keyboard share the
   paired-device list).
-- To force the X4 back into XType over USB at any time, run
+- To force the X3 or X4 back into XType over USB at any time, run
   `scripts/flash_app.sh --start-xtype` (blanks `otadata` at `0xE000`).
 
 The SD card is not touched, and existing XType or CrossPoint settings in `nvs`
@@ -455,12 +454,10 @@ node --test web/test.mjs                      # Web Flasher unit & manifest chec
 tests/host/run.sh                             # host tests (AddressSanitizer + UBSan)
 tests/host/render.sh out/                     # renders sample screens to PNG
 .tools/venv/bin/python tools/fontgen.py       # regenerates the bitmap fonts
-scripts/flash_app.sh [--start-xtype]          # write dist/XType.bin over USB to an X4 running XType
-scripts/flash_app.sh --bin dist/XType-x3.bin --start-xtype
-                                              # install X3 in ota_1 beside stock firmware in ota_0
+scripts/flash_app.sh [--start-xtype]          # write dist/XType.bin over USB to X4 (or --bin dist/XType-x3.bin on X3)
 scripts/flash_standalone.sh                   # make XType the only X4 firmware (replaces Launcher)
-scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
-                                              # install XType and CrossPoint side by side on X4
+scripts/flash_dual.sh [--x3] --replace-firmware dist/CrossPoint-XType.bin
+                                              # install XType and CrossPoint side by side on X4 or X3
 .tools/venv/bin/python tools/x4.py            # USB console: logs, screen dumps, test keys
 ```
 
