@@ -103,20 +103,21 @@ bool renameNote(const std::string& from, const std::string& to);
 bool setGoogleClient(const std::string& id, const std::string& secret);
 
 // --- Settings (SD card) --------------------------------------------------------
-// Frames of the quick typing waveform's main phase (20 ms each): what the
-// original X4 has always used, and the shorter one chosen for the X4 Pro.
+// Frames of the quick typing waveform (20 ms each at 50 Hz on X4).
 inline constexpr int kTypingFramesX4 = 4;
 // The X4 Pro's panel is run at four times its usual frame rate during quick
 // updates, so these are 5 ms frames: 12 of them drive the ink for as long as 3
 // ordinary ones did, in a little over half the total time.
 inline constexpr int kTypingFramesPro = 12;
+inline constexpr int kTypingFramesX3Uc8253 = 14;
+inline constexpr int kTypingFramesX3Uc8279 = 12;
 
 inline constexpr size_t kMaxRecent = 5;
 
 struct Settings {
   int fontSize = 2;  // 0 = XS .. 4 = XL
   int fontFamily = 0;  // index into xcore's font families (0 = serif)
-  xcore::Orientation orientation = xcore::Orientation::Portrait;
+  xcore::Orientation orientation = xcore::Orientation::Landscape;
   std::string lastNote;
   uint32_t cursor = 0;
   // Names of recently opened notes, most recent first (at most kMaxRecent).

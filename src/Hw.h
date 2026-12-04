@@ -35,6 +35,7 @@ void show(Refresh mode = Refresh::Fast);
 // drives only the pixels that changed, for that many 20 ms frames: much quicker,
 // with lighter blacks and more ghosting until the next clean-up refresh.
 void setFastFrames(int frames);
+int defaultFastFrames();
 // X4 Pro: the UC8179's frame-rate setting (register 0x30, 0..15) during quick
 // updates; negative leaves the controller's own (50 Hz).
 void setUcFrameRate(int pll);
@@ -44,9 +45,14 @@ int fastFrames();
 // leave the controller's own).
 void printPanelRegisters();
 void setVcom(int value);
+void printButtons();
+void setButtonLog(bool enabled);
 // Call often while waiting for input: runs the settle pass after a pause in
 // quick updates, and powers the panel's rails down after a longer one.
 void idle();
+// Settles any pending quick update and powers the panel's rails down before
+// long blocking work (Wi-Fi/BLE/TLS) where idle() will not run.
+void parkPanel();
 
 // Polls the device buttons; returns true and fills `ev` for one press edge.
 bool pollButton(xcore::KeyEvent& ev);

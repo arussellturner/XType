@@ -2,13 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>XType — Architecture, User Guide &amp; CrossPoint Dual-Boot</title>
+    <title>XType — User Guide, Architecture &amp; CrossPoint Dual-Boot</title>
     <style>
       @page {
         size: letter;
-        margin: 0.72in 0.72in 0.78in;
+        margin: 0.62in 0.72in 0.72in;
         @bottom-left {
-          content: "XType — Xteink X4 & X4 Pro Writing Firmware";
+          content: "XType — Xteink X3, X4 & X4 Pro Writing Firmware";
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
           font-size: 8.5pt;
           color: #66645d;
@@ -42,59 +42,59 @@
         margin: 0;
         color: var(--ink);
         font-family: var(--sans);
-        font-size: 10pt;
-        line-height: 1.5;
+        font-size: 9.8pt;
+        line-height: 1.45;
       }
 
       .cover {
-        padding: 0.15in 0 0.18in;
+        padding: 0 0 0.1in;
         border-bottom: 2.5px solid var(--ink);
-        margin-bottom: 14px;
+        margin-bottom: 8px;
       }
 
       .cover-badge {
         display: inline-block;
         font-family: var(--mono);
-        font-size: 8pt;
+        font-size: 7.8pt;
         text-transform: uppercase;
         letter-spacing: 0.1em;
-        padding: 3px 9px;
+        padding: 2.5px 8px;
         border: 1.2px solid var(--ink);
-        margin-bottom: 10px;
+        margin-bottom: 6px;
       }
 
       .cover h1 {
-        margin: 0 0 6px;
+        margin: 0 0 4px;
         font-family: var(--serif);
-        font-size: 28pt;
-        line-height: 1.08;
+        font-size: 25pt;
+        line-height: 1.05;
         letter-spacing: -0.02em;
       }
 
       .cover .lead {
-        margin: 0 0 12px;
-        font-size: 11pt;
+        margin: 0 0 8px;
+        font-size: 10pt;
         color: var(--muted);
-        max-width: 6.3in;
+        max-width: 6.4in;
       }
 
       .cover-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 10px;
-        margin-top: 10px;
+        gap: 8px;
+        margin-top: 6px;
       }
 
       .cover-box {
         border: 1px solid var(--rule);
         border-left: 3.5px solid var(--ink);
-        padding: 8px 10px;
+        padding: 6px 8px;
         background: var(--paper);
       }
 
       .cover-box .k {
         font-family: var(--mono);
-        font-size: 7.5pt;
+        font-size: 7.2pt;
         text-transform: uppercase;
         letter-spacing: 0.08em;
         color: var(--muted);
@@ -102,22 +102,22 @@
 
       .cover-box .v {
         margin-top: 2px;
-        font-size: 9pt;
+        font-size: 8.6pt;
         font-weight: 600;
       }
 
       .toc {
-        margin-top: 12px;
-        padding: 11px 14px;
+        margin-top: 8px;
+        padding: 8px 11px;
         border: 1px solid var(--rule);
         background: #ffffff;
         break-inside: avoid;
       }
 
       .toc h2 {
-        margin: 0 0 8px;
+        margin: 0 0 5px;
         font-family: var(--mono);
-        font-size: 8.5pt;
+        font-size: 7.8pt;
         text-transform: uppercase;
         letter-spacing: 0.08em;
         color: var(--muted);
@@ -126,15 +126,15 @@
       .toc-cols {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
-        font-size: 9.2pt;
+        gap: 10px;
+        font-size: 8.7pt;
       }
 
       .toc strong {
         display: block;
         font-family: var(--serif);
-        font-size: 10pt;
-        margin-bottom: 4px;
+        font-size: 9.5pt;
+        margin-bottom: 2px;
       }
 
       .toc ul {
@@ -143,7 +143,7 @@
         color: var(--muted);
       }
 
-      .toc li + li { margin-top: 2px; }
+      .toc li + li { margin-top: 1.5px; }
 
       .part-break {
         page-break-before: always;
@@ -160,33 +160,33 @@
       }
 
       h2.part-title {
-        margin: 0 0 14px;
-        padding-bottom: 8px;
+        margin: 0 0 10px;
+        padding-bottom: 6px;
         border-bottom: 2px solid var(--ink);
         font-family: var(--serif);
-        font-size: 20pt;
+        font-size: 19pt;
         line-height: 1.15;
       }
 
       h3 {
-        margin: 16px 0 6px;
+        margin: 11px 0 5px;
         font-family: var(--serif);
-        font-size: 12.5pt;
+        font-size: 11.8pt;
         line-height: 1.25;
         break-after: avoid;
       }
 
       p {
-        margin: 0 0 9px;
+        margin: 0 0 7px;
       }
 
       ul, ol {
-        margin: 0 0 10px;
+        margin: 0 0 8px;
         padding-left: 20px;
       }
 
       li + li {
-        margin-top: 3px;
+        margin-top: 2.5px;
       }
 
       code {
@@ -197,18 +197,22 @@
         border-radius: 2px;
       }
 
+      td code {
+        white-space: nowrap;
+      }
+
       table {
         width: 100%;
         border-collapse: collapse;
         margin: 10px 0 14px;
-        font-size: 9.2pt;
+        font-size: 9pt;
         break-inside: avoid;
       }
 
       th, td {
         text-align: left;
         vertical-align: top;
-        padding: 6px 8px;
+        padding: 5.5px 8px;
         border-bottom: 1px solid var(--rule);
       }
 
@@ -222,12 +226,12 @@
       }
 
       .callout {
-        margin: 11px 0 13px;
-        padding: 10px 13px;
+        margin: 8px 0 10px;
+        padding: 8px 11px;
         border: 1px solid var(--rule);
         border-left: 4px solid var(--ink);
         background: var(--paper);
-        font-size: 9.3pt;
+        font-size: 9pt;
         break-inside: avoid;
       }
 
@@ -242,8 +246,8 @@
       }
 
       .diagram-box {
-        margin: 12px 0 14px;
-        padding: 12px;
+        margin: 8px 0 10px;
+        padding: 9px 10px;
         border: 1px solid var(--rule);
         background: #ffffff;
         break-inside: avoid;
@@ -258,15 +262,25 @@
 
       .screens-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+        max-width: 5.8in;
+        margin: 10px auto 0;
+        break-inside: avoid;
+      }
+
+      .screens-pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
         gap: 10px;
-        margin: 12px 0 14px;
+        max-width: 6.1in;
+        margin: 7px auto 11px;
         break-inside: avoid;
       }
 
       .screen-card {
         border: 1px solid var(--rule);
-        padding: 6px;
+        padding: 5px;
         background: #ffffff;
         text-align: center;
       }
@@ -280,9 +294,9 @@
 
       .screen-card span {
         display: block;
-        margin-top: 5px;
+        margin-top: 4px;
         font-family: var(--mono);
-        font-size: 7.5pt;
+        font-size: 7.4pt;
         color: var(--muted);
       }
 
@@ -297,25 +311,26 @@
   <body>
     <!-- ================================================================ COVER -->
     <section class="cover">
-      <div class="cover-badge">Engineering &amp; User Manual</div>
+      <div class="cover-badge">User &amp; Engineering Manual</div>
       <h1>XType</h1>
       <p class="lead">
-        Distraction-free writing firmware for the Xteink X4 and X4 Pro, built from scratch for fast
-        e-paper typing, USB browser flashing, and seamless dual-booting alongside CrossPoint Reader.
+        Distraction-free writing firmware for the Xteink X3, X4, and X4 Pro — defaulting to Landscape
+        for comfortable wide-line typing, fast custom e-paper refreshes, and seamless multi-slot
+        booting alongside stock X3 firmware or CrossPoint Reader.
       </p>
 
       <div class="cover-grid">
         <div class="cover-box">
           <div class="k">Hardware Targets</div>
-          <div class="v">Xteink X4 (ESP32-C3, verified)<br />Xteink X4 Pro (ESP32-S3, verified)</div>
+          <div class="v">Xteink X3 &amp; X4 (ESP32-C3, verified)<br />Xteink X4 Pro (ESP32-S3, verified)</div>
         </div>
         <div class="cover-box">
-          <div class="k">Dual-Boot Firmware</div>
-          <div class="v">XType (ota_0) &harr; CrossPoint (ota_1)<br />Web Flasher via Web Serial</div>
+          <div class="k">Multi-Slot Boot</div>
+          <div class="v">XType &harr; CrossPoint / Stock X3<br />Web Flasher &amp; WASM Emulator</div>
         </div>
         <div class="cover-box">
           <div class="k">Host Verification</div>
-          <div class="v">7,414,930 ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
+          <div class="v">7,414,940+ ASan/UBSan checks<br />Web manifest &amp; MD5 verification</div>
         </div>
       </div>
 
@@ -323,31 +338,31 @@
         <h2>Inside This Guide</h2>
         <div class="toc-cols">
           <div>
-            <strong>Part 1 — How It Was Built</strong>
+            <strong>Part 1 — How to Use XType</strong>
             <ul>
-              <li>Hardware constraints &amp; X4 Pro port</li>
+              <li>Flashing &amp; live browser emulator</li>
+              <li>Home screen &amp; keyboard pairing</li>
+              <li>Writing, OSK, formatting &amp; paging</li>
+              <li>Note settings, Display &amp; Backlight</li>
+              <li>Wi-Fi, Google Drive sync &amp; sleep</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Part 2 — How XType Was Built</strong>
+            <ul>
+              <li>Hardware constraints, X3 &amp; X4 Pro</li>
               <li>Portable C++ core vs. firmware HAL</li>
-              <li>Fast SSD1677 typing waveforms</li>
-              <li>Non-blocking serial &amp; BLE key guard</li>
-              <li>Safe SD saves &amp; otadata dual boot</li>
+              <li>SSD1677, UC8253 &amp; UC8179 waveforms</li>
+              <li>Idle deep sleep, power &amp; BLE guard</li>
+              <li>Safe SD saves &amp; WASM emulator</li>
             </ul>
           </div>
           <div>
-            <strong>Part 2 — Using XType</strong>
-            <ul>
-              <li>Flashing over USB in the browser</li>
-              <li>Pairing a Bluetooth LE keyboard</li>
-              <li>Formatting by key command</li>
-              <li>Half-page scrolling &amp; shortcuts</li>
-              <li>Fonts, Rich Text files &amp; Drive sync</li>
-            </ul>
-          </div>
-          <div>
-            <strong>Part 3 — Moving to CrossPoint</strong>
+            <strong>Part 3 — Multi-Slot &amp; CrossPoint</strong>
             <ul>
               <li>16 MB two-slot flash layout</li>
               <li>Switching back and forth on-device</li>
-              <li>Persistence across sleep &amp; power-off</li>
+              <li>X3 stock slot &amp; CrossPoint dual boot</li>
               <li>Shared NVS, UI themes &amp; updates</li>
               <li>USB recovery back to XType</li>
             </ul>
@@ -355,22 +370,22 @@
         </div>
       </div>
 
-      <div class="screens-grid" style="margin-top: 12px;">
+      <div class="screens-grid">
         <div class="screen-card">
-          <img src="{{IMG_MENU}}" alt="XType Main Menu" />
-          <span>Home &amp; recent notes</span>
+          <img src="{{IMG_MENU}}" alt="XType Home Screen in Landscape" />
+          <span>Home &amp; recent notes (X4, Landscape)</span>
         </div>
         <div class="screen-card">
-          <img src="{{IMG_LIVE}}" alt="Highlighted text on the X4" />
-          <span>X4: key commands</span>
+          <img src="{{IMG_NOTE}}" alt="Rich Text note view on X4 in Landscape" />
+          <span>Writing &amp; Rich Text layout (X4, Landscape)</span>
         </div>
         <div class="screen-card">
-          <img src="{{IMG_SELECT}}" alt="Highlighted text on the X4 Pro" />
-          <span>X4 Pro: tap to format</span>
+          <img src="{{IMG_SELECT}}" alt="Highlighted text on the X4 Pro in Landscape" />
+          <span>X4 Pro: touch selection &amp; formatting bar</span>
         </div>
         <div class="screen-card">
-          <img src="{{IMG_SLEEP}}" alt="XType Sleep Screen" />
-          <span>Deep-sleep splash</span>
+          <img src="{{IMG_SLEEP}}" alt="XType Sleep Screen in Landscape" />
+          <span>Deep-sleep splash (Landscape)</span>
         </div>
       </div>
     </section>
@@ -378,6 +393,122 @@
     <!-- =========================================================== PART 1 -->
     <section class="part-break">
       <div class="part-label">Part 1</div>
+      <h2 class="part-title">How to Use XType</h2>
+
+      <h3>1. Installing via the Web Flasher (or Trying the Browser Emulator)</h3>
+      <ol>
+        <li>Open the XType Web Flasher (<code>https://xtype.aboutrussell.com/</code>) in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or <strong>Opera</strong>. You can also switch to the <strong>Try emulator</strong> tab (<code>#emulator</code>) to test the real X3, X4, and X4 Pro firmware compiled to WebAssembly right in your browser.</li>
+        <li>Select your device: <strong>Xteink X3</strong> (ESP32-C3, 792&times;528), <strong>Xteink X4</strong> (ESP32-C3, 800&times;480), or <strong>Xteink X4 Pro</strong> (ESP32-S3 — expand <em>More tools</em> and run <strong>Download 16 MB Backup</strong> before your first flash; recommended on X3 too).</li>
+        <li>Pick either <strong>Side-by-Side with Stock X3</strong> / <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
+        <li>Connect the device over USB-C, wake it (hold power ~1 s if asleep), click <strong>Connect via USB</strong>, verify the detected chip &amp; layout, and click <strong>Flash</strong>. Wait for all regions to verify MD5 checksums and restart.</li>
+      </ol>
+
+      <h3>2. Home Screen, Pairing a Keyboard &amp; Device Buttons</h3>
+      <p>
+        XType starts in <strong>Landscape</strong> by default so every note fits comfortable wide lines without constant wrapping. Use the physical buttons or touchscreen to navigate menus before your keyboard is paired (Bluetooth LE keyboards with US QWERTY layout are supported):
+      </p>
+      <ul>
+        <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake. On X4 Pro, BLE stays powered down until at least one keyboard is paired to maximize battery life.</li>
+        <li><strong>On Xteink X3 &amp; X4</strong>: In Landscape, icon boxes (<code>▲</code>, <code>▼</code>, <code>✓</code>, <code>↩</code>) align along the right edge beside the front buttons, and both the front and side rocker keys rotate automatically with the screen orientation. Across <strong>Keyboard</strong>, <strong>Wi-Fi</strong>, and <strong>Sync / Save</strong>, the currently active item sits with a checkmark in the upper-right header alongside Switch, Pair / Find, and Forget rows separated by hairline rules.</li>
+        <li><strong>On Xteink X4 Pro</strong>: Tap any row directly, tap the square <strong>&larr;</strong> Back button beside inner-menu titles, or tap <span style="white-space: nowrap;"><code>&lt;</code> / <code>&gt;</code></span> to turn list pages. When no Bluetooth keyboard is connected inside a note, a <strong>Keyboard not connected</strong> pill in the top bar opens pairing directly. Menus also work from a keyboard on all devices (Up/Down move, Enter/Right selects, Esc/Left goes back).</li>
+      </ul>
+
+      <div class="screens-pair">
+        <div class="screen-card">
+          <img src="{{IMG_HOME_TOUCH}}" alt="X4 Pro Home menu in Landscape" />
+          <span>X4 Pro Home: tap rows, Backlight, or Switch to CrossPoint</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_KEYBOARD}}" alt="X4 Keyboard pairing menu in Landscape" />
+          <span>Keyboard menu: header checkmark, switch, pair, or forget (X4)</span>
+        </div>
+      </div>
+
+      <h3>3. Writing, On-Screen Keyboard, Formatting &amp; Half-Page Scrolling</h3>
+      <ul>
+        <li><strong>Formatting by key command</strong>: There is no Markdown and nothing to toggle: notes always render as they will look. Hold <code>Cmd</code> or <code>Ctrl</code> and press <code>B</code>, <code>I</code>, or <code>U</code> for bold, italic, and underline (either on highlighted text or for what you type next); add <code>Shift</code> and press <code>1</code>, <code>2</code>, <code>3</code> for headings, <code>7</code> for a numbered list, or <code>8</code> for bullets.</li>
+        <li><strong>Highlighting &amp; X4 Pro gestures</strong>: Hold <code>Shift</code> and move with the arrows on a keyboard, or on X4 Pro tap to place the cursor, double-tap to highlight a word, triple-tap a paragraph, press-hold-and-drag to highlight a stretch, and swipe up/down/left/right to scroll half a page. A selection bar appears along the bottom (key-command strip on X4; tappable formatting &amp; Copy/Cut/Delete/Paste buttons on X4 Pro).</li>
+        <li><strong>On-screen keyboard (X4 Pro)</strong>: Tap the top-bar keyboard icon inside any note or text prompt to toggle the full-ASCII 4-row touch keyboard (letters, <code>123</code> numbers, and <code>#+=</code> symbols), usable without a Bluetooth keyboard in any orientation.</li>
+        <li><strong>Rich Text &amp; half-page paging</strong>: Notes save automatically as <code>.rtf</code> in <code>/XType/notes</code> (readable in Word, Pages, Google Docs, and TextEdit). Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, front Up/Down buttons in a note, or X4 Pro swipes and <code>&lt;</code> / <code>&gt;</code>) scroll by half a screen (<code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>) so context never jumps away.</li>
+      </ul>
+
+      <div class="screens-pair">
+        <div class="screen-card">
+          <img src="{{IMG_OSK}}" alt="X4 Pro On-Screen Keyboard in Landscape" />
+          <span>X4 Pro: on-screen touch keyboard in Landscape</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_LIVE}}" alt="X4 selection bar in Landscape" />
+          <span>X4: highlighted selection &amp; bottom key-command strip</span>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Shortcut / Control</th>
+            <th>Action in a Note</th>
+            <th>Formatting keys (Cmd or Ctrl)</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Esc</code> / Back / Short or Long Home</td><td>X4: Home menu · X4 Pro: short Home toggles Note settings, long Home goes straight to Home</td><td><code>Ctrl+B</code> / <code>Ctrl+I</code> / <code>Ctrl+U</code></td><td>Bold, italic, underline</td></tr>
+          <tr><td><code>Shift</code> + arrows, Home, End, PgUp/PgDn · <code>Ctrl+A</code></td><td>Highlight text · highlight the whole note</td><td><code>Ctrl+Shift+1</code> / <code>2</code> / <code>3</code></td><td>Headings (H1–H3)</td></tr>
+          <tr><td><code>Ctrl+C</code> / <code>Ctrl+X</code> / <code>Ctrl+V</code></td><td>Copy, cut, paste (formatting included)</td><td><code>Ctrl+Shift+7</code></td><td>Numbered list</td></tr>
+          <tr><td><code>Ctrl+,</code> / OK / Short Home (X4 Pro)</td><td>Note settings (saved &amp; synced stats, Save / Sync, Rename, Go home)</td><td><code>Ctrl+Shift+8</code></td><td>Bullet list</td></tr>
+          <tr><td><code>Ctrl+S</code> · <code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Save immediately (also auto-saves) · larger / smaller text</td><td><code>Enter</code> in a list</td><td>Next item; on an empty item, ends list</td></tr>
+          <tr><td><code>Ctrl+Z</code> / <code>Ctrl+Shift+Z</code> · <code>Ctrl+H</code></td><td>Undo / redo · hide or show the top bar</td><td><code>Shift</code> + arrows, then a format key</td><td>Formats the highlighted text</td></tr>
+          <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean full refresh (clears ghosting)</td><td><code>Backspace</code> at start of heading or item</td><td>Back to plain text</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4. Creating Notes, Note Settings, Display Settings &amp; Backlight</h3>
+      <p>
+        Choosing <strong>New note</strong> prompts for a name (leave blank for <em>Untitled N</em>). Inside any open note, press <code>Cmd/Ctrl+,</code>, press <strong>OK</strong> (X4), or short-press capacitive <strong>Home</strong> (X4 Pro) to open <strong>Note settings</strong> for word counts, saved/synced timestamps, one-tap <strong>Save / Sync</strong>, <strong>Rename</strong>, and <strong>Backlight</strong>. Under <strong>Settings</strong> on the Home menu, switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), adjust sizes <strong>XS–XL</strong>, rotate orientations (defaulting to <strong>Landscape</strong>, cycling through Portrait, Landscape, and their flipped modes), or pick your <strong>Time zone</strong> (23 global zones). On X4 Pro, swipe down from the top edge, tap the side Light key, or open <strong>Backlight</strong> in a menu to dial brightness and warm/cool frontlight balance.
+      </p>
+
+      <div class="screens-pair">
+        <div class="screen-card">
+          <img src="{{IMG_NOTE_SETTINGS}}" alt="X4 Pro Note Settings in Landscape" />
+          <span>Note settings: saved/synced word counts &amp; quick actions</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_SETTINGS}}" alt="XType Settings screen defaulting to Landscape" />
+          <span>Settings: Serif/Sans, XS–XL, Landscape default, Time zone</span>
+        </div>
+      </div>
+
+      <div class="screens-pair">
+        <div class="screen-card">
+          <img src="{{IMG_ENTRY}}" alt="New Note text entry prompt in Landscape" />
+          <span>New note &amp; Rename prompt (Bluetooth or on-screen keyboard)</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_BACKLIGHT}}" alt="X4 Pro Frontlight brightness and warmth panel in Landscape" />
+          <span>X4 Pro Backlight overlay: on/off, brightness &amp; warmth</span>
+        </div>
+      </div>
+
+      <h3>5. Wi-Fi, Google Drive Sync &amp; Sleep</h3>
+      <p>
+        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu (up to four networks saved in NVS, with checkmark header status plus <em>Switch to</em> and <em>Forget</em> rows), then open <strong>Sync / Save &rarr; Sync now</strong> (which appends <code>(Last synced: mm/dd/yy h:mm am/pm)</code> once synced, or use <strong>Save / Sync</strong> inside a note). First-time sign-in cleanly displays a Google verification URL, QR code, and short code (OAuth Device Flow) to approve on your phone or laptop; after sync finishes, dismissing the confirmation lands focus cleanly on the Back arrow. Notes upload one-way as <code>.rtf</code> files into your <code>/XType</code> Drive folder, while XType syncs the device clock (with up to 3 automatic handshake retries). Hold the power button (~0.7 s) to save and sleep, or tap power briefly on any screen for a clean full refresh; when asleep, hold power (~1 s) to wake (accidental pocket bumps go straight back to sleep untouched).
+      </p>
+
+      <div class="screens-pair">
+        <div class="screen-card">
+          <img src="{{IMG_QR}}" alt="Google Drive OAuth QR code screen in Landscape" />
+          <span>Google Drive sign-in: scan QR or visit google.com/device</span>
+        </div>
+        <div class="screen-card">
+          <img src="{{IMG_SLEEP}}" alt="XType sleep screen in Landscape" />
+          <span>Sleep splash: note verified on SD, hold Power ~1 s to wake</span>
+        </div>
+      </div>
+
+      <!-- =========================================================== PART 2 -->
+      <div class="part-break"></div>
+      <div class="part-label">Part 2</div>
       <h2 class="part-title">How XType Was Built</h2>
 
       <p>
@@ -410,14 +541,14 @@
           <polygon points="345,100 355,100 350,107" fill="#111111" />
 
           <rect x="8" y="107" width="684" height="70" fill="#ffffff" stroke="#111111" stroke-width="1.5" />
-          <text x="20" y="125" font-size="11" font-weight="700" fill="#111111">src/ + FreeInk SDK — Device Layer (ESP32-C3 X4 &amp; ESP32-S3 X4 Pro)</text>
+          <text x="20" y="125" font-size="11" font-weight="700" fill="#111111">src/ + FreeInk SDK — Device Layer (ESP32-C3 X3 &amp; X4, ESP32-S3 X4 Pro &amp; Emscripten WASM)</text>
           <rect x="20" y="135" width="152" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
           <text x="96" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Hw.cpp (EPD &amp; Power)</text>
-          <text x="96" y="161" text-anchor="middle" font-size="8" fill="#55544d">Quick LUTs · Wake hold · OTA</text>
+          <text x="96" y="161" text-anchor="middle" font-size="8" fill="#55544d">Quick LUTs · 80/20 MHz · OTA</text>
 
           <rect x="184" y="135" width="156" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
           <text x="262" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Keyboard + BleKeyboardHost</text>
-          <text x="262" y="161" text-anchor="middle" font-size="8" fill="#55544d">HID decode · Liveness guard</text>
+          <text x="262" y="161" text-anchor="middle" font-size="8" fill="#55544d">0 dBm TX · Liveness guard</text>
 
           <rect x="352" y="135" width="156" height="32" fill="#f7f6f1" stroke="#111111" stroke-width="1" />
           <text x="430" y="150" text-anchor="middle" font-size="9.5" font-weight="600">Storage.cpp + SdFat</text>
@@ -427,40 +558,35 @@
           <text x="599" y="150" text-anchor="middle" font-size="9.5" font-weight="600">DriveSync &amp; Console</text>
           <text x="599" y="161" text-anchor="middle" font-size="8" fill="#55544d">HTTPS Device Flow · xt cmds</text>
         </svg>
-        <div class="diagram-caption">Figure 1 — Clean separation between the host-tested C++ core (<code>lib/xcore</code>) and ESP32 hardware drivers (<code>src/</code>).</div>
+        <div class="diagram-caption">Figure 1 — Clean separation between the host-tested C++ core (<code>lib/xcore</code>), ESP32 hardware drivers (<code>src/</code>), and the WebAssembly emulator platform (<code>emu/</code>).</div>
       </div>
 
-      <h3>1. Portable Core &amp; Host Test Suite</h3>
+      <h3>1. Portable Core, Host Test Suite &amp; Browser WASM Emulator</h3>
       <p>
         Every editing rule, formatting and Rich Text edge case, word-wrap calculation, glyph rasterizer, and half-page scroll step
         lives inside <code>lib/xcore</code> with zero Arduino or FreeRTOS headers. This enables running over 7.4 million
         automated checks under Clang's AddressSanitizer and UndefinedBehaviorSanitizer in seconds via
-        <code>tests/host/run.sh</code>, plus headless PNG screen rendering via <code>tests/host/render.sh</code>.
+        <code>tests/host/run.sh</code>, headless PNG screen rendering via <code>tests/host/render.sh</code>, and compiling the exact firmware UI (<code>src/App.cpp</code> + <code>lib/xcore</code>) into WebAssembly with Emscripten (<code>emu/EmuPlatform.cpp</code>) so the website runs an interactive, faithful Landscape X3, X4 &amp; X4 Pro emulator.
       </p>
 
-      <h3>2. Custom Quick Waveforms &amp; Lag Elimination</h3>
+      <h3>2. Custom Quick Waveforms, Idle Deep Sleep &amp; Active Power Saving</h3>
       <ul>
         <li>
-          <strong>Direct SSD1677 &amp; UC8179 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of slow
+          <strong>Direct SSD1677, UC8253 &amp; UC8179 typing waveforms (<code>src/Hw.cpp</code>)</strong>: Instead of slow
           whole-screen SDK partial passes (~430 ms on X4, ~670–810 ms on X4 Pro) plus ~85 ms rail power-cycling,
           XType hashes framebuffer rows and byte columns to locate the exact dirty rectangle, uploads only that window
-          to the controller RAM, and runs short custom LUTs (~86 ms per keystroke on X4 and ~97 ms on X4 Pro, measured; the UC8179 is run at its fastest frame rate during quick updates).
+          to controller RAM, and drives short custom LUTs: <strong>X4 (SSD1677)</strong> runs 4 frames at 50 Hz (~86 ms warm, zero per-keystroke background blink), <strong>X3 (UC8253, 792&times;528)</strong> sends changed-row <code>PTL</code> strips + <code>DRF</code> at max PLL <code>0x0F</code> (14 frames, ~205 ms warm), and <strong>X4 Pro (UC8179)</strong> runs 12 short frames (~97 ms measured).
         </li>
         <li>
-          <strong>Greying &amp; split refresh policy</strong>: Voltage rails stay warm for 6 seconds while you keep
-          typing so keystrokes skip rail startup. Every 16th quick update runs <code>TypeHold</code> to hold unchanged
-          pixels, and a 2-frame <code>Settle</code> pass fires 600 ms after typing pauses. Typing, cursor movement,
-          highlighting, and moving the selection bar within a menu use these quick updates (~86 ms X4, ~97 ms X4 Pro);
-          whole-screen menu switches, page flips, and note page turns (&gt;8 KB changed) switch automatically to each
-          panel's built-in factory partial waveform (<code>FAST_REFRESH</code>, same as CrossPoint, ~496 ms X4 / ~636 ms
-          X4 Pro warm) with rails kept up for a crisp single-pass transition. Flashing clean refreshes are kept for the
-          power button, <code>Ctrl+L</code>, message/sleep screens, and a screen change after 250 quick updates.
+          <strong>Anti-greying, idle deep sleep &amp; split refresh policy</strong>: On X3 &amp; X4, analog rails stay warm for <strong>1.5 s</strong> while typing or moving in menus. On X4 (SSD1677), <code>TypeHold</code> fires at 200 Hz (trailing 10 ms hold) every 8th quick update so sustained typing stays clean without keystroke blinking, <code>Settle</code> runs at 600 ms (40 ms), and <strong>Deep Sleep Mode 2 (<code>0x10 = 0x03</code>)</strong> engages after <strong>2.5 s</strong> idle so bright desk light never greys or speckles a static page (waking cleanly in ~296 ms quick / ~378 ms page, while <code>0xFC</code>/<code>0x3C</code> factory partials reload internal temperature, ~499 ms). On X3 (UC8253), <code>TypeHold</code> (5 frames) runs every 16th update, <code>Settle</code> runs at 600 ms, and <code>POF</code> + full-window reset drop the rails after 1.5 s (~127 ms PON). Paired-keyboard reconnect status stays on <code>Searching…</code> to eliminate spurious idle menu redraws; transitions &gt;8 KB use factory partial waveforms, and full clean refreshes run on Power, <code>Ctrl+L</code>, message/sleep screens, and every 250 quick updates.
+        </li>
+        <li>
+          <strong>ISR <code>BUSY</code> wait, adaptive clock scaling &amp; radio trim</strong>: While waiting on refreshes or after 3 s of input inactivity, XType waits on a falling-edge GPIO interrupt (X4) or 1–2 ms poll (X3 / X4 Pro) and steps the CPU down to <strong>20 MHz</strong> (or <strong>80 MHz</strong> when BLE, frontlight PWM, or active USB CDC needs APB), trims BLE TX power to <code>0 dBm</code>, and gates the X3 SD rail on <code>GPIO13</code> alongside the <code>BQ27220</code> gauge.
         </li>
         <li>
           <strong>Zero-wait USB serial logging</strong>: Arduino's USB-CDC <code>Serial</code> blocks up to 2 seconds per
           log line when plugged into a host that isn't reading the port. Calling <code>Serial.setTxTimeoutMs(0)</code> at
-          boot drops uncollected debug lines immediately, restoring interactive typing latency even while charging from a
-          laptop.
+          boot drops uncollected lines immediately, keeping typing smooth while charging from a laptop.
         </li>
       </ul>
 
@@ -486,76 +612,13 @@
         </li>
       </ul>
 
-      <h3>4. Xteink X4 Pro Support &amp; On-Screen Keyboard</h3>
+      <h3>4. Xteink X4 Pro Port &amp; On-Screen Keyboard</h3>
       <p>
         The <code>[env:x4pro]</code> ESP32-S3 target reuses the same <code>lib/xcore</code> UI alongside native 1-bit
         SDMMC storage (<code>GPIO41/42/40</code> + <code>GPIO5</code>), <code>BoardConfig::holdPowerRails()</code>
         (GT911 capacitive touch), CW2017 battery gauge, UC8179 direct quick typing waveforms, capacitive Home
         short/long-press navigation, and an orientation-aware full-ASCII on-screen keyboard (<code>TouchKeyboard</code>)
         verified on physical X4 Pro hardware.
-      </p>
-
-      <!-- =========================================================== PART 2 -->
-      <div class="part-break"></div>
-      <div class="part-label">Part 2</div>
-      <h2 class="part-title">How to Use XType</h2>
-
-      <h3>1. Installing via the Web Flasher (Recommended)</h3>
-      <ol>
-        <li>Open the XType Web Flasher (<code>https://xtype.aboutrussell.com/</code>) in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or <strong>Opera</strong>.</li>
-        <li>Select your device: <strong>Xteink X4</strong> (ESP32-C3) or <strong>Xteink X4 Pro</strong> (ESP32-S3 — run <strong>Download 16 MB Backup</strong> under <em>More tools</em> before your first flash).</li>
-        <li>Pick either <strong>Dual Boot: XType + CrossPoint</strong> (recommended) or <strong>XType Only</strong>.</li>
-        <li>Connect the device over USB-C, wake it (hold power ~1 s if asleep), click <strong>Connect via USB</strong>, verify the detected chip &amp; layout, and click <strong>Flash</strong>. Wait for all regions to verify MD5 checksums and restart.</li>
-      </ol>
-
-      <h3>2. Pairing a Keyboard &amp; Device Buttons</h3>
-      <p>
-        Use the physical buttons or touch screen to navigate menus before your keyboard is paired (the device only supports <strong>Bluetooth LE</strong> keyboards with US QWERTY layout):
-      </p>
-      <ul>
-        <li><strong>Pair once</strong>: Select <strong>Keyboard &rarr; Pair a new keyboard</strong>, put your keyboard into pairing mode, and select it from the list. Afterwards it reconnects automatically on boot and wake.</li>
-        <li><strong>On Xteink X4</strong>: Icon button boxes (<code>↩</code>, <code>✓</code>, <code>▲</code>, <code>▼</code>) follow the physical button edge in all four orientations, with matching front and side rocker navigation.</li>
-        <li><strong>On Xteink X4 Pro</strong>: The same plain lists without the button boxes: tap a row to choose it, the square Back button beside the title to go back, and the square <code>&lt;</code> / <code>&gt;</code> buttons to page through a long list. Menus also work from the keyboard on both devices: Up/Down move, Enter or Right opens or steps a value, Esc or Left goes back. In notes, tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch, and swipe to scroll half a page. Short-press capacitive <strong>Home</strong> to open/close Note Settings (or long-press for the Home screen). The keyboard button in the top bar opens and closes the 4-row touch keyboard, and when no Bluetooth keyboard is connected a <strong>Keyboard not connected</strong> button there opens the pairing screen.</li>
-      </ul>
-
-      <h3>3. Writing, Formatting &amp; Half-Page Scrolling</h3>
-      <ul>
-        <li><strong>Formatting by key command</strong>: There is no Markdown and nothing to toggle: the note always reads as it will look. Hold <code>Cmd</code> or <code>Ctrl</code> and press <code>B</code>, <code>I</code> or <code>U</code> for bold, italic and underline, either on highlighted text or for what you type next; add <code>Shift</code> and press <code>1</code>, <code>2</code>, <code>3</code> for headings, <code>7</code> for a numbered list, <code>8</code> for bullets.</li>
-        <li><strong>Highlighting</strong>: Hold <code>Shift</code> and move with the arrows. A bar appears along the bottom: on the X4 it lists the key commands; on the X4 Pro it has buttons to tap for B, I, U, H1, H2, H3, Copy, Cut and Delete (Paste once something is copied). The text area ends above the bar, so it never covers your line.</li>
-        <li><strong>Rich Text files</strong>: Notes are saved as <code>.rtf</code> in <code>/XType/notes</code>, a standard format that Word, Pages, Google Docs and TextEdit can open. Markdown notes from earlier versions are converted once at first start.</li>
-        <li><strong>Half-page paging</strong>: Page keys (<code>PgUp</code>/<code>PgDn</code>, side buttons, Left/Right buttons, or swipes on X4 Pro) always move the viewport by half a screen so you never lose context. The top bar displays <code>Page 1</code>, <code>Page 1-1/2</code>, <code>Page 2</code>, etc.</li>
-        <li><strong>Settings</strong>: Switch between <strong>Literata</strong> (Serif) and <strong>Atkinson Hyperlegible</strong> (Sans), pick sizes <strong>XS–XL</strong>, rotate through Portrait/Landscape orientations, and set your local clock under <strong>Time zone</strong> (23 global zones). There is no refresh-speed setting: typing and cursor moves use quick updates with settle on pause, while menu and page transitions automatically use the crisp factory partial waveform.</li>
-        <li><strong>Sleep &amp; Long-Press Wake</strong>: Hold the power button (~0.7 s) to save and sleep (displaying the black XType splash screen), or tap it briefly on any screen for a full clean refresh. When asleep, hold the power button (~1 s) to wake — brief knocks in a bag go straight back to sleep untouched, and the button must be released after waking before a long press can sleep again.</li>
-      </ul>
-
-      <table>
-        <thead>
-          <tr>
-            <th>Shortcut / Control</th>
-            <th>Action in a Note</th>
-            <th>Formatting keys (Cmd or Ctrl)</th>
-            <th>Result</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td><code>Esc</code> / Back / Short or Long Home</td><td>X4: Home menu · X4 Pro: short Home opens/closes Note settings, long Home goes straight to Home</td><td><code>Ctrl+B</code> / <code>Ctrl+I</code> / <code>Ctrl+U</code></td><td>Bold, italic, underline</td></tr>
-          <tr><td><code>Shift</code> + arrows, Home, End, PgUp/PgDn · <code>Ctrl+A</code></td><td>Highlight text · highlight the whole note</td><td><code>Ctrl+Shift+1</code> / <code>2</code> / <code>3</code></td><td>Headings (H1–H3)</td></tr>
-          <tr><td><code>Ctrl+C</code> / <code>Ctrl+X</code> / <code>Ctrl+V</code></td><td>Copy, cut, paste (formatting included)</td><td><code>Ctrl+Shift+7</code></td><td>Numbered list</td></tr>
-          <tr><td><code>Ctrl+,</code> / OK / Short Home (X4 Pro)</td><td>Note settings (last saved &amp; synced table, Save / Sync, Rename, Go home)</td><td><code>Ctrl+Shift+8</code></td><td>Bullet list</td></tr>
-          <tr><td><code>Ctrl+S</code> · <code>Ctrl+=</code> / <code>Ctrl+-</code></td><td>Save immediately (also auto-saves) · larger / smaller text</td><td><code>Enter</code> in a list</td><td>Next item; on an empty item, ends the list</td></tr>
-          <tr><td><code>Ctrl+Z</code> / <code>Ctrl+Shift+Z</code> · <code>Ctrl+H</code></td><td>Undo / redo · hide or show the top bar</td><td><code>Shift</code> + arrows, then a format key</td><td>Formats the highlighted text</td></tr>
-          <tr><td><code>Ctrl+L</code> / Tap Power</td><td>Clean full refresh (clears ghosting)</td><td><code>Backspace</code> at the start of a heading or item</td><td>Back to plain text</td></tr>
-        </tbody>
-      </table>
-
-      <h3>4. Wi-Fi &amp; Google Drive Sync</h3>
-      <p>
-        Configure Wi-Fi under <strong>Wi-Fi</strong> in the main menu (find a network, or forget a saved one), then open <strong>Sync / Save</strong> and choose <strong>Sync now</strong> (or
-        <strong>Save / Sync</strong> inside a note's Note settings menu). First-time sign-in
-        shows a Google verification URL, QR code, and short code (OAuth Device Flow) you enter on your phone or laptop.
-        Notes are backed up one-way into the <code>/XType</code> folder on Drive; each note is a Rich Text (<code>.rtf</code>) file,
-        and XType automatically retries the clock handshake up to 3 times if Wi-Fi is connected. Each sync updates the
-        device clock and records <code>saved</code> / <code>synced</code> timestamps in local time.
       </p>
 
       <!-- =========================================================== PART 3 -->
@@ -570,7 +633,7 @@
       </p>
 
       <div class="diagram-box">
-        <svg viewBox="0 0 700 132" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="ui-sans-serif, system-ui, sans-serif">
+        <svg viewBox="0 0 700 132" width="100%" style="max-height: 112px; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="ui-sans-serif, system-ui, sans-serif">
           <rect x="8" y="14" width="60" height="62" fill="#f7f6f1" stroke="#111111" stroke-width="1.2" />
           <text x="38" y="40" text-anchor="middle" font-size="9" font-weight="700">boot+tbl</text>
           <text x="38" y="53" text-anchor="middle" font-size="7.5" fill="#55544d">0x000000</text>
@@ -655,17 +718,26 @@
         update either firmware, use the Web Flasher or <code>scripts/flash_dual.sh</code> / <code>flash_app.sh</code>.
       </div>
 
+      <div class="callout">
+        <strong>Xteink X3 Two-Slot Layout (<code>ota_0</code> Stock + <code>ota_1</code> XType)</strong><br />
+        Stock Xteink X3 devices already use two 7.44 MB OTA slots (<code>ota_0</code> at <code>0x10000</code>,
+        <code>ota_1</code> at <code>0x780000</code>) and <code>otadata</code> at <code>0xE000</code>. Both the Web
+        Flasher (<strong>Side-by-Side with Stock X3</strong>) and <code>scripts/flash_app.sh --bin dist/XType-x3.bin
+        --start-xtype</code> install XType into <code>ota_1</code> and write a CRC-checked <code>otadata</code> entry so
+        your stock X3 firmware stays completely intact in <code>ota_0</code>.
+      </div>
+
       <h3>3. Updating or Recovering Over USB</h3>
       <ul>
         <li>
-          <strong>Force boot back to XType</strong>: Connect your X4/X4 Pro in the Web Flasher, open <em>More tools</em>,
-          and click <strong>Force boot to XType</strong> — or run <code>scripts/flash_app.sh --start-xtype</code> from the
-          CLI. This blanks <code>otadata</code> (<code>0xE000–0xFFFF</code>) without touching your notes, CrossPoint, or
-          saved NVS settings.
+          <strong>Force boot back to XType</strong>: Connect your X3, X4, or X4 Pro in the Web Flasher, open
+          <em>More tools</em>, and click <strong>Force boot to XType</strong> — or run
+          <code>scripts/flash_app.sh --start-xtype</code> (pass <code>--bin dist/XType-x3.bin</code> on X3). This selects
+          XType's slot cleanly without touching your notes, stock/CrossPoint firmware, or saved NVS settings.
         </li>
         <li>
           <strong>Fast XType-only updates</strong>: Choose <strong>Update XType only</strong> in the Web Flasher (or
-          <code>scripts/flash_app.sh</code>) to update <code>ota_0</code> without rewriting CrossPoint or <code>nvs</code>.
+          <code>scripts/flash_app.sh</code>) to update XType's active slot in place without rewriting other partitions.
         </li>
       </ul>
     </section>

@@ -103,7 +103,8 @@ struct MenuItem {
   bool submenu = false;  // draw right triangle indicator for submenu / subpage
   bool home = false;     // draw a home icon before the label
   bool plus = false;     // draw a + before the label (plain menus)
-  bool ruleAbove = false;  // a hairline between this row and the one above (plain menus)
+  bool check = false;    // draw a checkmark before the label
+  bool ruleAbove = false;  // a hairline between this row and the one above
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
@@ -156,6 +157,8 @@ struct MenuStat {
 class Menu {
  public:
   std::string title;
+  std::string badge;        // optional right-aligned status in the title row
+  bool badgeCheck = false;  // draw a checkmark before `badge`
   std::vector<MenuStat> stats;
   std::vector<MenuItem> items;
   int selected = 0;
@@ -165,6 +168,8 @@ class Menu {
   bool allowBack = true;
 
   void clear() {
+    badge.clear();
+    badgeCheck = false;
     stats.clear();
     items.clear();
     selected = 0;
@@ -369,7 +374,7 @@ enum class SettingsAction : uint8_t {
 struct SettingsState {
   int fontFamily = 0;         // 0 = Serif, 1 = Sans
   int fontSize = 2;           // 0..4
-  int orientation = 0;        // 0..3
+  int orientation = 1;        // 0..3 (default: Landscape)
   std::string timezoneShort;  // e.g. "Pacific"
   int focusedRow = 0;         // 0..4 (Font, Size, Orient, TZ, Back)
   bool showFocus = false;

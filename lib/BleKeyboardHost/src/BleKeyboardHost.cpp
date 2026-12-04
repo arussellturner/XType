@@ -1042,13 +1042,14 @@ bool BleKeyboardHost::armBondedReconnect(const PickPolicy policy, const char* pr
 
 bool BleKeyboardHost::connectInternal(const char* addr, const bool explicitRequest) {
   if (!begun_ || !addr) return false;
-  // The app's own request ends an automatic attempt still dialling, as a pairing scan does.
-  if (explicitRequest && g_connecting && !stopConnectInFlight()) return false;
+  // The app's own request ends an in-flight connection or current link first.
+  if (explicitRequest && (g_connecting || connected_ || !clientReleased()) && !stopConnectInFlight()) return false;
   if (!begun_ || !g_connTask || g_connecting) return false;  // end() may have run during the wait
   if (explicitRequest) {
     portENTER_CRITICAL(&g_mux);
     clearReconnectPlansLocked();
     g_autoReconnect = true;
+    g_lastReconnectMs = millis();
     portEXIT_CRITICAL(&g_mux);
   }
 
@@ -1112,14 +1113,40 @@ const PairedHidDevice& BleKeyboardHost::paired(uint8_t i) const {
   return i < bondCount_ ? bonds_[i] : kEmpty;
 }
 
+bool BleKeyboardHost::prioritizeBond(const char* addr) {
+  if (!addr || !addr[0]) return false;
+  bool found = false;
+  bool moved = false;
+  portENTER_CRITICAL(&g_mux);
+  for (uint8_t i = 0; i < bondCount_; ++i) {
+    if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) != 0) continue;
+    found = true;
+    if (i > 0) {
+      const PairedHidDevice chosen = bonds_[i];
+      for (uint8_t j = i; j > 0; --j) bonds_[j] = bonds_[j - 1];
+      bonds_[0] = chosen;
+      moved = true;
+    }
+    g_reconnectIdx = 0;
+    break;
+  }
+  portEXIT_CRITICAL(&g_mux);
+  if (moved) persistBonds();
+  return found;
+}
+
 void BleKeyboardHost::forget(const char* addr) {
   if (!addr) return;
+  bool found = false;
+  bool wasLive = false;
+  bool wasTarget = false;
   for (uint8_t i = 0; i < bondCount_; ++i) {
     if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) != 0) continue;
     NimBLEDevice::deleteBond(NimBLEAddress(std::string(bonds_[i].addr), bonds_[i].addrType));
-    // Under the lock, for the bonded scan's reads on the NimBLE task. onLinkUp() adds
-    // bonds outside it; the scan skips the table while a connect is in progress.
+    // Under the lock, for the bonded scan's reads on the NimBLE task.
     portENTER_CRITICAL(&g_mux);
+    wasLive = connected_ && strncmp(connAddr_, addr, sizeof(connAddr_)) == 0;
+    wasTarget = g_connecting && strncmp(g_targetAddr, addr, sizeof(g_targetAddr)) == 0;
     if (strncmp(g_selectedAddr, addr, sizeof(g_selectedAddr)) == 0) clearReconnectPlansLocked();
     if (strncmp(g_candidateAddr, addr, sizeof(g_candidateAddr)) == 0) clearCandidateLocked();
     if (strncmp(g_priorityAddr, addr, sizeof(g_priorityAddr)) == 0) {
@@ -1128,10 +1155,15 @@ void BleKeyboardHost::forget(const char* addr) {
     }
     for (uint8_t j = i + 1; j < bondCount_; ++j) bonds_[j - 1] = bonds_[j];
     bondCount_--;
+    g_reconnectIdx = 0;
     portEXIT_CRITICAL(&g_mux);
     persistBonds();
-    return;
+    found = true;
+    break;
   }
+  if (!found) return;
+  if (wasTarget) cancelPendingConnect();
+  if (wasLive && g_client && g_client->isConnected()) g_client->disconnect();
 }
 
 // --- Translated input --------------------------------------------------------
@@ -1578,23 +1610,37 @@ void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type)
     connName_[sizeof(connName_) - 1] = '\0';
   }
 
-  // Persist the pairing if new.
+  // Persist the pairing if new, and keep the most recently connected keyboard
+  // in slot 0 so it reconnects first next time.
   if (addr) {
-    bool known = false;
+    bool shouldPersist = false;
+    portENTER_CRITICAL(&g_mux);
+    uint8_t idx = bondCount_;
     for (uint8_t i = 0; i < bondCount_; ++i) {
       if (strncmp(bonds_[i].addr, addr, sizeof(bonds_[i].addr)) == 0) {
-        if (resolved && strcmp(bonds_[i].name, resolved) != 0) {
-          strncpy(bonds_[i].name, resolved, sizeof(bonds_[i].name) - 1);
-          bonds_[i].name[sizeof(bonds_[i].name) - 1] = '\0';
-          bonds_[i].addrType = type;
-          persistBonds();
-        }
-        known = true;
+        idx = i;
         break;
       }
     }
-    if (!known && bondCount_ < kMaxBonds) {
-      PairedHidDevice& b = bonds_[bondCount_++];
+    if (idx < bondCount_) {
+      if (resolved && strcmp(bonds_[idx].name, resolved) != 0) {
+        strncpy(bonds_[idx].name, resolved, sizeof(bonds_[idx].name) - 1);
+        bonds_[idx].name[sizeof(bonds_[idx].name) - 1] = '\0';
+        shouldPersist = true;
+      }
+      if (bonds_[idx].addrType != type) {
+        bonds_[idx].addrType = type;
+        shouldPersist = true;
+      }
+      if (idx > 0) {
+        const PairedHidDevice chosen = bonds_[idx];
+        for (uint8_t j = idx; j > 0; --j) bonds_[j] = bonds_[j - 1];
+        bonds_[0] = chosen;
+        shouldPersist = true;
+      }
+    } else if (bondCount_ < kMaxBonds) {
+      for (uint8_t j = bondCount_; j > 0; --j) bonds_[j] = bonds_[j - 1];
+      PairedHidDevice& b = bonds_[0];
       strncpy(b.addr, addr, sizeof(b.addr) - 1);
       b.addr[sizeof(b.addr) - 1] = '\0';
       b.name[0] = '\0';
@@ -1603,8 +1649,11 @@ void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type)
         b.name[sizeof(b.name) - 1] = '\0';
       }
       b.addrType = type;
-      persistBonds();
+      ++bondCount_;
+      shouldPersist = true;
     }
+    portEXIT_CRITICAL(&g_mux);
+    if (shouldPersist) persistBonds();
   }
 
   g_reconnectIdx = 0;
@@ -1649,7 +1698,7 @@ void BleKeyboardHost::onConnectFailed(const char* reason) {
   connectFailure_[sizeof(connectFailure_) - 1] = '\0';
   connectFailed_ = true;
   heldUsage_ = 0;
-  if (g_selectedAddr[0] || g_bondedArmed) g_lastReconnectMs = millis();  // the next attempt waits from the failure
+  g_lastReconnectMs = millis();  // give explicit connect callers time to read takeConnectFailure()
   if (g_bondedArmed && g_failedAfterLink) {
     if (strncmp(g_failedAddr, g_targetAddr, sizeof(g_failedAddr)) == 0) {
       ++g_failedCount;
@@ -1773,6 +1822,7 @@ void BleKeyboardHost::enqueue(const KeyEvent&) {}
 void BleKeyboardHost::emitUsage(uint8_t, uint8_t) {}
 void BleKeyboardHost::persistBonds() {}
 bool BleKeyboardHost::firstSavedBond(PairedHidDevice&) { return false; }
+bool BleKeyboardHost::prioritizeBond(const char*) { return false; }
 void BleKeyboardHost::loadBonds() {}
 
 }  // namespace freeink

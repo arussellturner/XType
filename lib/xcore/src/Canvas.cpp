@@ -15,7 +15,7 @@ const char* orientationName(Orientation o) {
     case Orientation::LandscapeFlipped:
       return "Landscape (flipped)";
   }
-  return "Portrait";
+  return "Landscape";
 }
 
 void Canvas::clear(bool black) { std::memset(fb_, black ? 0x00 : 0xFF, kBufferBytes); }

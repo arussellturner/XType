@@ -2,7 +2,11 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <BoardConfig.h>
 #include <Preferences.h>
+#if FREEINK_CAP_RTC
+#include <Rtc.h>
+#endif
 #include <SDCardManager.h>
 
 #include <esp_private/esp_clk.h>
@@ -268,6 +272,25 @@ constexpr const char* kKeyClockEpoch = "ckE";
 constexpr const char* kKeyClockTicks = "ckT";
 constexpr const char* kKeyClockSeen = "ckS";
 
+#if FREEINK_CAP_RTC
+freeink::Rtc g_rtc;
+bool g_rtcReady = false;
+
+time_t dateTimeToEpochUtc(const freeink::Rtc::DateTime& dt) {
+  int y = static_cast<int>(dt.year);
+  const int m = static_cast<int>(dt.month);
+  const int d = static_cast<int>(dt.day);
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const int yoe = y - era * 400;
+  const int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const int64_t days = static_cast<int64_t>(era) * 146097 + doe - 719468;
+  return static_cast<time_t>(days * 86400LL + static_cast<int64_t>(dt.hour) * 3600LL +
+                             static_cast<int64_t>(dt.minute) * 60LL + static_cast<int64_t>(dt.second));
+}
+#endif
+
 // Counter ticks to microseconds, with this boot's calibration of the tick length.
 uint64_t ticksToUs(uint64_t ticks) {
   // The calibration is microseconds per tick in fixed point; shifting in two
@@ -276,6 +299,24 @@ uint64_t ticksToUs(uint64_t ticks) {
 }
 
 void clockRestore() {
+#if FREEINK_CAP_RTC
+  if (BoardConfig::hasRtc()) {
+    g_rtcReady = g_rtc.begin();
+    freeink::Rtc::DateTime dt;
+    if (g_rtcReady && g_rtc.now(dt)) {
+      const time_t epoch = dateTimeToEpochUtc(dt);
+      if (epoch > kPlausibleEpoch) {
+        struct timeval tv{epoch, 0};
+        settimeofday(&tv, nullptr);
+        g_clockValid = true;
+        Serial.printf("[rtc] restored %04u-%02u-%02u %02u:%02u:%02u UTC\n", static_cast<unsigned>(dt.year),
+                      static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day), static_cast<unsigned>(dt.hour),
+                      static_cast<unsigned>(dt.minute), static_cast<unsigned>(dt.second));
+        return;
+      }
+    }
+  }
+#endif
   Preferences prefs;
   if (!prefs.begin(kNvsNamespace, false)) return;
   const uint32_t epoch = prefs.getULong(kKeyClockEpoch, 0);
@@ -304,6 +345,21 @@ uint32_t now() { return g_clockValid ? static_cast<uint32_t>(::time(nullptr)) : 
 void clockSynced() {
   const time_t t = ::time(nullptr);
   if (t <= kPlausibleEpoch) return;
+#if FREEINK_CAP_RTC
+  if (BoardConfig::hasRtc() && (g_rtcReady || (g_rtcReady = g_rtc.begin()))) {
+    struct tm tm {};
+    gmtime_r(&t, &tm);
+    freeink::Rtc::DateTime dt;
+    dt.year = static_cast<uint16_t>(tm.tm_year + 1900);
+    dt.month = static_cast<uint8_t>(tm.tm_mon + 1);
+    dt.day = static_cast<uint8_t>(tm.tm_mday);
+    dt.hour = static_cast<uint8_t>(tm.tm_hour);
+    dt.minute = static_cast<uint8_t>(tm.tm_min);
+    dt.second = static_cast<uint8_t>(tm.tm_sec);
+    dt.weekday = static_cast<uint8_t>(tm.tm_wday);
+    if (g_rtc.set(dt)) Serial.println("[rtc] synced hardware clock");
+  }
+#endif
   const uint64_t ticks = rtc_time_get();
   Preferences prefs;
   if (!prefs.begin(kNvsNamespace, false)) return;
@@ -637,7 +693,7 @@ Settings loadSettings() {
   if (font >= 0 && font <= 4) s.fontSize = font;
   const int family = doc["fontFamily"] | 0;
   if (family >= 0 && family < xcore::fontFamilyCount()) s.fontFamily = family;
-  const int orient = doc["orientation"] | 0;
+  const int orient = doc["orientation"] | static_cast<int>(s.orientation);
   if (orient >= 0 && orient < xcore::kOrientationCount) s.orientation = static_cast<xcore::Orientation>(orient);
   s.lastNote = doc["lastNote"] | "";
   s.cursor = doc["cursor"] | 0u;

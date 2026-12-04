@@ -281,6 +281,12 @@ void run(char* line) {
     }
   } else if (strcmp(cmd, "epd") == 0) {
     hw::printPanelRegisters();
+  } else if (strcmp(cmd, "buttons") == 0) {
+    hw::printButtons();
+  } else if (strncmp(cmd, "btnlog ", 7) == 0) {
+    const bool on = atoi(cmd + 7) != 0;
+    hw::setButtonLog(on);
+    Serial.printf("OK button logging %s (not saved)\n", on ? "on" : "off");
   } else if (strncmp(cmd, "vcom ", 5) == 0) {
     hw::setVcom(static_cast<int>(strtol(cmd + 5, nullptr, 0)));
     Serial.println("OK vcom set (not saved)");

@@ -4,6 +4,9 @@
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <esp_sntp.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509.h>
 #include <time.h>
 
 #include <algorithm>
@@ -17,10 +20,26 @@ namespace net {
 namespace {
 
 constexpr uint16_t kHttpTimeoutMs = 20000;
+constexpr size_t kMinTlsAllocBytes = 24576;
 constexpr time_t kPlausibleEpoch = 1700000000;  // Nov 2023: any real clock is later
 
 NetworkClientSecure* g_client = nullptr;
 HTTPClient* g_http = nullptr;
+String g_lastHost;
+
+String extractHost(const String& url) {
+  int start = url.indexOf("://");
+  start = start >= 0 ? start + 3 : 0;
+  int end = url.length();
+  for (int i = start; i < url.length(); ++i) {
+    const char ch = url[i];
+    if (ch == ':' || ch == '/' || ch == '?') {
+      end = i;
+      break;
+    }
+  }
+  return url.substring(start, end);
+}
 
 bool ensureClient() {
   if (!g_client) {
@@ -37,20 +56,74 @@ bool ensureClient() {
   return g_client && g_http;
 }
 
-bool beginRequest(const String& url, const String& bearer, const char* contentType) {
+bool beginRequest(const String& url, const String& bearer, const char* contentType, String& hostOut) {
+  hostOut = extractHost(url);
+  // Keep-alive sockets belong to one host: drop them when switching endpoints
+  // (e.g. oauth2.googleapis.com -> www.googleapis.com).
+  if (!g_lastHost.isEmpty() && g_lastHost != hostOut) closeConnections();
   if (!ensureClient()) return false;
+  g_lastHost = hostOut;
   if (!g_http->begin(*g_client, url)) return false;
   if (bearer.length()) g_http->addHeader("Authorization", "Bearer " + bearer);
   if (contentType && *contentType) g_http->addHeader("Content-Type", contentType);
   return true;
 }
 
-Response finish(int status) {
+ErrorKind classifyTransportError(int status, int tlsErr, const String& host) {
+  if (!connected()) return ErrorKind::WifiLost;
+  if (status == HTTPC_ERROR_TOO_LESS_RAM || tlsErr == MBEDTLS_ERR_SSL_ALLOC_FAILED ||
+      ESP.getMaxAllocHeap() < kMinTlsAllocBytes) {
+    return ErrorKind::LowMemory;
+  }
+  if (status == HTTPC_ERROR_READ_TIMEOUT || tlsErr == MBEDTLS_ERR_SSL_TIMEOUT) return ErrorKind::Timeout;
+  if (status == HTTPC_ERROR_SEND_HEADER_FAILED || status == HTTPC_ERROR_SEND_PAYLOAD_FAILED ||
+      status == HTTPC_ERROR_NOT_CONNECTED || status == HTTPC_ERROR_CONNECTION_LOST ||
+      tlsErr == MBEDTLS_ERR_NET_RECV_FAILED || tlsErr == MBEDTLS_ERR_NET_SEND_FAILED ||
+      tlsErr == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+    return ErrorKind::ConnectionLost;
+  }
+  if (tlsErr == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || tlsErr == MBEDTLS_ERR_SSL_INVALID_RECORD ||
+      tlsErr == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+    return ErrorKind::TlsCert;
+  }
+  if (tlsErr < 0 && tlsErr != -1 && tlsErr != MBEDTLS_ERR_NET_CONNECT_FAILED) return ErrorKind::TlsHandshake;
+  if (status == HTTPC_ERROR_CONNECTION_REFUSED || tlsErr == MBEDTLS_ERR_NET_CONNECT_FAILED) {
+    IPAddress ip;
+    if (!host.isEmpty() && !WiFi.hostByName(host.c_str(), ip)) return ErrorKind::DnsFailed;
+    return ErrorKind::ConnectFailed;
+  }
+  return ErrorKind::Unknown;
+}
+
+Response finish(int status, const String& host) {
   Response r;
   r.status = status;
-  if (status > 0) r.body = g_http->getString();
+  if (status > 0) {
+    r.body = g_http->getString();
+    g_http->end();
+    return r;
+  }
+  char tlsBuf[80] = {};
+  if (g_client) r.tlsError = g_client->lastError(tlsBuf, sizeof(tlsBuf));
   g_http->end();
+  r.error = classifyTransportError(status, r.tlsError, host);
+  Serial.printf("[net] err=%d kind=%d tls=%d (%s) wifi=%d rssi=%d heap=%u/%u host=%s\n", status,
+                static_cast<int>(r.error), r.tlsError, tlsBuf, static_cast<int>(WiFi.status()), WiFi.RSSI(),
+                static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()),
+                host.c_str());
+  closeConnections();
   return r;
+}
+
+Response beginFailureResponse() {
+  const ErrorKind kind =
+      !connected() ? ErrorKind::WifiLost
+                   : (ESP.getMaxAllocHeap() < kMinTlsAllocBytes ? ErrorKind::LowMemory : ErrorKind::ConnectFailed);
+  return Response{-1, String(), kind, 0};
+}
+
+bool shouldRetryTransport(const Response& r) {
+  return r.status < 0 && r.error != ErrorKind::LowMemory && r.error != ErrorKind::WifiLost && connected();
 }
 
 }  // namespace
@@ -81,6 +154,7 @@ std::vector<Network> scan() {
 ConnectResult connect(const std::string& ssid, const std::string& password, uint32_t timeoutMs, CancelFn cancel) {
   WiFi.persistent(false);  // credentials live in our own NVS namespace
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // keep Wi-Fi awake during sync so TLS handshakes do not stall
   WiFi.setAutoReconnect(true);
   WiFi.begin(ssid.c_str(), password.empty() ? nullptr : password.c_str());
   const uint32_t start = millis();
@@ -138,16 +212,48 @@ bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelF
 
 Response request(const char* method, const String& url, const String& bearer, const char* contentType,
                  const String& body) {
-  if (!beginRequest(url, bearer, contentType)) return Response{-1, String()};
-  // HTTPClient takes a mutable pointer but does not modify the payload.
-  return finish(g_http->sendRequest(method, reinterpret_cast<uint8_t*>(const_cast<char*>(body.c_str())), body.length()));
+  Response r;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    String host;
+    if (!beginRequest(url, bearer, contentType, host)) {
+      closeConnections();
+      r = beginFailureResponse();
+    } else {
+      // HTTPClient takes a mutable pointer but does not modify the payload.
+      r = finish(g_http->sendRequest(method, reinterpret_cast<uint8_t*>(const_cast<char*>(body.c_str())), body.length()),
+                 host);
+    }
+    if (attempt == 0 && shouldRetryTransport(r)) {
+      closeConnections();
+      delay(350);
+      if (connected()) continue;
+    }
+    break;
+  }
+  return r;
 }
 
 Response upload(const char* method, const String& url, const String& bearer, const char* contentType, FsFile& file,
                 size_t size) {
-  if (!beginRequest(url, bearer, contentType)) return Response{-1, String()};
-  if (size == 0) return finish(g_http->sendRequest(method, static_cast<uint8_t*>(nullptr), 0));
-  return finish(g_http->sendRequest(method, &file, size));
+  Response r;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    String host;
+    if (!beginRequest(url, bearer, contentType, host)) {
+      closeConnections();
+      r = beginFailureResponse();
+    } else if (size == 0) {
+      r = finish(g_http->sendRequest(method, static_cast<uint8_t*>(nullptr), 0), host);
+    } else {
+      r = finish(g_http->sendRequest(method, &file, size), host);
+    }
+    if (attempt == 0 && shouldRetryTransport(r) && (size == 0 || file.seekSet(0))) {
+      closeConnections();
+      delay(350);
+      if (connected()) continue;
+    }
+    break;
+  }
+  return r;
 }
 
 void closeConnections() {
@@ -157,6 +263,7 @@ void closeConnections() {
   delete g_client;
   g_http = nullptr;
   g_client = nullptr;
+  g_lastHost = "";
 }
 
 }  // namespace net

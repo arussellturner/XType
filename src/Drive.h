@@ -1,6 +1,7 @@
 // Google Drive backup: OAuth device flow (approve on a phone) and one-way upload
 // of new and changed notes into a Drive folder named "XType".
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace drive {
@@ -16,11 +17,15 @@ struct Ui {
   virtual bool cancelled() = 0;
 };
 
+enum class FailureKind { None, Cancelled, Network, Wifi, Auth, Config, Storage, Server };
+
 struct Result {
   bool ok = false;
   int uploaded = 0;
   int unchanged = 0;
   int failed = 0;
+  FailureKind failureKind = FailureKind::None;
+  std::string title;    // short screen title on failure (empty uses default)
   std::string message;  // what to tell the user (always set)
 };
 
@@ -28,7 +33,7 @@ struct Result {
 bool configured();
 
 // Runs a full sync. Wi-Fi must be connected and the clock set.
-Result sync(Ui& ui);
+Result sync(Ui& ui, const char* wifiSsid = nullptr);
 
 // Call after a note is renamed on the card: keeps its Drive file associated, and
 // has the next sync rename that file instead of uploading a second copy.
@@ -40,5 +45,6 @@ void noteRenamed(const std::string& from, const std::string& to);
 // old account's Drive are left alone.
 void signOut();
 bool signedIn();
+uint32_t lastSyncedAt();
 
 }  // namespace drive

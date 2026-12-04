@@ -4,6 +4,8 @@
 #include <ArduinoJson.h>
 #include <SDCardManager.h>
 
+#include <cctype>
+#include <cstring>
 #include <vector>
 
 #include "Net.h"
@@ -42,6 +44,13 @@ struct Session {
   Config cfg;
   String accessToken;
   Ui* ui = nullptr;
+  std::string wifiSsid;
+};
+
+struct ErrorInfo {
+  FailureKind kind = FailureKind::None;
+  std::string title;
+  std::string body;
 };
 
 #ifndef XTYPE_DEFAULT_GOOGLE_CLIENT_ID
@@ -99,27 +108,120 @@ bool loadConfig(Config& cfg) {
 
 String enc(const String& v) { return String(xcore::urlEncode(std::string(v.c_str())).c_str()); }
 
-std::string describe(const net::Response& r) {
-  char buf[96];
-  if (r.status < 0) {
-    snprintf(buf, sizeof(buf), "Network error (%d). Check the Wi-Fi connection and try again.", r.status);
-    return buf;
+bool containsIgnoreCase(const char* haystack, const char* needle) {
+  if (!haystack || !needle || !*needle) return false;
+  const size_t nlen = strlen(needle);
+  for (const char* p = haystack; *p; ++p) {
+    size_t i = 0;
+    while (i < nlen && p[i] &&
+           std::tolower(static_cast<unsigned char>(p[i])) == std::tolower(static_cast<unsigned char>(needle[i]))) {
+      ++i;
+    }
+    if (i == nlen) return true;
   }
-  // Prefer Google's own error text when the body carries one.
+  return false;
+}
+
+std::string connectedOn(const Session& s) {
+  return s.wifiSsid.empty() ? std::string("Wi-Fi is connected") : "Connected to \"" + s.wifiSsid + "\"";
+}
+
+ErrorInfo unexpectedReply() {
+  return {FailureKind::Network, "Unexpected reply",
+          "Got an unexpected reply instead of Google Drive.\n\nIf you're on hotel or cafe Wi-Fi, it may need a "
+          "browser login. Try switching to a phone hotspot under Wi-Fi."};
+}
+
+ErrorInfo describe(const Session& s, const net::Response& r) {
+  if (r.status < 0) {
+    switch (r.error) {
+      case net::ErrorKind::WifiLost:
+        return {FailureKind::Wifi, "Wi-Fi disconnected",
+                "Lost the Wi-Fi connection during sync.\n\nMove closer to your router or hotspot, or switch to "
+                "another network under Wi-Fi, then try again."};
+      case net::ErrorKind::DnsFailed:
+        return {FailureKind::Network, "No internet access",
+                connectedOn(s) + ", but couldn't look up Google Drive.\n\nCheck that this network has internet "
+                                 "access (open a webpage on your phone to clear any login page), or switch to a phone "
+                                 "hotspot under Wi-Fi."};
+      case net::ErrorKind::TlsCert:
+        return {FailureKind::Network, "Secure connection blocked",
+                connectedOn(s) + ", but the secure connection to Google was rejected.\n\nHotel or cafe Wi-Fi login "
+                                 "pages or a wrong clock can cause this. Try a phone hotspot or another network under "
+                                 "Wi-Fi."};
+      case net::ErrorKind::TlsHandshake:
+        return {FailureKind::Network, "Couldn't connect securely",
+                connectedOn(s) + ", but the secure handshake with Google Drive failed.\n\nTry again in a moment. If it "
+                                 "keeps happening, switch to a phone hotspot or another network under Wi-Fi."};
+      case net::ErrorKind::ConnectFailed:
+        return {FailureKind::Network, "Can't reach Google Drive",
+                connectedOn(s) + ", but Google Drive didn't answer.\n\nCheck that this network has internet access "
+                                 "and isn't blocking Google, or switch to a phone hotspot under Wi-Fi."};
+      case net::ErrorKind::ConnectionLost:
+        return {FailureKind::Network, "Connection dropped",
+                "The connection to Google Drive cut out mid-transfer.\n\nTry syncing again—notes already uploaded were "
+                "saved. If it keeps dropping, move closer to your router or switch networks under Wi-Fi."};
+      case net::ErrorKind::Timeout:
+        return {FailureKind::Network, "Google Drive timed out",
+                connectedOn(s) + ", but Google Drive took too long to respond.\n\nTry again in a moment, move closer "
+                                 "to your router, or switch to a faster network under Wi-Fi."};
+      case net::ErrorKind::LowMemory:
+        return {FailureKind::Storage, "Low memory during sync",
+                "XType ran low on memory while opening a secure connection.\n\nTry sleeping and waking XType (hold "
+                "Power, then wake) and syncing again from the Home screen."};
+      case net::ErrorKind::None:
+      case net::ErrorKind::Unknown:
+        break;
+    }
+    return {FailureKind::Network, "Network error",
+            connectedOn(s) + ", but couldn't talk to Google Drive.\n\nTry again in a moment, or switch to a phone "
+                             "hotspot or another network under Wi-Fi."};
+  }
+
   JsonDocument doc;
-  if (!deserializeJson(doc, r.body)) {
-    const char* msg = doc["error"]["message"] | static_cast<const char*>(nullptr);
+  const bool parsed = !deserializeJson(doc, r.body);
+  const char* msg = nullptr;
+  const char* reason = nullptr;
+  if (parsed) {
+    msg = doc["error"]["message"] | static_cast<const char*>(nullptr);
     if (!msg) msg = doc["error_description"] | static_cast<const char*>(nullptr);
     if (!msg && doc["error"].is<const char*>()) msg = doc["error"].as<const char*>();
-    if (msg) {
-      std::string s = "Google said: ";
-      s += msg;
-      if (s.size() > 200) s.resize(200);
-      return s;
-    }
+    reason = doc["error"]["errors"][0]["reason"] | static_cast<const char*>(nullptr);
   }
-  snprintf(buf, sizeof(buf), "Google returned HTTP %d.", r.status);
-  return buf;
+
+  if (r.status == 401) {
+    return {FailureKind::Auth, "Google sign-in expired",
+            "Google didn't accept this device's saved sign-in.\n\nOpen Sync / Save, choose Disconnect Google Drive, "
+            "and sync again to sign in fresh."};
+  }
+  if (r.status == 403) {
+    if (containsIgnoreCase(msg, "quota") || containsIgnoreCase(reason, "storageQuotaExceeded")) {
+      return {FailureKind::Server, "Google Drive is full",
+              "Your Google Drive storage is full.\n\nFree up space in Google Drive, then try syncing again."};
+    }
+    return {FailureKind::Auth, "Google Drive refused access",
+            "Google Drive denied access to backup files.\n\nOpen Sync / Save, choose Disconnect Google Drive, and sync "
+            "again to grant access fresh."};
+  }
+  if (r.status == 429 || (r.status >= 500 && r.status <= 599)) {
+    return {FailureKind::Server, "Google Drive is busy",
+            "Google Drive had a temporary server error.\n\nWait a minute and try syncing again."};
+  }
+
+  std::string body;
+  if (msg && *msg) {
+    body = "Google Drive couldn't complete the request: ";
+    std::string detail = msg;
+    if (detail.size() > 140) detail.resize(140);
+    body += detail;
+    if (body.back() != '.') body += '.';
+  } else {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Google Drive returned an unexpected error (HTTP %d).", r.status);
+    body = buf;
+  }
+  body += "\n\nTry syncing again, or disconnect and reconnect Google Drive under Sync / Save.";
+  return {FailureKind::Server, "Google Drive error", body};
 }
 
 // Waits `ms`, polling for cancel. Returns false if cancelled.
@@ -135,17 +237,17 @@ bool waitMs(Session& s, uint32_t ms) {
 // --- OAuth ---------------------------------------------------------------------
 
 // Device flow: show a code, wait for the user to approve it on another device.
-bool deviceSignIn(Session& s, std::string& err) {
+bool deviceSignIn(Session& s, ErrorInfo& err) {
   s.ui->status("Contacting Google...");
   const String body = "client_id=" + enc(s.cfg.clientId) + "&scope=" + enc(kScope);
   const net::Response r = net::request("POST", kDeviceCodeUrl, "", kForm, body);
   if (!r.ok()) {
-    err = describe(r);
+    err = describe(s, r);
     return false;
   }
   JsonDocument doc;
   if (deserializeJson(doc, r.body)) {
-    err = "Unexpected reply from Google.";
+    err = unexpectedReply();
     return false;
   }
   const String deviceCode = doc["device_code"] | "";
@@ -154,7 +256,7 @@ bool deviceSignIn(Session& s, std::string& err) {
   uint32_t intervalMs = (doc["interval"] | 5) * 1000u;
   const uint32_t expiresMs = (doc["expires_in"] | 1800) * 1000u;
   if (!deviceCode.length() || !userCode.length()) {
-    err = "Unexpected reply from Google.";
+    err = unexpectedReply();
     return false;
   }
   s.ui->showSignIn(url.c_str(), userCode.c_str());
@@ -166,13 +268,13 @@ bool deviceSignIn(Session& s, std::string& err) {
   int networkErrors = 0;
   while (millis() - start < expiresMs) {
     if (!waitMs(s, intervalMs)) {
-      err = "Sign-in cancelled.";
+      err = {FailureKind::Cancelled, "Sync cancelled", "Sign-in cancelled."};
       return false;
     }
     const net::Response p = net::request("POST", kTokenUrl, "", kForm, pollBody);
     if (p.status < 0) {
       if (++networkErrors > kMaxPollNetworkErrors) {
-        err = describe(p);
+        err = describe(s, p);
         return false;
       }
       continue;
@@ -184,7 +286,9 @@ bool deviceSignIn(Session& s, std::string& err) {
     if (access.length()) {
       const String refresh = tok["refresh_token"] | "";
       if (!refresh.length()) {
-        err = "Google did not return a refresh token.";
+        err = {FailureKind::Auth, "Google sign-in failed",
+               "Google did not return a refresh token.\n\nTry syncing again and make sure you approve access on the "
+               "phone."};
         return false;
       }
       storage::saveRefreshToken(refresh.c_str());
@@ -198,21 +302,22 @@ bool deviceSignIn(Session& s, std::string& err) {
       continue;
     }
     if (error == "access_denied") {
-      err = "Sign-in was declined on the phone.";
+      err = {FailureKind::Auth, "Sign-in declined",
+             "Sign-in was declined on the phone.\n\nRun sync again when you're ready to connect Google Drive."};
     } else if (error == "expired_token") {
-      err = "The sign-in code expired. Run sync again for a new one.";
+      err = {FailureKind::Auth, "Sign-in code expired", "The sign-in code expired.\n\nRun sync again for a new one."};
     } else {
-      err = describe(p);
+      err = describe(s, p);
     }
     return false;
   }
-  err = "The sign-in code expired. Run sync again for a new one.";
+  err = {FailureKind::Auth, "Sign-in code expired", "The sign-in code expired.\n\nRun sync again for a new one."};
   return false;
 }
 
 enum class RefreshOutcome { Ok, NeedSignIn, Error };
 
-RefreshOutcome refreshAccess(Session& s, std::string& err) {
+RefreshOutcome refreshAccess(Session& s, ErrorInfo& err) {
   const std::string refresh = storage::loadRefreshToken();
   if (refresh.empty()) return RefreshOutcome::NeedSignIn;
   const String body = "client_id=" + enc(s.cfg.clientId) + "&client_secret=" + enc(s.cfg.clientSecret) +
@@ -229,11 +334,11 @@ RefreshOutcome refreshAccess(Session& s, std::string& err) {
     storage::saveRefreshToken("");
     return RefreshOutcome::NeedSignIn;
   }
-  err = describe(r);
+  err = describe(s, r);
   return RefreshOutcome::Error;
 }
 
-bool authorize(Session& s, std::string& err) {
+bool authorize(Session& s, ErrorInfo& err) {
   switch (refreshAccess(s, err)) {
     case RefreshOutcome::Ok:
       return true;
@@ -251,8 +356,8 @@ bool authorize(Session& s, std::string& err) {
 net::Response api(Session& s, const char* method, const String& url, const char* contentType, const String& body) {
   net::Response r = net::request(method, url, s.accessToken, contentType, body);
   if (r.status == 401) {
-    std::string err;
-    if (refreshAccess(s, err) == RefreshOutcome::Ok) r = net::request(method, url, s.accessToken, contentType, body);
+    ErrorInfo ignored;
+    if (refreshAccess(s, ignored) == RefreshOutcome::Ok) r = net::request(method, url, s.accessToken, contentType, body);
   }
   return r;
 }
@@ -260,8 +365,8 @@ net::Response api(Session& s, const char* method, const String& url, const char*
 net::Response apiUpload(Session& s, const String& url, FsFile& file, size_t size) {
   net::Response r = net::upload("PATCH", url, s.accessToken, kNoteMime, file, size);
   if (r.status == 401) {
-    std::string err;
-    if (refreshAccess(s, err) == RefreshOutcome::Ok && file.seekSet(0)) {
+    ErrorInfo ignored;
+    if (refreshAccess(s, ignored) == RefreshOutcome::Ok && file.seekSet(0)) {
       r = net::upload("PATCH", url, s.accessToken, kNoteMime, file, size);
     }
   }
@@ -281,12 +386,12 @@ String queryLiteral(const String& v) {
 }
 
 // Finds a file id by search query; "" if none. `ok` is false on an API error.
-String findOne(Session& s, const String& query, bool& ok, std::string& err) {
+String findOne(Session& s, const String& query, bool& ok, ErrorInfo& err) {
   const String url = String(kFilesUrl) + "?spaces=drive&pageSize=1&fields=files(id)&q=" + enc(query);
   const net::Response r = api(s, "GET", url, nullptr, "");
   ok = r.ok();
   if (!ok) {
-    err = describe(r);
+    err = describe(s, r);
     return "";
   }
   JsonDocument doc;
@@ -294,7 +399,7 @@ String findOne(Session& s, const String& query, bool& ok, std::string& err) {
   return doc["files"][0]["id"] | "";
 }
 
-String createFile(Session& s, const String& name, const char* mime, const String& parent, std::string& err) {
+String createFile(Session& s, const String& name, const char* mime, const String& parent, ErrorInfo& err) {
   JsonDocument meta;
   meta["name"] = name;
   meta["mimeType"] = mime;
@@ -303,29 +408,29 @@ String createFile(Session& s, const String& name, const char* mime, const String
   serializeJson(meta, body);
   const net::Response r = api(s, "POST", String(kFilesUrl) + "?fields=id", kJson, body);
   if (!r.ok()) {
-    err = describe(r);
+    err = describe(s, r);
     return "";
   }
   JsonDocument doc;
   if (deserializeJson(doc, r.body)) {
-    err = "Unexpected reply from Google.";
+    err = unexpectedReply();
     return "";
   }
   const String id = doc["id"] | "";
-  if (!id.length()) err = "Unexpected reply from Google.";
+  if (!id.length()) err = unexpectedReply();
   return id;
 }
 
 // Returns the id of a usable "XType" folder: the remembered one if it still
 // exists, else one found by name, else a new one.
-String ensureFolder(Session& s, const String& remembered, std::string& err) {
+String ensureFolder(Session& s, const String& remembered, ErrorInfo& err) {
   if (remembered.length()) {
     const net::Response r = api(s, "GET", String(kFilesUrl) + "/" + enc(remembered) + "?fields=id,trashed", nullptr, "");
     if (r.ok()) {
       JsonDocument doc;
       if (!deserializeJson(doc, r.body) && !(doc["trashed"] | false)) return remembered;
     } else if (r.status != 404) {
-      err = describe(r);
+      err = describe(s, r);
       return "";
     }
   }
@@ -386,7 +491,7 @@ void loadManifest(JsonDocument& manifest) {
 
 // Uploads one note. Returns true on success and records it in the manifest.
 bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, const std::string& name, uint32_t crc,
-                uint32_t size, std::string& err) {
+                uint32_t size, ErrorInfo& err) {
   const String driveName = String(name.c_str()) + ".rtf";
   JsonObject files = manifest["files"].as<JsonObject>();
   String id = files[name.c_str()]["id"] | "";
@@ -402,7 +507,7 @@ bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, cons
     if (r.status == 404) {
       id = "";  // gone from Drive: upload as a new file under the new name
     } else if (!r.ok()) {
-      err = describe(r);
+      err = describe(s, r);
       return false;
     }
   }
@@ -421,7 +526,8 @@ bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, cons
     }
     FsFile f = SdMan.open(storage::notePath(name).c_str(), O_RDONLY);
     if (!f) {
-      err = "Could not read the note from the SD card.";
+      err = {FailureKind::Storage, "Could not read note",
+             "Could not read \"" + name + "\" from the SD card.\n\nCheck that the card is seated properly."};
       return false;
     }
     const String url = String(kUploadUrl) + "/" + enc(id) + "?uploadType=media&fields=id";
@@ -438,7 +544,7 @@ bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, cons
       id = "";  // deleted on Drive: make a new file
       continue;
     }
-    err = describe(r);
+    err = describe(s, r);
     return false;
   }
   return false;
@@ -469,30 +575,53 @@ void signOut() {
   storage::saveRefreshToken("");
   // The folder and file ids on record belong to the account being left. Without
   // them the next sync finds or makes the folder in whichever account signs in,
-  // and uploads every note to it.
+  // and uploads every note to it. Files already in the old account's Drive stay
+  // where they are.
   JsonDocument manifest;
   loadManifest(manifest);
   manifest["files"].to<JsonObject>();
   manifest["folderId"] = "";
+  manifest["lastSyncAt"] = 0;
   saveManifest(manifest);
 }
 
-Result sync(Ui& ui) {
+uint32_t lastSyncedAt() {
+  JsonDocument manifest;
+  loadManifest(manifest);
+  uint32_t at = manifest["lastSyncAt"] | 0u;
+  if (at != 0) return at;
+  // Backward-compatible fallback for sync.json written before lastSyncAt existed.
+  JsonObject files = manifest["files"].as<JsonObject>();
+  for (JsonPair kv : files) {
+    const uint32_t fileAt = kv.value()["at"] | 0u;
+    if (fileAt > at) at = fileAt;
+  }
+  return at;
+}
+
+Result sync(Ui& ui, const char* wifiSsid) {
   Result res;
   Session s;
   s.ui = &ui;
+  if (wifiSsid) s.wifiSsid = wifiSsid;
   if (!loadConfig(s.cfg)) {
+    res.failureKind = FailureKind::Config;
+    res.title = "Google Drive not set up";
     res.message = "Google sign-in is not set up yet. Add your client ID and secret to /XType/config.json on the SD "
                   "card (see the setup guide).";
     return res;
   }
 
-  std::string err;
+  ErrorInfo err;
   if (!authorize(s, err)) {
-    res.message = err;
+    res.failureKind = err.kind;
+    res.title = err.title;
+    res.message = err.body;
     return res;
   }
   if (ui.cancelled()) {
+    res.failureKind = FailureKind::Cancelled;
+    res.title = "Sync cancelled";
     res.message = "Sync cancelled.";
     return res;
   }
@@ -502,7 +631,15 @@ Result sync(Ui& ui) {
   loadManifest(manifest);
   const String folderId = ensureFolder(s, manifest["folderId"] | "", err);
   if (!folderId.length()) {
-    res.message = err.empty() ? "Could not create the Drive folder." : err;
+    if (err.body.empty()) {
+      res.failureKind = FailureKind::Network;
+      res.title = "Could not open Drive folder";
+      res.message = "Could not find or create the XType folder in Google Drive.\n\nTry syncing again.";
+    } else {
+      res.failureKind = err.kind;
+      res.title = err.title;
+      res.message = err.body;
+    }
     return res;
   }
   if (String(manifest["format"] | "") != kNoteFormat) {
@@ -549,6 +686,10 @@ Result sync(Ui& ui) {
     uint32_t words = 0;
     if (!fileChecksum(storage::notePath(name), crc, size, words)) {
       ++res.failed;
+      if (err.body.empty()) {
+        err = {FailureKind::Storage, "Could not read note",
+               "Could not read \"" + name + "\" from the SD card.\n\nCheck that the card is seated properly."};
+      }
       continue;
     }
     JsonObject entry = manifest["files"][name.c_str()].as<JsonObject>();
@@ -583,24 +724,41 @@ Result sync(Ui& ui) {
       saveManifest(manifest);
     } else {
       ++res.failed;
+      if (err.kind == FailureKind::Network || err.kind == FailureKind::Wifi || err.kind == FailureKind::Auth ||
+          err.kind == FailureKind::Server || err.kind == FailureKind::Storage) {
+        break;
+      }
     }
+  }
+  const bool ok = !cancelled && res.failed == 0;
+  if (ok) {
+    const uint32_t syncedNow = storage::now();
+    if (syncedNow != 0) manifest["lastSyncAt"] = syncedNow;
   }
   saveManifest(manifest);
   storage::recordSynced(synced);
 
-  char summary[200];
   if (cancelled) {
-    snprintf(summary, sizeof(summary), "Sync cancelled. %d uploaded before stopping.", res.uploaded);
+    res.failureKind = FailureKind::Cancelled;
+    res.title = "Sync cancelled";
+    res.message = "Sync cancelled. " + std::to_string(res.uploaded) +
+                  (res.uploaded == 1 ? " note uploaded before stopping." : " notes uploaded before stopping.");
   } else if (res.failed > 0) {
-    snprintf(summary, sizeof(summary), "%d uploaded, %d already up to date, %d FAILED. %s", res.uploaded, res.unchanged,
-             res.failed, err.c_str());
+    res.failureKind = err.kind == FailureKind::None ? FailureKind::Network : err.kind;
+    res.title = err.title.empty() ? "Google Drive" : err.title;
+    if (res.uploaded > 0) {
+      res.message = "Uploaded " + std::to_string(res.uploaded) +
+                    (res.uploaded == 1 ? " note" : " notes") + " before stopping.\n\n" + err.body;
+    } else {
+      res.message = err.body;
+    }
   } else if (res.uploaded == 0) {
-    snprintf(summary, sizeof(summary), "Everything is already backed up (%d notes).", res.unchanged);
+    res.message = "Everything is already backed up (" + std::to_string(res.unchanged) +
+                  (res.unchanged == 1 ? " note)." : " notes).");
   } else {
-    snprintf(summary, sizeof(summary), "%d uploaded, %d already up to date.", res.uploaded, res.unchanged);
+    res.message = std::to_string(res.uploaded) + " uploaded, " + std::to_string(res.unchanged) + " already up to date.";
   }
-  res.message = summary;
-  res.ok = !cancelled && res.failed == 0;
+  res.ok = ok;
   return res;
 }
 

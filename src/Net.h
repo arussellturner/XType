@@ -33,9 +33,24 @@ void off();
 bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh = nullptr,
                bool* cancelled = nullptr);
 
+enum class ErrorKind {
+  None,
+  WifiLost,        // Wi-Fi dropped mid-request
+  DnsFailed,       // Could not resolve hostname (no internet / DNS / captive portal)
+  TlsCert,         // Certificate/clock mismatch or captive portal intercepting HTTPS
+  TlsHandshake,    // TLS handshake error
+  ConnectFailed,   // TCP connect failed (no internet, blocked, or unreachable)
+  ConnectionLost,  // Connection dropped mid-transfer (weak signal / dropped socket)
+  Timeout,         // Read/server timeout
+  LowMemory,       // Insufficient heap for TLS/HTTP
+  Unknown,         // Other transport error
+};
+
 struct Response {
   int status = 0;  // HTTP status, or a negative HTTPClient error code
   String body;
+  ErrorKind error = ErrorKind::None;
+  int tlsError = 0;  // mbedTLS error code when available (negative)
   bool ok() const { return status >= 200 && status < 300; }
 };
 

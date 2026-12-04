@@ -793,6 +793,7 @@ static void testLiveEditorFuzz(bool validUtf8, uint32_t seed) {
 static void testCanvasAndUi() {
   std::vector<uint8_t> fb(Canvas::kBufferBytes + 64, 0xAA);  // guard bytes after the buffer
   Canvas c(fb.data());
+  CHECK(c.orientation() == Orientation::Landscape && c.width() == 800 && c.height() == 480);
   for (int o = 0; o < kOrientationCount; ++o) {
     c.setOrientation(static_cast<Orientation>(o));
     c.clear();

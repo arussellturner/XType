@@ -3,7 +3,31 @@
 // flasher preserves X4 settings (NVS) and blocks unsafe layouts or bad images.
 
 export const APP_SLOT_BYTES = 0x640000;
+export const X3_STOCK_SLOT_BYTES = 0x770000;
 export const ESP32C3_EXPECTED_FLASH_SIZE = "16MB";
+
+const CRC32_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    tbl[i] = c >>> 0;
+  }
+  return tbl;
+})();
+
+export function crc32(bytes, init = 0) {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new TypeError("crc32() expects a Uint8Array");
+  }
+  let crc = (init ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = (CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8)) >>> 0;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 export function parsePartitionTable(bytes) {
   if (!(bytes instanceof Uint8Array)) {
@@ -123,6 +147,31 @@ export function classifyLayout(parsed) {
     };
   }
 
+  if (
+    ota0 &&
+    ota1 &&
+    ota0.offset === 0x10000 &&
+    ota0.size === X3_STOCK_SLOT_BYTES &&
+    ota1.offset === 0x780000 &&
+    ota1.size === X3_STOCK_SLOT_BYTES &&
+    otadata &&
+    otadata.offset === 0xe000 &&
+    otadata.size === 0x2000 &&
+    !launcher &&
+    !factory
+  ) {
+    return {
+      id: "stock_x3",
+      label: "Stock Xteink X3 two-slot layout (stock in ota_0, XType in ota_1)",
+      nvsSize,
+      nvsPreserved5Pages,
+      canUpdateXtypeOnly: true,
+      xtypeUpdateOffset: ota1.offset,
+      xtypeSlotSize: ota1.size,
+      isDual: true,
+    };
+  }
+
   return {
     id: "unknown",
     label: parsed.entries.length === 0 ? "Blank or unreadable partition table" : "Unrecognized partition layout",
@@ -149,6 +198,43 @@ export function dualBootBlankSegment(parsed) {
     size: 0x3000,
     note: "Blanking 0xD000-0xDFFF (new settings page) and otadata (0xE000-0xFFFF) while preserving existing settings (0x9000-0xCFFF).",
   };
+}
+
+export function buildOta1BootRecord(otadataBytes) {
+  if (!(otadataBytes instanceof Uint8Array) || otadataBytes.length < 0x2000) {
+    throw new Error("Current otadata (0x2000 bytes) is required to select slot ota_1 on stock X3.");
+  }
+  const view = new DataView(otadataBytes.buffer, otadataBytes.byteOffset, otadataBytes.byteLength);
+  let activeIdx = -1;
+  let activeSeq = 0;
+  for (let idx = 0; idx < 2; idx++) {
+    const off = idx * 0x1000;
+    const seq = view.getUint32(off, true);
+    if (seq === 0xffffffff) continue;
+    const state = view.getUint32(off + 24, true);
+    const storedCrc = view.getUint32(off + 28, true);
+    const expectedCrc = crc32(otadataBytes.subarray(off, off + 4), 0xffffffff);
+    if (storedCrc !== expectedCrc || state === 3 || state === 4) continue;
+    if (activeIdx < 0 || seq > activeSeq) {
+      activeIdx = idx;
+      activeSeq = seq;
+    }
+  }
+  if (activeIdx >= 0 && (activeSeq - 1) % 2 === 1) {
+    return { skip: true, activeSeq };
+  }
+  let newSeq = (activeSeq + 1) >>> 0;
+  while ((newSeq - 1) % 2 !== 1) {
+    newSeq = (newSeq + 1) >>> 0;
+  }
+  const record = new Uint8Array(32).fill(0xff);
+  const recView = new DataView(record.buffer);
+  recView.setUint32(0, newSeq, true);
+  recView.setUint32(24, 0xffffffff, true);
+  const crc = crc32(record.subarray(0, 4), 0xffffffff);
+  recView.setUint32(28, crc, true);
+  const address = activeIdx === 0 ? 0xf000 : 0xe000;
+  return { skip: false, address, seq: newSeq, crc, record };
 }
 
 export function validateAppImage(bytes, maxBytes = APP_SLOT_BYTES, name = "image") {
@@ -217,6 +303,21 @@ export function buildFlashPlan(mode, parsed, images) {
     ];
   }
 
+  if (mode === "x3_stock_dual") {
+    if (layout.id !== "stock_x3") {
+      throw new Error(
+        `Side-by-Side with Stock X3 requires the stock X3 two-slot partition layout (detected: ${layout.label}).`
+      );
+    }
+    validateAppImage(images.xtype, layout.xtypeSlotSize || X3_STOCK_SLOT_BYTES, "XType image");
+    const rec = buildOta1BootRecord(images.otadataCurrent);
+    const plan = [{ label: "XType firmware (slot 1)", address: 0x780000, data: images.xtype }];
+    if (!rec.skip) {
+      plan.push({ label: "Select XType slot (otadata)", address: rec.address, data: rec.record });
+    }
+    return plan;
+  }
+
   if (mode === "update_xtype") {
     if (!layout.canUpdateXtypeOnly) {
       throw new Error(`Cannot update XType in place on this partition layout (${layout.label}). Choose Dual Boot or XType Only instead.`);
@@ -228,8 +329,13 @@ export function buildFlashPlan(mode, parsed, images) {
   }
 
   if (mode === "reset_otadata") {
+    if (layout.id === "stock_x3") {
+      const rec = buildOta1BootRecord(images.otadataCurrent);
+      if (rec.skip) return [];
+      return [{ label: "Select XType slot (otadata)", address: rec.address, data: rec.record }];
+    }
     if (!layout.isDual) {
-      throw new Error("Force boot to XType only applies to the two-slot XType + CrossPoint layout.");
+      throw new Error("Force boot to XType only applies to two-slot layouts (XType + CrossPoint or stock X3).");
     }
     return [
       { label: "Blank boot selection record (otadata)", address: 0xe000, data: new Uint8Array(0x2000).fill(0xff) },

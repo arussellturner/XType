@@ -175,7 +175,7 @@ EM_JS(int, js_load_state_len, (), {
   if (b && b.aborted) return 0;
   let raw = "";
   try {
-    raw = localStorage.getItem("xtype_emu_v2") || "";
+    raw = localStorage.getItem("xtype_emu_v3") || "";
   } catch (_) {
     raw = "";
   }
@@ -194,7 +194,7 @@ EM_JS(void, js_save_state_str, (const char* dataPtr), {
   if (!b || b.aborted) return;
   const raw = UTF8ToString(dataPtr);
   try {
-    localStorage.setItem("xtype_emu_v2", raw);
+    localStorage.setItem("xtype_emu_v3", raw);
   } catch (_) {}
   if (typeof b.onNotesChanged === "function") b.onNotesChanged();
 });
@@ -221,6 +221,7 @@ struct EmuStore {
   std::vector<storage::WifiCredential> wifi;
   std::string tz = "PST8PDT,M3.2.0,M11.1.0";
   bool driveSignedIn = false;
+  uint32_t driveLastSyncedAt = 0;
   bool driveWaitingApproval = false;
   bool driveApproved = false;
   std::string powerState = "active";  // active, sleeping, launcher, crosspoint
@@ -328,6 +329,7 @@ void saveStore() {
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
   out += "tz=" + hexEncode(g_store.tz) + "\n";
   out += "driveSignedIn=" + std::to_string(g_store.driveSignedIn ? 1 : 0) + "\n";
+  out += "driveLastSyncedAt=" + std::to_string(g_store.driveLastSyncedAt) + "\n";
   for (const std::string& r : g_store.settings.recent) {
     out += "recent=" + hexEncode(r) + "\n";
   }
@@ -371,13 +373,13 @@ void seedDefaults() {
     appendRich(s, "Quick tips\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Press OK or Ctrl/Cmd+, (X4) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
+    appendRich(s, "Press OK or Ctrl/Cmd+, (X3 / X4) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
     appendRich(s, "Use Ctrl/Cmd + B, I, U to style text, or Ctrl/Cmd + Shift + 1/2/3/7/8 for headings & lists.\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Arrow keys move through menus cleanly; use Up from Row 1 on X4 inner menus to focus Back.\n");
+    appendRich(s, "Arrow keys move through menus cleanly; use Up from Row 1 on X3 / X4 inner menus to focus Back.\n");
 
     StoredNote n;
     n.name = "Welcome to XType";
@@ -428,7 +430,9 @@ void seedDefaults() {
   }
 
   g_store.wifi.push_back({"Studio Wi-Fi", "demo-passphrase"});
+  g_store.wifi.push_back({"Phone Hotspot", "demo-hotspot"});
   g_store.settings.fontFamily = 1;  // Sans
+  g_store.settings.orientation = xcore::Orientation::Landscape;
   g_store.settings.lastNote.clear();
   g_store.settings.recent = {"Welcome to XType", "Morning pages", "Field notes"};
   saveStore();
@@ -490,6 +494,8 @@ void ensureLoaded() {
       if (!decoded.empty()) g_store.tz = decoded;
     } else if (k == "driveSignedIn") {
       g_store.driveSignedIn = std::atoi(v.c_str()) != 0;
+    } else if (k == "driveLastSyncedAt") {
+      g_store.driveLastSyncedAt = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10));
     } else if (k == "recent") {
       g_store.settings.recent.push_back(hexDecode(v));
     } else if (k == "wifi") {
@@ -548,6 +554,7 @@ struct BleSim {
   std::vector<freeink::PairedDevice> paired;
   std::vector<freeink::DiscoveredDevice> discovered;
   std::string connectedName = "Demo Keyboard";
+  std::string connectedAddr = "D0:1E:00:00:00:01";
   std::vector<xcore::KeyEvent> queue;
 };
 
@@ -582,10 +589,12 @@ void pumpCommands() {
         g_ble.paired.push_back(d);
       }
       g_ble.connectedName = g_ble.paired.front().name;
+      g_ble.connectedAddr = g_ble.paired.front().addr;
       pushStateToJs();
     } else if (cmd == "btDisconnect") {
       g_ble.connected = false;
       g_ble.connecting = false;
+      g_ble.connectedAddr.clear();
       g_ble.queue.clear();
       pushStateToJs();
     } else if (cmd == "driveApprove") {
@@ -632,14 +641,21 @@ void updateBleTimers() {
   if (g_ble.connecting && now - g_ble.connectStartMs >= 300) {
     g_ble.connecting = false;
     g_ble.connected = true;
-    const char* pickedName = "Demo Keyboard";
+    std::string pickedName = "Demo Keyboard";
     for (const auto& d : g_ble.discovered) {
       if (g_ble.pendingAddr == d.addr) {
         pickedName = d.name;
         break;
       }
     }
+    for (const auto& p : g_ble.paired) {
+      if (g_ble.pendingAddr == p.addr && p.name[0]) {
+        pickedName = p.name;
+        break;
+      }
+    }
     g_ble.connectedName = pickedName;
+    g_ble.connectedAddr = g_ble.pendingAddr;
     bool already = false;
     for (const auto& p : g_ble.paired) {
       if (g_ble.pendingAddr == p.addr) {
@@ -649,10 +665,11 @@ void updateBleTimers() {
     }
     if (!already) {
       freeink::PairedDevice p{};
-      strlcpy(p.name, pickedName, sizeof(p.name));
+      strlcpy(p.name, pickedName.c_str(), sizeof(p.name));
       strlcpy(p.addr, g_ble.pendingAddr.c_str(), sizeof(p.addr));
       g_ble.paired.push_back(p);
     }
+    BleHid.prioritizeBond(g_ble.pendingAddr.c_str());
     pushStateToJs();
   }
 }
@@ -709,6 +726,23 @@ bool BleKeyboardHost::isRunning() const { return g_ble.running; }
 bool BleKeyboardHost::isConnected() const { return g_ble.running && g_ble.connected; }
 bool BleKeyboardHost::isConnecting() const { return g_ble.running && g_ble.connecting; }
 const char* BleKeyboardHost::connectedName() const { return g_ble.connectedName.c_str(); }
+const char* BleKeyboardHost::connectedAddr() const { return g_ble.connectedAddr.c_str(); }
+
+bool BleKeyboardHost::prioritizeBond(const char* addr) {
+  if (!addr || !*addr) return false;
+  for (size_t i = 0; i < g_ble.paired.size(); ++i) {
+    if (std::strcmp(g_ble.paired[i].addr, addr) == 0) {
+      if (i > 0) {
+        const freeink::PairedDevice chosen = g_ble.paired[i];
+        g_ble.paired.erase(g_ble.paired.begin() + static_cast<ptrdiff_t>(i));
+        g_ble.paired.insert(g_ble.paired.begin(), chosen);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 uint8_t BleKeyboardHost::pairedCount() const { return static_cast<uint8_t>(g_ble.paired.size()); }
 
 const PairedDevice& BleKeyboardHost::paired(uint8_t index) const {
@@ -720,8 +754,9 @@ bool BleKeyboardHost::forget(const char* addr) {
   if (!addr) return false;
   for (size_t i = 0; i < g_ble.paired.size(); ++i) {
     if (std::strcmp(g_ble.paired[i].addr, addr) == 0) {
-      if (g_ble.connected && g_ble.connectedName == g_ble.paired[i].name) {
+      if (g_ble.connected && g_ble.connectedAddr == g_ble.paired[i].addr) {
         g_ble.connected = false;
+        g_ble.connectedAddr.clear();
         g_ble.queue.clear();
         pushStateToJs();
       }
@@ -843,8 +878,13 @@ bool begin() {
 bool hasTouch() { return g_isPro; }
 bool hasFrontlight() { return g_isPro; }
 bool hasFrontlightWarmth() { return g_isPro; }
+#ifdef XTYPE_EMU_X3
+bool launcherPresent() { return false; }
+bool otherAppPresent() { return false; }
+#else
 bool launcherPresent() { return !g_isPro; }
 bool otherAppPresent() { return true; }
+#endif
 
 void setFrontlight(bool on, int brightness, int warmth) {
   g_flOn = on && g_isPro;
@@ -853,6 +893,13 @@ void setFrontlight(bool on, int brightness, int warmth) {
 }
 
 void setFastFrames(int) {}
+int defaultFastFrames() {
+#ifdef XTYPE_EMU_X3
+  return 14;
+#else
+  return g_isPro ? 12 : 4;
+#endif
+}
 
 xcore::Canvas& canvas() { return g_canvas; }
 const uint8_t* frameBuffer() { return g_fb; }
@@ -901,6 +948,8 @@ void show(Refresh mode) {
 }
 
 void idle() {}
+
+void parkPanel() {}
 
 bool pollButton(xcore::KeyEvent& ev) {
   pumpCommands();
@@ -1228,15 +1277,25 @@ bool signedIn() {
 void signOut() {
   ensureLoaded();
   g_store.driveSignedIn = false;
+  g_store.driveLastSyncedAt = 0;
   g_store.driveWaitingApproval = false;
   g_store.driveApproved = false;
   saveStore();
   pushStateToJs();
 }
 
+uint32_t lastSyncedAt() {
+  ensureLoaded();
+  uint32_t at = g_store.driveLastSyncedAt;
+  for (const auto& n : g_store.notes) {
+    if (n.syncedAt > at) at = n.syncedAt;
+  }
+  return at;
+}
+
 void noteRenamed(const std::string&, const std::string&) {}
 
-Result sync(Ui& ui) {
+Result sync(Ui& ui, const char*) {
   ensureLoaded();
   Result res;
   if (!g_store.driveSignedIn) {
@@ -1277,6 +1336,8 @@ Result sync(Ui& ui) {
     ++res.uploaded;
   }
   storage::recordSynced(synced);
+  if (nowSec != 0) g_store.driveLastSyncedAt = nowSec;
+  saveStore();
   res.ok = true;
   res.message = "Synced " + std::to_string(res.uploaded) + (res.uploaded == 1 ? " note" : " notes") +
                 " to simulated Google Drive (local browser storage).";

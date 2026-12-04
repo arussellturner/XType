@@ -228,6 +228,23 @@ int main(int argc, char** argv) {
         ui::drawTextEntry(c, "New note", "Type a name, then press Enter.", field, nullptr);
         ui::drawHintBar(c, "Enter: create   Esc: cancel");
         save(c, out + "/entry" + famTag + "_" + oc.tag + ".pbm");
+
+        ui::Menu kbMenu;
+        kbMenu.title = "Keyboard";
+        kbMenu.badge = "Keychron K3";
+        kbMenu.badgeCheck = true;
+        kbMenu.add("Switch to Cardputer BLE");
+        kbMenu.add("Pair a new keyboard", {}, false, {}, true);
+        kbMenu.items.back().ruleAbove = true;
+        kbMenu.add("Forget Keychron K3");
+        kbMenu.items.back().ruleAbove = true;
+        kbMenu.add("Forget Cardputer BLE");
+        kbMenu.selected = 1;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        kbMenu.draw(c, true, true);
+        ui::drawButtonBar(c, icons);
+        save(c, out + "/keyboard" + famTag + "_" + oc.tag + ".pbm");
         ui::setPlainUi(true);
       }
 

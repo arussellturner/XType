@@ -206,6 +206,8 @@ class BleKeyboardHost {
   // The first saved bond. With the radio off it loads the table from flash (begin()
   // loads it again). False when none.
   bool firstSavedBond(PairedHidDevice& out);
+  // Moves a saved bond to slot 0 (preferred for auto-reconnect) and persists.
+  bool prioritizeBond(const char* addr);
   uint8_t pairedCount() const { return bondCount_; }
   const PairedHidDevice& paired(uint8_t i) const;
   void forget(const char* addr);

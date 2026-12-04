@@ -1,8 +1,8 @@
-// Interactive WASM firmware emulator controller for Xteink X4 & X4 Pro.
-// Lazy-loads ./emu/xtype_emu.js when the #emulator tab opens and caches the
-// compiled WebAssembly.Module so switching between X4 and X4 Pro is instant.
+// Interactive WASM firmware emulator controller for Xteink X3, X4 & X4 Pro.
+// Lazy-loads ./emu/xtype_emu_*.js when the #emulator tab opens and caches each
+// compiled WebAssembly.Module so switching devices is instant.
 
-const STORAGE_KEY = "xtype_emu_v2";
+const STORAGE_KEY = "xtype_emu_v3";
 
 const KEY = {
   None: 0,
@@ -41,14 +41,14 @@ const $ = (id) => document.getElementById(id);
 
 const emu = {
   device: "x4",
-  orientation: 0,
-  logicalW: 480,
-  logicalH: 800,
+  orientation: 1,
+  logicalW: 800,
+  logicalH: 480,
   active: false,
   booting: false,
   bridge: null,
-  factoryPromise: null,
-  wasmPromise: null,
+  factories: {},
+  wasms: {},
   lastState: {
     powerState: "active",
     btConnected: true,
@@ -57,6 +57,12 @@ const emu = {
     driveWaiting: false,
     activeNote: "",
   },
+};
+
+const EMU_ARTIFACTS = {
+  x3: { js: "./emu/xtype_emu_x3.js", wasm: "./emu/xtype_emu_x3.wasm", panelW: 792, panelH: 528 },
+  x4: { js: "./emu/xtype_emu.js", wasm: "./emu/xtype_emu.wasm", panelW: 800, panelH: 480 },
+  x4pro: { js: "./emu/xtype_emu_x4pro.js", wasm: "./emu/xtype_emu_x4pro.wasm", panelW: 800, panelH: 480 },
 };
 
 function wakeBridge(bridge) {
@@ -80,24 +86,27 @@ function showEmuError(msg) {
 }
 
 function logicalToNative(lx, ly, orientation) {
+  const art = EMU_ARTIFACTS[emu.device] || EMU_ARTIFACTS.x4;
+  const maxX = art.panelW - 1;
+  const maxY = art.panelH - 1;
   let nx = 0;
   let ny = 0;
   if (orientation === 0) {
-    // Portrait: 480x800
-    nx = ly / 799.0;
-    ny = (479.0 - lx) / 479.0;
+    // Portrait
+    nx = ly / maxX;
+    ny = (maxY - lx) / maxY;
   } else if (orientation === 1) {
-    // Landscape: 800x480
-    nx = lx / 799.0;
-    ny = ly / 479.0;
+    // Landscape
+    nx = lx / maxX;
+    ny = ly / maxY;
   } else if (orientation === 2) {
-    // PortraitFlipped: 480x800
-    nx = (799.0 - ly) / 799.0;
-    ny = lx / 479.0;
+    // PortraitFlipped
+    nx = (maxX - ly) / maxX;
+    ny = lx / maxY;
   } else {
-    // LandscapeFlipped: 800x480
-    nx = (799.0 - lx) / 799.0;
-    ny = (479.0 - ly) / 479.0;
+    // LandscapeFlipped
+    nx = (maxX - lx) / maxX;
+    ny = (maxY - ly) / maxY;
   }
   return {
     nx: Math.max(0, Math.min(1, nx)),
@@ -107,8 +116,8 @@ function logicalToNative(lx, ly, orientation) {
 
 function canvasLogicalPoint(canvas, clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
-  const lw = emu.logicalW || 480;
-  const lh = emu.logicalH || 800;
+  const lw = emu.logicalW || 800;
+  const lh = emu.logicalH || 480;
   const lx = ((clientX - rect.left) / Math.max(1, rect.width)) * lw;
   const ly = ((clientY - rect.top) / Math.max(1, rect.height)) * lh;
   return {
@@ -117,22 +126,32 @@ function canvasLogicalPoint(canvas, clientX, clientY) {
   };
 }
 
+const ORIENT_NAMES = ["portrait", "landscape", "portrait-flipped", "landscape-flipped"];
+
+function swapFrontUpDown() {
+  return emu.orientation === 1 || emu.orientation === 2;
+}
+
 function swapSideUpDown() {
   return emu.orientation === 2 || emu.orientation === 3;
 }
 
 function updateDeviceChrome() {
+  const isX3 = emu.device === "x3";
   const isPro = emu.device === "x4pro";
   const isLandscape = emu.orientation === 1 || emu.orientation === 3;
+  const orientName = ORIENT_NAMES[emu.orientation] || "landscape";
 
-  $("emu-tab-x4").classList.toggle("selected", !isPro);
-  $("emu-tab-x4").setAttribute("aria-selected", String(!isPro));
+  $("emu-tab-x3").classList.toggle("selected", isX3);
+  $("emu-tab-x3").setAttribute("aria-selected", String(isX3));
+  $("emu-tab-x4").classList.toggle("selected", emu.device === "x4");
+  $("emu-tab-x4").setAttribute("aria-selected", String(emu.device === "x4"));
   $("emu-tab-x4pro").classList.toggle("selected", isPro);
   $("emu-tab-x4pro").setAttribute("aria-selected", String(isPro));
 
   const devEl = $("emu-device");
   devEl.dataset.device = emu.device;
-  devEl.dataset.orient = isLandscape ? "landscape" : "portrait";
+  devEl.dataset.orient = orientName;
   document.querySelector(".emu-workspace")?.classList.toggle("is-landscape", isLandscape);
 
   $("emu-x4-front").classList.toggle("hidden", isPro);
@@ -142,9 +161,27 @@ function updateDeviceChrome() {
   $("emu-guide-x4").classList.toggle("hidden", isPro);
   $("emu-guide-x4pro").classList.toggle("hidden", !isPro);
 
-  const flipIcons = emu.orientation === 2 || emu.orientation === 3;
-  $("btn-x4-up").querySelector(".emu-btn-icon").textContent = flipIcons ? "▲" : "▲";
-  $("btn-x4-down").querySelector(".emu-btn-icon").textContent = flipIcons ? "▼" : "▼";
+  const frontUp = swapFrontUpDown();
+  const frontUpBtn = $("btn-x4-up");
+  const frontDownBtn = $("btn-x4-down");
+  frontUpBtn.querySelector(".emu-btn-icon").textContent = frontUp ? "▲" : "▼";
+  frontUpBtn.title = frontUp ? "Up / Previous" : "Down / Next";
+  frontUpBtn.setAttribute("aria-label", frontUpBtn.title);
+  frontDownBtn.querySelector(".emu-btn-icon").textContent = frontUp ? "▼" : "▲";
+  frontDownBtn.title = frontUp ? "Down / Next" : "Up / Previous";
+  frontDownBtn.setAttribute("aria-label", frontDownBtn.title);
+
+  const sideFlip = swapSideUpDown();
+  const sideUpBtn = $("btn-side-up");
+  const sideDownBtn = $("btn-side-down");
+  const sideUpLbl = sideFlip ? "PgDn" : "PgUp";
+  const sideDownLbl = sideFlip ? "PgUp" : "PgDn";
+  sideUpBtn.querySelector(".emu-edge-lbl").textContent = sideUpLbl;
+  sideUpBtn.title = sideFlip ? "Page Down / Next" : "Page Up / Previous";
+  sideDownBtn.querySelector(".emu-edge-lbl").textContent = sideDownLbl;
+  sideDownBtn.title = sideFlip ? "Page Up / Previous" : "Page Down / Next";
+
+  scheduleRePresent();
 }
 
 function updateFrontlightOverlay(on, brightness, warmth) {
@@ -178,7 +215,7 @@ function updateStateUI(st) {
   $("emu-note-indicator").textContent = noteLabel;
 
   const pill = $("emu-status-pill");
-  const devName = emu.device === "x4pro" ? "X4 Pro" : "X4";
+  const devName = emu.device === "x4pro" ? "X4 Pro" : emu.device === "x3" ? "X3" : "X4";
   if (st.powerState === "sleeping") {
     pill.textContent = `${devName} · Sleeping`;
   } else if (st.powerState === "launcher") {
@@ -190,31 +227,42 @@ function updateStateUI(st) {
   }
 }
 
-async function getFactory() {
-  if (!emu.factoryPromise) {
-    emu.factoryPromise = import("./emu/xtype_emu.js").then((mod) => mod.default || mod);
+async function getFactory(device) {
+  if (!emu.factories[device]) {
+    const art = EMU_ARTIFACTS[device] || EMU_ARTIFACTS.x4;
+    emu.factories[device] = import(art.js)
+      .then((mod) => mod.default || mod)
+      .catch(async (err) => {
+        if (device === "x4pro") return getFactory("x4");
+        throw err;
+      });
   }
-  return emu.factoryPromise;
+  return emu.factories[device];
 }
 
-async function getCompiledWasm() {
-  if (!emu.wasmPromise) {
-    const wasmUrl = new URL("./emu/xtype_emu.wasm", import.meta.url).toString();
-    emu.wasmPromise = (async () => {
+async function getCompiledWasm(device) {
+  if (!emu.wasms[device]) {
+    const art = EMU_ARTIFACTS[device] || EMU_ARTIFACTS.x4;
+    const wasmUrl = new URL(art.wasm, import.meta.url).toString();
+    emu.wasms[device] = (async () => {
       try {
         if (typeof WebAssembly.compileStreaming === "function") {
-          return await WebAssembly.compileStreaming(fetch(wasmUrl));
+          const resp = await fetch(wasmUrl);
+          if (resp.ok) return await WebAssembly.compileStreaming(resp);
         }
       } catch (_) {
         // Fallback for dev servers serving .wasm without application/wasm MIME type.
       }
       const resp = await fetch(wasmUrl);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status} loading xtype_emu.wasm`);
+      if (!resp.ok) {
+        if (device === "x4pro") return getCompiledWasm("x4");
+        throw new Error(`HTTP ${resp.status} loading ${art.wasm}`);
+      }
       const buf = await resp.arrayBuffer();
       return await WebAssembly.compile(buf);
     })();
   }
-  return emu.wasmPromise;
+  return emu.wasms[device];
 }
 
 const PAL_R = new Uint8Array(256);
@@ -375,13 +423,17 @@ function applyEinkVisual(canvas, stress, settling) {
     canvas.style.filter = "none";
     return;
   }
-  const brightness = 1 - stress * 0.28;
-  const contrast = 1 - stress * 0.24;
+  const isPro = emu.device === "x4pro";
+  const brightness = 1 - stress * (isPro ? 0.28 : 0.14);
+  const contrast = 1 - stress * (isPro ? 0.24 : 0.12);
   canvas.style.filter = `brightness(${brightness.toFixed(3)}) contrast(${contrast.toFixed(3)})`;
 }
 
 async function bootDevice(device) {
+  const art = EMU_ARTIFACTS[device] || EMU_ARTIFACTS.x4;
   emu.device = device;
+  emu.logicalW = art.panelW;
+  emu.logicalH = art.panelH;
   updateDeviceChrome();
   showEmuError("");
 
@@ -400,7 +452,7 @@ async function bootDevice(device) {
   $("emu-status-pill").textContent = "Starting WASM…";
 
   try {
-    const [createXTypeEmu, wasmModule] = await Promise.all([getFactory(), getCompiledWasm()]);
+    const [createXTypeEmu, wasmModule] = await Promise.all([getFactory(device), getCompiledWasm(device)]);
     if (myBoot !== bootSeq || !emu.active) return;
 
     const canvas = $("emu-canvas");
@@ -909,6 +961,10 @@ function downloadActiveNoteRtf() {
 }
 
 function initEmulatorUI() {
+  $("emu-tab-x3").addEventListener("click", () => {
+    if (emu.device !== "x3" || emu.bridge?.aborted) bootDevice("x3");
+    $("emu-screen-wrap")?.focus({ preventScroll: true });
+  });
   $("emu-tab-x4").addEventListener("click", () => {
     if (emu.device !== "x4" || emu.bridge?.aborted) bootDevice("x4");
     $("emu-screen-wrap")?.focus({ preventScroll: true });
@@ -920,12 +976,12 @@ function initEmulatorUI() {
 
   bindHoldButton("btn-x4-back", () => KEY.BtnBack, () => KEY.BtnBackLong);
   bindHoldButton("btn-x4-ok", () => KEY.BtnConfirm, () => KEY.BtnConfirmLong);
-  bindHoldButton("btn-x4-up", () => (swapSideUpDown() ? KEY.BtnDown : KEY.BtnUp));
-  bindHoldButton("btn-x4-down", () => (swapSideUpDown() ? KEY.BtnUp : KEY.BtnDown));
+  bindHoldButton("btn-x4-up", () => KEY.BtnRight);
+  bindHoldButton("btn-x4-down", () => KEY.BtnLeft);
   bindHoldButton("btn-pro-home", () => KEY.BtnBack, () => KEY.BtnBackLong);
 
-  bindHoldButton("btn-side-up", () => (swapSideUpDown() ? KEY.BtnDown : KEY.BtnUp));
-  bindHoldButton("btn-side-down", () => (swapSideUpDown() ? KEY.BtnUp : KEY.BtnDown));
+  bindHoldButton("btn-side-up", () => KEY.BtnUp);
+  bindHoldButton("btn-side-down", () => KEY.BtnDown);
   bindHoldButton("btn-side-light", () => KEY.BtnLight);
   bindHoldButton("btn-side-power", () => KEY.BtnPower, () => KEY.BtnPowerLong);
 

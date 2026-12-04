@@ -5,6 +5,7 @@
 #include <qrcode.h>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include "Console.h"
@@ -33,7 +34,9 @@ constexpr size_t kHeapReserve = 20 * 1024;
 
 bool heapAllowsAnotherBlock() { return hw::freeHeap() > kHeapReserve + xcore::TextBuffer::kBlockSize; }
 constexpr uint32_t kWifiTimeoutMs = 20000;
+constexpr uint32_t kWifiSwitchTimeoutMs = 10000;
 constexpr uint32_t kPairTimeoutMs = 45000;
+constexpr uint32_t kSwitchTimeoutMs = 15000;
 
 const char* const kSizeNames[] = {"XS", "S", "M", "L", "XL"};
 
@@ -69,8 +72,12 @@ void logHeap(const char* tag) {
 
 std::string bluetoothStatus() {
   if (!BleHid.isRunning()) return "Off";
-  if (BleHid.isConnected()) return BleHid.connectedName();
-  if (BleHid.isConnecting()) return "Connecting...";
+  if (BleHid.isConnected()) {
+    const char* name = BleHid.connectedName();
+    if (name && *name) return name;
+    const char* addr = BleHid.connectedAddr();
+    return (addr && *addr) ? addr : "Connected";
+  }
   return BleHid.pairedCount() > 0 ? "Searching..." : "Not paired";
 }
 
@@ -122,7 +129,7 @@ void App::begin() {
 
   if (!sd || !storage::begin()) {
     // Nothing can be saved without the card, so do not let the user start writing.
-    hw::canvas().setOrientation(xcore::Orientation::Portrait);
+    hw::canvas().setOrientation(xcore::Orientation::Landscape);
     progress("No SD card", "XType keeps notes on the SD card, and could not open it.\n\nInsert a FAT32-formatted "
                            "card and press any button to restart.",
              hw::Refresh::Clean);
@@ -135,7 +142,7 @@ void App::begin() {
 
   settings_ = storage::loadSettings();
   hw::canvas().setOrientation(settings_.orientation);
-  hw::setFastFrames(hw::hasTouch() ? storage::kTypingFramesPro : storage::kTypingFramesX4);
+  hw::setFastFrames(hw::defaultFastFrames());
   xcore::setFontFamily(settings_.fontFamily);
   hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
 
@@ -551,12 +558,21 @@ void App::backlightOverlay() {
   }
 }
 
+bool App::confirmAction(const std::string& title, const char* actionLabel, const char* note) {
+  ui::Menu confirm;
+  confirm.title = title;
+  confirm.add("Cancel");
+  confirm.add(actionLabel);
+  return runMenu(confirm, "Select", note) == 1;
+}
+
 void App::progress(const char* title, const char* body, hw::Refresh mode) {
   xcore::Canvas& c = hw::canvas();
   c.clear();
   drawStatus("XType");
   ui::drawMessage(c, title, body);
   hw::show(mode);
+  if (mode != hw::Refresh::Clean) hw::parkPanel();
 }
 
 void App::message(const char* title, const char* body) {
@@ -2242,6 +2258,7 @@ bool App::noteSettingsText() {
   const bool touch = hw::hasTouch();
   enum Action { Sync, Rename, Backlight, Home };
   int selected = 0;
+  bool focusBack = false;
   for (;;) {
     if (noteName_.empty()) return false;
     const storage::NoteInfo info = storage::noteInfos({noteName_}).front();
@@ -2271,13 +2288,15 @@ bool App::noteSettingsText() {
     menu.add("Go home", {}, false, {}, false, true);
     actions.push_back(Home);
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    menu.backFocused = focusBack && menu.title != "XType";
+    focusBack = false;
     bool longBack = false;
     const int i = runMenu(menu, "Select", nullptr, nullptr, &longBack);
     if (i < 0) return touch && longBack;  // a long press of the Home button goes home
     selected = i;
     switch (actions[static_cast<size_t>(i)]) {
       case Sync:
-        syncNow();
+        if (syncNow()) focusBack = true;
         break;
       case Rename:
         renameNote();
@@ -2515,34 +2534,161 @@ void App::openNoteMenu() {
 // --- Bluetooth ---------------------------------------------------------------------------
 
 void App::bluetoothMenu() {
+  struct BtAction {
+    enum class Kind { Switch, Pair, Forget };
+    Kind kind;
+    std::string addr;
+    std::string name;
+  };
+  int selected = 0;
   for (;;) {
     ui::Menu menu;
     menu.title = "Keyboard";
-    menu.add("Status", bluetoothStatus());
-    menu.add("Pair a new keyboard", {}, false, {}, true);
-    const uint8_t paired = BleHid.pairedCount();
-    for (uint8_t k = 0; k < paired; ++k) menu.add(std::string("Forget ") + BleHid.paired(k).name);
+    std::vector<BtAction> actions;
+    bool lastConn = false;
+    std::string lastAddr;
+    std::string lastBadge;
+
+    auto populate = [&](ui::Menu& m) {
+      m.items.clear();
+      actions.clear();
+      const uint8_t paired = BleHid.pairedCount();
+      const bool isConn = BleHid.isConnected();
+      const char* rawAddr = isConn ? BleHid.connectedAddr() : nullptr;
+      const std::string curAddr = rawAddr ? rawAddr : "";
+      const std::string status = bluetoothStatus();
+      m.badge = status;
+      m.badgeCheck = isConn;
+
+      for (uint8_t k = 0; k < paired; ++k) {
+        const auto& p = BleHid.paired(k);
+        const std::string name = p.name[0] ? p.name : p.addr;
+        if (!isConn || curAddr != p.addr) {
+          m.add("Switch to " + name);
+          actions.push_back({BtAction::Kind::Switch, p.addr, name});
+        }
+      }
+
+      m.add("Pair a new keyboard", {}, false, {}, true);
+      m.items.back().ruleAbove = true;
+      actions.push_back({BtAction::Kind::Pair, {}, {}});
+
+      for (uint8_t k = 0; k < paired; ++k) {
+        const auto& p = BleHid.paired(k);
+        const std::string name = p.name[0] ? p.name : p.addr;
+        m.add("Forget " + name);
+        if (k == 0) m.items.back().ruleAbove = true;
+        actions.push_back({BtAction::Kind::Forget, p.addr, name});
+      }
+
+      if (m.selected >= static_cast<int>(m.items.size())) m.selected = 0;
+      lastConn = isConn;
+      lastAddr = curAddr;
+      lastBadge = status;
+    };
+
+    populate(menu);
+    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
-      const std::string s = bluetoothStatus();
-      if (m.items[0].value == s) return false;
-      m.items[0].value = s;
-      return true;
+      const bool conn = BleHid.isConnected();
+      const char* rawAddr = conn ? BleHid.connectedAddr() : nullptr;
+      const std::string addr = rawAddr ? rawAddr : "";
+      const std::string status = bluetoothStatus();
+      if (conn != lastConn || addr != lastAddr) {
+        populate(m);
+        return true;
+      }
+      if (status != lastBadge) {
+        m.badge = status;
+        m.badgeCheck = conn;
+        lastBadge = status;
+        return true;
+      }
+      return false;
     });
     if (i < 0) return;
-    if (i == 1) {
-      bluetoothPair();
-    } else if (i >= 2 && i - 2 < BleHid.pairedCount()) {
-      char addr[18];
-      strlcpy(addr, BleHid.paired(static_cast<uint8_t>(i - 2)).addr, sizeof(addr));
-      BleHid.forget(addr);
-      if (hw::hasTouch() && BleHid.pairedCount() == 0) {
-        for (int tries = 0; tries < 20 && !keyboard::end(); ++tries) delay(50);
-      }
+    selected = i;
+    const BtAction& act = actions[static_cast<size_t>(i)];
+    switch (act.kind) {
+      case BtAction::Kind::Switch:
+        bluetoothSwitch(act.addr, act.name);
+        selected = 0;
+        break;
+      case BtAction::Kind::Pair:
+        bluetoothPair();
+        selected = 0;
+        break;
+      case BtAction::Kind::Forget:
+        if (confirmAction("Forget \"" + act.name + "\"?", "Forget",
+                          "Are you sure? You will need to pair it again.")) {
+          BleHid.forget(act.addr.c_str());
+          if (hw::hasTouch() && BleHid.pairedCount() == 0) {
+            for (int tries = 0; tries < 20 && !keyboard::end(); ++tries) delay(50);
+          }
+          selected = 0;
+        }
+        break;
     }
   }
 }
 
+void App::bluetoothSwitch(const std::string& addr, const std::string& name) {
+  if (BleHid.isRunning() && BleHid.isConnected() && strcmp(BleHid.connectedAddr(), addr.c_str()) == 0) return;
+
+  std::string progBody =
+      "Connecting to " + name + "...\n\nMake sure it is turned on and awake.\n\nPress Back to cancel.";
+  progress("Connecting...", progBody.c_str());
+
+  if (!BleHid.isRunning() && !keyboard::begin()) {
+    message("Bluetooth is off", "Bluetooth could not be started. Restart the device and try again.");
+    return;
+  }
+  BleHid.prioritizeBond(addr.c_str());
+  if (!BleHid.connect(addr.c_str())) {
+    message("Could not switch keyboard", "Could not start the connection. Try again.");
+    return;
+  }
+
+  const uint32_t start = millis();
+  bool ok = false;
+  bool cancelled = false;
+  char why[48] = "";
+  while (millis() - start < kSwitchTimeoutMs) {
+    keyboard::poll();
+    uint32_t passkey = 0;
+    if (BleHid.takePairingPasskey(passkey)) {
+      char body[200];
+      snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter.", name.c_str(),
+               static_cast<unsigned>(passkey));
+      progress("Connecting...", body);
+    }
+    if (BleHid.isConnected() && strcmp(BleHid.connectedAddr(), addr.c_str()) == 0) {
+      ok = true;
+      break;
+    }
+    if (BleHid.takeConnectFailure(why, sizeof(why))) break;
+    if (backPressed()) {
+      cancelled = true;
+      break;
+    }
+    delay(30);
+  }
+  lastInputMs_ = millis();
+  if (ok) {
+    const std::string body =
+        "Switched to " + name + ". It will reconnect automatically whenever it is on and in range.";
+    message("Keyboard connected", body.c_str());
+  } else if (!cancelled) {
+    const std::string body =
+        "Could not connect to " + name +
+        ".\n\nMake sure it is turned on, press a key on it to wake it up, and make sure it isn't connected to another "
+        "device—then try again.";
+    message("Could not switch keyboard", body.c_str());
+  }
+}
+
 void App::bluetoothPair() {
+  progress("Pair a keyboard", "Scanning for keyboards...");
   if (!BleHid.isRunning() && !keyboard::begin()) {
     message("Bluetooth is off", "Bluetooth could not be started. Restart the device and try again.");
     return;
@@ -2582,8 +2728,8 @@ void App::bluetoothPair() {
     return changed;
   };
   const int i = runMenu(menu, "Pair", "Put the keyboard in pairing mode.", rebuild);
-  BleHid.stopScan();
   if (i < 0 || static_cast<size_t>(i) >= addrs.size()) {
+    BleHid.stopScan();
     BleHid.releaseScanResults();
     return;
   }
@@ -2591,8 +2737,11 @@ void App::bluetoothPair() {
   const std::string name = menu.items[static_cast<size_t>(i)].label;
 
   char body[200];
-  snprintf(body, sizeof(body), "Connecting to %s...\n\nIf the keyboard needs a code, it will be shown here.", name.c_str());
-  progress("Pairing", body);
+  snprintf(body, sizeof(body),
+           "Connecting to %s...\n\nIf the keyboard needs a code, it will be shown here.\n\nPress Back to cancel.",
+           name.c_str());
+  progress("Connecting...", body);
+  BleHid.stopScan();
   if (!BleHid.connect(addr.c_str())) {
     BleHid.releaseScanResults();
     message("Pairing failed", "Could not start the connection. Try again.");
@@ -2606,7 +2755,7 @@ void App::bluetoothPair() {
     uint32_t passkey = 0;
     if (BleHid.takePairingPasskey(passkey)) {
       snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter.", name.c_str(), static_cast<unsigned>(passkey));
-      progress("Pairing", body);
+      progress("Connecting...", body);
     }
     if (BleHid.isConnected()) {
       ok = true;
@@ -2630,15 +2779,35 @@ void App::bluetoothPair() {
 
 // --- Wi-Fi -----------------------------------------------------------------------------
 
-// The Wi-Fi page: the saved networks, forgetting one, and finding a new one.
+// The Wi-Fi page: active network, switching saved networks, forgetting one, and finding a new one.
 void App::wifiMenu() {
+  struct WifiAction {
+    enum class Kind { Switch, Find, Forget };
+    Kind kind;
+    storage::WifiCredential cred;
+  };
   int selected = 0;
   for (;;) {
     const std::vector<storage::WifiCredential> saved = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Wi-Fi";
+    std::vector<WifiAction> actions;
+    if (!saved.empty()) {
+      menu.badge = saved[0].ssid;
+      menu.badgeCheck = true;
+      for (size_t k = 1; k < saved.size(); ++k) {
+        menu.add("Switch to " + saved[k].ssid);
+        actions.push_back({WifiAction::Kind::Switch, saved[k]});
+      }
+    }
     menu.add("Find a network", {}, false, {}, true);
-    for (const auto& cred : saved) menu.add(std::string("Forget ") + cred.ssid);
+    menu.items.back().ruleAbove = true;
+    actions.push_back({WifiAction::Kind::Find, {}});
+    for (size_t k = 0; k < saved.size(); ++k) {
+      menu.add("Forget " + saved[k].ssid);
+      if (k == 0) menu.items.back().ruleAbove = true;
+      actions.push_back({WifiAction::Kind::Forget, saved[k]});
+    }
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
     char note[72];
     if (saved.empty()) {
@@ -2650,25 +2819,77 @@ void App::wifiMenu() {
     const int i = runMenu(menu, "Select", note);
     if (i < 0) return;
     selected = i;
-    if (i == 0) {
-      wifiSetup();
-    } else if (static_cast<size_t>(i - 1) < saved.size()) {
-      const std::string ssid = saved[static_cast<size_t>(i - 1)].ssid;
-      ui::Menu confirm;
-      confirm.title = "Forget \"" + ssid + "\"?";
-      confirm.add("Cancel");
-      confirm.add("Forget");
-      if (runMenu(confirm, "Select", "Its password is removed from this device.") == 1) {
-        storage::forgetWifi(ssid);
+    const WifiAction& act = actions[static_cast<size_t>(i)];
+    switch (act.kind) {
+      case WifiAction::Kind::Switch:
+        wifiSwitch(act.cred);
         selected = 0;
-      }
+        break;
+      case WifiAction::Kind::Find:
+        wifiSetup();
+        selected = 0;
+        break;
+      case WifiAction::Kind::Forget:
+        if (confirmAction("Forget \"" + act.cred.ssid + "\"?", "Forget",
+                          "Are you sure? Its password will be removed.")) {
+          storage::forgetWifi(act.cred.ssid);
+          selected = 0;
+        }
+        break;
     }
   }
 }
 
+void App::wifiSwitch(const storage::WifiCredential& cred) {
+  const std::string prog = "Connecting to \"" + cred.ssid + "\"...\n\nPress Back to cancel.";
+  const bool wasFailed = saveFailed_;
+  progress("Connecting...", prog.c_str());
+  suspendNote();
+  if (!wasFailed && saveFailed_) progress("Connecting...", prog.c_str());
+  const net::ConnectResult r = net::connect(cred.ssid, cred.password, kWifiSwitchTimeoutMs, backPressed);
+  lastInputMs_ = millis();
+  net::off();
+  resumeNote();
+  switch (r) {
+    case net::ConnectResult::Connected: {
+      storage::rememberWifi(cred);
+      const std::string body = "Switched to \"" + cred.ssid + "\". XType will use it first when you sync.";
+      message("Wi-Fi switched", body.c_str());
+      break;
+    }
+    case net::ConnectResult::NotFound: {
+      storage::rememberWifi(cred);
+      const std::string body = "Set \"" + cred.ssid +
+                               "\" as your preferred network, though it isn't in range right now.\n\nTurn it on or "
+                               "move closer before syncing.";
+      message("Wi-Fi preference updated", body.c_str());
+      break;
+    }
+    case net::ConnectResult::WrongPassword: {
+      const std::string body =
+          "\"" + cred.ssid +
+          "\" rejected the saved password.\n\nForget it under Wi-Fi and add it again using Find a network.";
+      message("Wrong Wi-Fi password", body.c_str());
+      break;
+    }
+    case net::ConnectResult::Timeout: {
+      storage::rememberWifi(cred);
+      const std::string body = "Set \"" + cred.ssid +
+                               "\" as your preferred network, though connecting timed out.\n\nMove closer to the "
+                               "router or restart your hotspot before syncing.";
+      message("Wi-Fi preference updated", body.c_str());
+      break;
+    }
+    case net::ConnectResult::Cancelled:
+      break;
+  }
+}
+
 void App::wifiSetup() {
-  suspendNote();  // the Wi-Fi stack needs the memory the note buffer uses
+  const bool wasFailed = saveFailed_;
   progress("Wi-Fi", "Looking for networks...");
+  suspendNote();  // the Wi-Fi stack needs the memory the note buffer uses
+  if (!wasFailed && saveFailed_) progress("Wi-Fi", "Looking for networks...");
   const std::vector<net::Network> nets = net::scan();
   lastInputMs_ = millis();
   if (nets.empty()) {
@@ -2699,8 +2920,8 @@ void App::wifiSetup() {
     }
   }
   char body[160];
-  snprintf(body, sizeof(body), "Connecting to \"%s\"...", chosen.ssid.c_str());
-  progress("Wi-Fi", body);
+  snprintf(body, sizeof(body), "Connecting to \"%s\"...\n\nPress Back to cancel.", chosen.ssid.c_str());
+  progress("Connecting...", body);
   const net::ConnectResult r = net::connect(chosen.ssid, field.text, kWifiTimeoutMs, backPressed);
   lastInputMs_ = millis();
   net::off();  // only needed while syncing
@@ -2762,21 +2983,39 @@ void App::showSignIn(const char* url, const char* userCode) {
 // Sync / Save, from the home screen: sync now, or disconnect from Google Drive
 // so that the next sync can sign in to a different Google account.
 void App::syncMenu() {
+  enum class SyncAction { SyncNow, Disconnect };
   int selected = 0;
+  bool focusBack = false;
   for (;;) {
     const bool signedIn = drive::signedIn();
     ui::Menu menu;
     menu.title = "Sync / Save";
-    menu.add("Sync now");
-    menu.add("Google Drive", signedIn ? "Connected" : "Not connected");
-    if (signedIn) menu.add("Disconnect Google Drive");
+    menu.badge = signedIn ? "Google Drive" : "Not connected";
+    menu.badgeCheck = signedIn;
+    std::vector<SyncAction> actions;
+    std::string syncLabel = "Sync now";
+    if (signedIn) {
+      const uint32_t lastSync = drive::lastSyncedAt();
+      if (lastSync != 0) {
+        const std::string when = storage::formatWhen(lastSync, true);
+        if (!when.empty()) syncLabel += " (Last synced: " + when + ")";
+      }
+    }
+    menu.add(syncLabel);
+    actions.push_back(SyncAction::SyncNow);
+    if (signedIn) {
+      menu.add("Disconnect Google Drive");
+      actions.push_back(SyncAction::Disconnect);
+    }
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    menu.backFocused = focusBack;
+    focusBack = false;
     const int i = runMenu(menu, "Select",
                           signedIn ? "Disconnect to sync with a different Google account."
                                    : "Sync now asks you to sign in to Google.");
     if (i < 0) return;
     selected = i;
-    if (i == 2) {
+    if (actions[static_cast<size_t>(i)] == SyncAction::Disconnect) {
       ui::Menu confirm;
       confirm.title = "Disconnect Google Drive?";
       confirm.add("Cancel");
@@ -2789,47 +3028,58 @@ void App::syncMenu() {
               "uploaded to that account. The files already in the old account's Drive stay where they are.");
     } else {
       // Not connected: the sync itself shows the sign-in screen.
-      syncNow();
+      if (syncNow()) focusBack = true;
     }
   }
 }
 
-void App::syncNow() {
+bool App::syncNow() {
   hw::setPowerSaving(false);
   if (!drive::configured()) {
     message("Google Drive is not set up", "Create a Google OAuth client (type \"TVs and Limited Input devices\") and "
                                           "put its ID and secret in /XType/config.json on the SD card. The setup "
                                           "guide in the XType folder on your computer has the steps.");
-    return;
+    return false;
   }
   const std::vector<storage::WifiCredential> saved = storage::loadWifi();
   // Offers the Wi-Fi page from a sync that has no network to use. True if the
   // sync should be tried again.
   auto offerWifi = [&](const char* title, const char* note) {
-    ui::Menu menu;
-    menu.title = title;
-    menu.add("Wi-Fi settings", {}, false, {}, true);
-    menu.add("Try again");
-    menu.add("Cancel");
-    const int i = runMenu(menu, "Select", note);
-    if (i == 0) wifiMenu();
-    return i == 1;
+    for (;;) {
+      ui::Menu menu;
+      menu.title = title;
+      menu.add("Wi-Fi settings", {}, false, {}, true);
+      menu.add("Try again");
+      menu.add("Cancel");
+      const int i = runMenu(menu, "Select", note);
+      if (i == 0) {
+        wifiMenu();
+        continue;
+      }
+      return i == 1;
+    }
   };
   if (saved.empty()) {
-    if (offerWifi("Wi-Fi is not set up", "Syncing needs your hotspot or home network.")) syncNow();
-    return;
+    return offerWifi("Wi-Fi is not set up", "Syncing needs your hotspot or home network.") ? syncNow() : false;
   }
 
   const bool restartBt = !hw::hasTouch() || keyboard::hasPairedDevices() || keyboard::running();
+  const char* firstStep = (restartBt || keyboard::running())
+                              ? "Turning Bluetooth off while syncing (the keyboard reconnects afterwards)..."
+                              : "Looking for your Wi-Fi network...";
+  const bool wasFailed = saveFailed_;
+  progress("Connecting...", firstStep);
   suspendNote();
+  if (!wasFailed && saveFailed_) progress("Connecting...", firstStep);
   if (restartBt || keyboard::running()) {
-    progress("Google Drive", "Turning Bluetooth off while syncing (the keyboard reconnects afterwards)...");
     for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
+    progress("Google Drive", "Looking for your Wi-Fi network...");
   }
   logHeap("sync: BLE off");
 
+  std::string failureTitle;
   std::string failure;
-  progress("Google Drive", "Looking for your Wi-Fi network...");
+  if (!(restartBt || keyboard::running())) progress("Google Drive", "Looking for your Wi-Fi network...");
   const std::vector<net::Network> visible = net::scan();
   const storage::WifiCredential* use = nullptr;
   for (const auto& cred : saved) {
@@ -2844,16 +3094,37 @@ void App::syncNow() {
   bool outOfRange = false;
   if (!use) {
     outOfRange = true;
+    failureTitle = "No saved network in range";
     failure = "None of your saved Wi-Fi networks is in range. Turn on your hotspot and try again.";
   } else {
     char body[160];
     snprintf(body, sizeof(body), "Connecting to \"%s\"...", use->ssid.c_str());
     progress("Google Drive", body);
     const net::ConnectResult r = net::connect(use->ssid, use->password, kWifiTimeoutMs, backPressed);
-    if (r == net::ConnectResult::Cancelled) {
-      failure = "Sync cancelled.";
-    } else if (r != net::ConnectResult::Connected) {
-      failure = "Could not connect to \"" + use->ssid + "\". If its password changed, set it up again under Wi-Fi.";
+    switch (r) {
+      case net::ConnectResult::Connected:
+        break;
+      case net::ConnectResult::Cancelled:
+        failureTitle = "Sync cancelled";
+        failure = "Sync cancelled.";
+        break;
+      case net::ConnectResult::WrongPassword:
+        failureTitle = "Wrong Wi-Fi password";
+        failure = "\"" + use->ssid + "\" rejected the saved password.\n\nOpen Wi-Fi, forget \"" + use->ssid +
+                  "\", and add it again with the new password.";
+        break;
+      case net::ConnectResult::NotFound:
+        failureTitle = "Wi-Fi network lost";
+        failure = "\"" + use->ssid +
+                  "\" went out of range while connecting.\n\nMove closer to your router or hotspot, or switch "
+                  "networks under Wi-Fi, then try again.";
+        break;
+      case net::ConnectResult::Timeout:
+        failureTitle = "Wi-Fi timed out";
+        failure = "Could not finish connecting to \"" + use->ssid +
+                  "\".\n\nMove closer to your router, restart your hotspot, or switch networks under Wi-Fi, then try "
+                  "again.";
+        break;
     }
   }
   logHeap("sync: Wi-Fi up");
@@ -2876,6 +3147,7 @@ void App::syncNow() {
       if (freshTime) storage::clockSynced();
       if (haveTime) break;
       if (cancelled) {
+        failureTitle = "Sync cancelled";
         failure = "Sync cancelled.";
         break;
       }
@@ -2883,10 +3155,19 @@ void App::syncNow() {
       if (attempt < 3) delay(500);
     }
     if (!haveTime && failure.empty()) {
-      failure = "Could not get the time from the internet, which secure connections need. Check that the network has "
-                "internet access.";
+      if (!net::connected()) {
+        failureTitle = "Wi-Fi disconnected";
+        failure = "Lost connection to \"" + use->ssid +
+                  "\" while starting sync.\n\nMove closer to your router or hotspot, or switch networks under Wi-Fi, "
+                  "then try again.";
+      } else {
+        failureTitle = "No internet access";
+        failure = "Connected to \"" + use->ssid +
+                  "\", but couldn't reach the internet to set the clock.\n\nCheck that this network has internet "
+                  "(clear any login screen on your phone), or switch to a phone hotspot under Wi-Fi.";
+      }
     } else if (haveTime) {
-      result = drive::sync(*this);
+      result = drive::sync(*this, use->ssid.c_str());
       logHeap("sync: done");
       Serial.printf("[stack] loop task minimum free during sync: %u bytes\n",
                     static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
@@ -2898,11 +3179,16 @@ void App::syncNow() {
   resumeNote();
   lastInputMs_ = millis();
   if (outOfRange) {
-    if (offerWifi("No saved network in range", "Turn on your hotspot, or add this network.")) syncNow();
-    return;
+    return offerWifi("No saved network in range", "Turn on your hotspot, or add this network.") ? syncNow() : false;
   }
-  message(failure.empty() && result.ok ? "Backup complete" : "Google Drive",
-          failure.empty() ? result.message.c_str() : failure.c_str());
+  const char* title = "Google Drive";
+  if (failure.empty()) {
+    title = result.ok ? "Backup complete" : (result.title.empty() ? "Google Drive" : result.title.c_str());
+  } else {
+    title = failureTitle.empty() ? "Google Drive" : failureTitle.c_str();
+  }
+  message(title, failure.empty() ? result.message.c_str() : failure.c_str());
+  return failure.empty() && result.ok;
 }
 
 // --- Sleep -----------------------------------------------------------------------------
@@ -2919,6 +3205,7 @@ void App::sleep(bool userRequested) {
                                            "would lose them.\n\nPress the power button again to sleep anyway, or any "
                                            "other key to keep working.");
     hw::show(hw::Refresh::Page);
+    hw::parkPanel();
     for (;;) {
       KeyEvent ev;
       keyboard::poll();

@@ -43,9 +43,11 @@ class App : private drive::Ui {
   void renameNote();
   void bluetoothMenu();
   void bluetoothPair();
+  void bluetoothSwitch(const std::string& addr, const std::string& name);
   void wifiMenu();
   void wifiSetup();
-  void syncNow();
+  void wifiSwitch(const storage::WifiCredential& cred);
+  bool syncNow();
   void syncMenu();
   // Saves and powers down. Returns only if there are changes that could not be
   // saved and the device should therefore stay awake: on the idle timer always,
@@ -64,11 +66,14 @@ class App : private drive::Ui {
   // Button icons along the edge nearest the physical front buttons in all four
   // orientations, with an optional line of instruction.
   void drawControls(const char* back, const char* ok, bool upDown, const char* note);
+  // Shows a confirmation menu with Cancel default; returns true only if confirmed.
+  bool confirmAction(const std::string& title, const char* actionLabel, const char* note);
   // Shows a message and waits for any key.
   void message(const char* title, const char* body);
-  // Shows a message without waiting (progress during blocking work). Clean-up
-  // refresh by default so the screen does not sit grey while work runs.
-  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Clean);
+  // Shows a message without waiting (progress during blocking work). Uses a
+  // fast non-flashing page refresh by default so status transitions appear
+  // immediately, then parks the panel rails while blocking work runs.
+  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Page);
   void drawStatus(const char* left, const char* page = nullptr, bool kbButton = false, bool kbActive = false,
                   bool backArrow = false);
 

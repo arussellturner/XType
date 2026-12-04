@@ -1,15 +1,15 @@
 # XType
 
-A bare-bones, distraction-free writing firmware for the **Xteink X4**
-(ESP32-C3) and **Xteink X4 Pro** (ESP32-S3), both verified on physical
-hardware. Install it in your browser over USB as the sole firmware or side by side
-with
-[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), or
-launch it through
+A bare-bones, distraction-free writing firmware for the **Xteink X3**
+(ESP32-C3, 792×528), **Xteink X4** (ESP32-C3, 800×480), and **Xteink X4 Pro**
+(ESP32-S3, 800×480), all verified on physical hardware. Install it in your
+browser over USB alongside stock X3 firmware or
+[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), as
+the sole firmware, or launch it on the X4 through
 [Launcher-X4](https://github.com/juicecultus/Launcher-X4).
 
-- **[Web Flasher (USB in Chrome / Edge / Brave / Opera)](https://xtype.aboutrussell.com/)** — flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
-- **[Architecture, User Guide & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how it was built, keyboard & button controls, and switching between XType and CrossPoint
+- **[Web Flasher & Browser Emulator (USB in Chrome / Edge / Brave / Opera)](https://xtype.aboutrussell.com/)** — try the live Landscape WASM emulator or flash **XType Only** or **Dual Boot (XType + CrossPoint)** with SHA-256 & MD5 verification
+- **[User Guide, Architecture & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how to use XType (with Landscape screen captures), how it was built, and switching between XType and CrossPoint
 - **[Privacy Policy](https://xtype.aboutrussell.com/privacy.html)** · **[Terms of Service](https://xtype.aboutrussell.com/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
 
 Pair a Bluetooth LE keyboard and write. Bold, italic, underline, headings and
@@ -36,6 +36,13 @@ That was with earlier builds. The current build has been flashed and verified
 on both the X4 and X4 Pro (see [Not yet verified](#not-yet-verified) for the
 remaining untested edge cases).
 
+**Xteink X3 (ESP32-C3, 792×528)** images (`dist/XType-x3.bin`, about 2.8 MB)
+are verified on physical X3 (`UC8253`) hardware: BQ27220 fuel gauge, GPIO13
+SD rail gating, `PTL` partial-strip typing at max PLL (`0x0F`, ~205 ms),
+clean-refresh rail reset (`~2.1 s`), BLE keyboard typing, and side-by-side
+installation in `ota_1` (`0x780000`) while keeping stock X3 firmware intact in
+`ota_0`.
+
 **Xteink X4 Pro (ESP32-S3)** images (`dist/XType-x4pro.bin` and
 `dist/CrossPoint-XType-x4pro.bin`) are verified on physical X4 Pro hardware:
 native SDMMC storage, CW2017 battery gauge, UC8179 quick partial-window
@@ -51,22 +58,27 @@ few edge cases not yet exercised.
 
 Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 
-1. Choose **Xteink X4** or **Xteink X4 Pro**. *(Before flashing an X4 Pro for
-   the first time, expand **More tools** and download a **16 MB flash backup**
-   first.)*
-2. Choose **Dual Boot: XType + CrossPoint** or **XType Only**.
+1. Choose **Xteink X3**, **Xteink X4**, or **Xteink X4 Pro**. *(Before flashing
+   an X4 Pro — or X3 — for the first time, expand **More tools** and download
+   a **16 MB flash backup** first.)*
+2. Choose **Side-by-Side with Stock X3** / **Dual Boot: XType + CrossPoint**, or
+   **XType Only**.
 3. Plug your device in via USB-C (hold power ~1 s if asleep), click **Connect via
    USB**, verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout, and
    click **Flash**.
 
 All firmware binaries are verified with SHA-256 before flashing and checked by
 on-chip MD5 after writing; existing SD card files and NVS settings (Wi-Fi,
-keyboard pairing, Google sign-in, and X4 Pro panel calibration) are preserved.
+keyboard pairing, Google sign-in, stock X3 firmware in `ota_0`, and X4 Pro panel
+calibration) are preserved.
 
-### From the command line (X4)
+### From the command line (X3 & X4)
 
-Build `dist/XType.bin` first (see [Building](#building); binaries are not kept
-on `main`). Then choose one of three ways.
+Build `dist/XType.bin` (X4) or `dist/XType-x3.bin` (X3) first (see
+[Building](#building); binaries are not kept on `main`). On a stock two-slot X3,
+run `scripts/flash_app.sh --bin dist/XType-x3.bin --start-xtype` to install into
+`ota_1` while keeping stock X3 firmware untouched in `ota_0`. On X4, choose one
+of three ways:
 
 ### Side by side with CrossPoint
 
@@ -135,11 +147,13 @@ Pair a new keyboard**, with the keyboard in pairing mode); after that it
 reconnects by itself. The device buttons work in every menu, so no keyboard is
 needed to get that far.
 
-In every orientation on the X4, each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. The touch-enabled X4 Pro shows the same plain lists without the button boxes: tap a row to choose it, tap the square Back button beside the title to go back, and tap the square `<` / `>` buttons to turn the page of a long list. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
+In every orientation on the X3 and X4, each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. The touch-enabled X4 Pro shows the same plain lists without the button boxes: tap a row to choose it, tap the square Back button beside the title to go back, and tap the square `<` / `>` buttons to turn the page of a long list. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
 
-Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On the X4 Pro, Up from the first row (or Down from the last) reaches the Back button, and Enter there goes back.
+Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On inner screens, Up from the first row (or Down from the last) reaches the Back arrow/button, and Enter goes back.
 
 The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, Sync / Save and, on the X4 Pro, Backlight.
+
+**Keyboard**, **Wi-Fi**, and **Sync / Save** share one layout: the active keyboard, network, or service appears with a checkmark in the upper-right header alongside **Switch to …**, **Pair a new keyboard** / **Find a network** / **Sync now** (appending `Last synced: mm/dd/yy h:mm am/pm` once synced), and **Forget** / **Disconnect Google Drive** separated by hairline rules. Completing a sync cleanly refreshes both the QR sign-in and result screens and lands focus on the Back arrow.
 
 An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note cards) is kept in the source as the "Bubble UI": the git tag `bubble-ui` is a snapshot of it, and one line in `App::begin()` (`ui::setPlainUi(...)`) switches it back on.
 
@@ -148,10 +162,10 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Settings | Font (Serif or Sans), Font size (XS to XL), Orientation, and **Time zone** (23 global zones saved to `/XType/config.json`) |
-| Keyboard | Bluetooth status, pair a new keyboard, forget a paired one |
-| Wi-Fi | **Find a network** (pick one and type its password; up to four are remembered for syncing) and a **Forget** row for each saved network |
-| Sync / Save | **Sync now** uploads new and changed notes to Google Drive ([setup](docs/google-drive-setup.md)), with automatic 3× clock handshake retries. **Disconnect Google Drive** forgets the sign-in so the next sync can use a different Google account; every note is then uploaded to that account, and the files in the old account's Drive are left alone. If no saved network is in range, the sync offers **Wi-Fi settings**, **Try again** or **Cancel** |
+| Settings | Font (Serif or Sans), Font size (XS to XL), Orientation (defaults to **Landscape**), and **Time zone** (23 global zones saved to `/XType/config.json`) |
+| Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, and **Forget** rows |
+| Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
+| Sync / Save | Upper-right Google Drive status badge, **Sync now** (with `Last synced:` timestamp and 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel** |
 | Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
@@ -159,8 +173,8 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 The fonts are Literata (serif) and Atkinson Hyperlegible (sans). The text of a
 note is set a little lighter than the fonts' regular weight (about 7% less
 ink); menus, bars and dialogs use the full regular weight, and bold is
-unchanged. Orientation
-cycles portrait, landscape and their flipped versions.
+unchanged. Orientation defaults to Landscape (`800×480`) and cycles portrait,
+landscape and their flipped versions.
 
 ### Power button
 
@@ -293,7 +307,7 @@ zones saved to `/XType/config.json`) or via `xt tz <posix-tz>` over USB.
 
 ### Screen speed
 
-The X4's and X4 Pro's panels sit behind a controller chip, and every change to
+The X3's, X4's, and X4 Pro's panels sit behind a controller chip, and every change to
 the screen is one update that has to finish before the next can start. XType
 splits non-flashing updates into two paths so typing stays fast while full page
 changes stay crisp:
@@ -301,18 +315,18 @@ changes stay crisp:
 - **Typing, cursor movement, highlighting, and moving within a menu**: uses
   XType's short custom waveform over only the region that changed. On the X4 Pro
   (UC8179) a keystroke takes about 97 ms (measured); its panel is run at its
-  fastest frame rate for these updates (measured, an update cost about 102 ms
-  plus 20 ms a frame at the usual rate and about 27 ms plus 5 ms a frame at the
-  fastest, so 12 short frames take a little over half as long as 3 long ones). On
-  the X4 (SSD1677) the waveform is 4 frames of 20 ms and a keystroke-sized
-  update takes about 86 ms (measured; 6 frames took about 130 ms).
+  fastest frame rate for these updates (12 frames). On the X4 (SSD1677), the
+  typing waveform runs 4 frames at 50 Hz (~86 ms measured) with zero white-hold
+  blink per keystroke, alternating with a trailing 200 Hz `TypeHold` every 8th
+  update (`~89 ms`) to keep menus and sustained typing crisp. On the X3
+  (UC8253, 792×528), changed rows are sent via `PTL` strip + `DRF` at max PLL
+  (`0x0F`, 14 frames, ~205 ms measured).
 - **Whole-screen page and menu transitions** (changes over 8 KB, such as
   switching menus, flipping menu pages, or half-page flips in a note): uses each
   panel's built-in factory partial waveform (`FAST_REFRESH`, the same method
-  CrossPoint uses) with power rails kept up between updates. That gives a single
-  dark, ghost-free pass without flashing or waiting for a settle pass: measured
-  warm at 496 ms on the X4 (579 ms from powered-down rails) and 636–640 ms on
-  the X4 Pro (763 ms from powered-down rails).
+  CrossPoint uses) with power rails kept up between updates (`0xFC`/`0x3C` on
+  X4 so internal temperature reloads cleanly, ~499 ms warm; ~636–640 ms warm on
+  X4 Pro).
 - **When you pause** after a quick update (about 0.6 s), a short settle pass
   darkens the new text. It does not flash the screen. The pause is long enough
   that the pass does not start between two words and hold up the next key.
@@ -327,19 +341,19 @@ changes stay crisp:
 Button presses and keys made while the screen is updating are queued, so you
 can type ahead of the display.
 
-The panel can only be scanned whole, and each scan disturbs the pixels that are
-not changing very slightly: a couple of hundred updates in a row (a key held
-down) leave the whole screen speckled grey. So every sixteenth update, and
-every update of a large area, also gives the unchanged pixels one frame at the
-colour they already have. It takes no longer than a plain update. The technique
-is the one in a panel maker's own partial waveform (`lut_fast_metalio` in the
-FreeInk SDK), which does it on every update.
+On X3 (`UC8253`), every 16th update gives unchanged pixels a 5-frame hold at
+the colour they already have; on X4 (`SSD1677`), every 8th update runs a 10 ms
+trailing hold at 200 Hz so normal typing has no background blink. Paired-keyboard
+reconnect status stays steadily on `"Searching..."` so idle menus never redraw.
 
 Some ghosting does build up between clean refreshes; that is the price of the
-speed. The panel's power is dropped six seconds after the last update, because
-a powered panel that is not being updated fades towards grey, faster in bright
-light; the first keystroke after such a pause takes about 90 ms longer on the
-X4 and 125 ms on the X4 Pro while it powers up again.
+speed. Panel rails drop **1.5 s** after the last update, and on X4 (`SSD1677`)
+the controller enters **Deep Sleep Mode 2** (`0x10 = 0x03`) after **2.5 s**
+idle so bright lighting never greys or speckles a static note or menu (waking on
+the next keystroke in ~296 ms or page transition in ~378 ms). On X3 (`UC8253`),
+`POF` + full-window reset run once on rail drop (`~127 ms` PON / `~2.1 s`
+clean on the next wake). On X4 Pro, the first keystroke after a rail drop takes
+about 125 ms longer while rails power up again.
 
 ### Saving
 
@@ -394,9 +408,10 @@ note at the cursor.
   CrossPoint's refusal of in-app OTA/SD firmware updates while XType is in
   `ota_0` (both XType -> CrossPoint and CrossPoint -> XType switching have been
   verified on both X4 and X4 Pro).
-- X4 Pro `EXT1` long-press wake from deep sleep and non-UC8179 X4 Pro panel
+- X4 Pro `EXT1` long-press wake from deep sleep, non-UC8179 X4 Pro panel
   batches (physical verification used a UC8179 X4 Pro unit; SSD1677 X4 Pro builds
-  remain untested in hardware).
+  remain untested in hardware), and the latest UI/display updates on X4 Pro.
+- X3 `UC8279d` panel batch (physical verification used a `UC8253` X3 unit).
 - Flashing via the Web Serial browser UI against physical hardware (checked in
   host `node:test` suites and Chromium UI load against `manifest.json`).
 - X4 battery sampling through a full discharge (verified plugged in and full at
@@ -430,16 +445,19 @@ X4's shared display/SD bus.
 
 ```sh
 .tools/venv/bin/pio run                       # builds dist/XType.bin (ESP32-C3 X4)
+.tools/venv/bin/pio run -e x3                 # builds dist/XType-x3.bin (ESP32-C3 X3)
 .tools/venv/bin/pio run -e x4pro              # builds dist/XType-x4pro.bin (ESP32-S3 X4 Pro)
 crosspoint/build.sh --target all              # builds dist/CrossPoint-XType.bin and CrossPoint-XType-x4pro.bin
 scripts/build_guide_pdf.sh                    # regenerates docs/XType-Guide.pdf
-scripts/build_web.sh                          # assembles web/firmware/ + manifest.json
+scripts/build_web.sh                          # assembles web/firmware/ + web/emu/ + manifest.json
 scripts/deploy_web.sh                         # publishes web/ to orphan gh-pages branch
 node --test web/test.mjs                      # Web Flasher unit & manifest checks
 tests/host/run.sh                             # host tests (AddressSanitizer + UBSan)
 tests/host/render.sh out/                     # renders sample screens to PNG
 .tools/venv/bin/python tools/fontgen.py       # regenerates the bitmap fonts
 scripts/flash_app.sh [--start-xtype]          # write dist/XType.bin over USB to an X4 running XType
+scripts/flash_app.sh --bin dist/XType-x3.bin --start-xtype
+                                              # install X3 in ota_1 beside stock firmware in ota_0
 scripts/flash_standalone.sh                   # make XType the only X4 firmware (replaces Launcher)
 scripts/flash_dual.sh --replace-firmware dist/CrossPoint-XType.bin
                                               # install XType and CrossPoint side by side on X4

@@ -1,13 +1,21 @@
 // 1-bit drawing surface over the panel framebuffer, with logical rotation.
 //
-// The panel is 800x480 in memory; bit 1 = white, bit 0 = black, MSB = leftmost
-// pixel. All drawing calls take logical coordinates for the current orientation
-// and are clipped to the logical screen.
+// The panel is kPanelW x kPanelH in memory (800x480 on X4/X4 Pro, 792x528 on X3);
+// bit 1 = white, bit 0 = black, MSB = leftmost pixel. All drawing calls take
+// logical coordinates for the current orientation and are clipped to the logical
+// screen.
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
 #include "xcore/Font.h"
+
+#ifndef XTYPE_PANEL_W
+#define XTYPE_PANEL_W 800
+#endif
+#ifndef XTYPE_PANEL_H
+#define XTYPE_PANEL_H 480
+#endif
 
 namespace xcore {
 
@@ -22,8 +30,8 @@ const char* orientationName(Orientation o);
 
 class Canvas {
  public:
-  static constexpr int kPanelW = 800;
-  static constexpr int kPanelH = 480;
+  static constexpr int kPanelW = XTYPE_PANEL_W;
+  static constexpr int kPanelH = XTYPE_PANEL_H;
   static constexpr int kPanelStride = kPanelW / 8;
   static constexpr size_t kBufferBytes = static_cast<size_t>(kPanelStride) * kPanelH;
 
@@ -57,7 +65,7 @@ class Canvas {
 
  private:
   uint8_t* fb_;
-  Orientation orientation_ = Orientation::Portrait;
+  Orientation orientation_ = Orientation::Landscape;
 };
 
 }  // namespace xcore

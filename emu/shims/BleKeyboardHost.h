@@ -27,6 +27,8 @@ class BleKeyboardHost {
   bool isConnected() const;
   bool isConnecting() const;
   const char* connectedName() const;
+  const char* connectedAddr() const;
+  bool prioritizeBond(const char* addr);
   uint8_t pairedCount() const;
   const PairedDevice& paired(uint8_t index) const;
   bool forget(const char* addr);

@@ -406,6 +406,17 @@ void drawBitmask(Canvas& c, int x, int y, int w, int h, const uint32_t* rows) {
   }
 }
 
+constexpr int kCheckIconW = 18;
+constexpr int kCheckIconH = 13;
+constexpr uint32_t kCheckIconRows[kCheckIconH] = {
+    0x00006, 0x0000F, 0x0001E, 0x0003C, 0x00078, 0x180F0, 0x3C1E0,
+    0x1E3C0, 0x0F780, 0x07F00, 0x03E00, 0x01C00, 0x00800,
+};
+
+void drawCheckIcon(Canvas& c, int x, int y) {
+  drawBitmask(c, x, y, kCheckIconW, kCheckIconH, kCheckIconRows);
+}
+
 void drawButtonIcon(Canvas& c, ButtonIcon icon, int cx, int cy) {
   switch (icon) {
     case ButtonIcon::Back: {
@@ -419,17 +430,9 @@ void drawButtonIcon(Canvas& c, ButtonIcon icon, int cx, int cy) {
       drawBitmask(c, cx - kW / 2, cy - kH / 2, kW, kH, kRows);
       break;
     }
-    case ButtonIcon::Confirm: {
-      // 18 x 13 checkmark (✓)
-      constexpr int kW = 18;
-      constexpr int kH = 13;
-      constexpr uint32_t kRows[kH] = {
-          0x00006, 0x0000F, 0x0001E, 0x0003C, 0x00078, 0x180F0, 0x3C1E0,
-          0x1E3C0, 0x0F780, 0x07F00, 0x03E00, 0x01C00, 0x00800,
-      };
-      drawBitmask(c, cx - kW / 2, cy - kH / 2, kW, kH, kRows);
+    case ButtonIcon::Confirm:
+      drawCheckIcon(c, cx - kCheckIconW / 2, cy - kCheckIconH / 2);
       break;
-    }
     case ButtonIcon::Up:
       for (int r = 0; r < 8; ++r) c.hline(cx - r, cy - 4 + r, 2 * r + 1);
       break;
@@ -453,20 +456,21 @@ void drawButtonBar(Canvas& c, const ButtonIcon icons[4]) {
   for (int i = 0; i < 4; ++i) {
     if (icons[i] == ButtonIcon::None) continue;
     int bx = 0, by = 0, bw = 0, bh = 0;
-    const int p0 = kPortraitX[i];
-    const int p1 = p0 + kBoxSpan;
+    const int p0 = (kPortraitX[i] * Canvas::kPanelH) / 480;
+    const int span = (kBoxSpan * Canvas::kPanelH) / 480;
+    const int p1 = p0 + span;
     switch (c.orientation()) {
       case Orientation::Portrait:
         bx = p0;
         by = c.height() - hintBarHeight() + 1;
-        bw = kBoxSpan;
+        bw = span;
         bh = barH;
         break;
       case Orientation::PortraitFlipped:
-        // Horizontally mirrored (x_flipped = 479 - x_portrait) at the top under the status bar.
+        // Horizontally mirrored (x_flipped = kPanelH - 1 - x_portrait) at the top under the status bar.
         bx = Canvas::kPanelH - p1;
         by = topClamp;
-        bw = kBoxSpan;
+        bw = span;
         bh = barH;
         break;
       case Orientation::LandscapeFlipped:
@@ -739,6 +743,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     if (it.note && bubble) return area.x + kCardPadX + kNoteIconW + 10;
     if (it.note) return area.x + kNoteBoxX + kNoteBoxPad + kNoteIconW + 8;
     if (it.plus && !bubble) return area.x + labelIndent + kPlusW + 8;
+    if (it.check) return area.x + labelIndent + kCheckIconW + 8;
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
   };
   auto detailOf = [&](const MenuItem& it) {
@@ -817,10 +822,11 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const int headCy = showBackChevron ? (y + kBackBtnD / 2) : (y + titleH / 2 - (textTitle ? 5 : 0));
   const int headX = area.x + (showBackChevron ? kBackBtnD + 12 : 0);
   const int headBase = headCy - tf.lineHeight / 2 + tf.ascent;
+  int rightX = area.x + area.width;
   if (pages > 1) {
     if (touch) {
-      layout.pageNav = drawPageNav(c, area.x + area.width, headCy, page, pages);
-      if (textTitle) c.drawTextEllipsis(tf, headX, headBase, title.c_str(), layout.pageNav.prevX - 12 - headX);
+      layout.pageNav = drawPageNav(c, rightX, headCy, page, pages);
+      rightX = layout.pageNav.prevX - 12;
     } else {
       char buf[24];
       snprintf(buf, sizeof(buf), "%d/%d", page + 1, pages);
@@ -828,16 +834,33 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const int numW = sf.textWidth(buf);
       const int pageBase = showBackChevron ? (headCy - sf.lineHeight / 2 + sf.ascent)
                                            : (y + (textTitle ? tf.ascent : sf.ascent));
-      c.drawText(sf, area.x + area.width - numW, pageBase, buf);
-      if (textTitle) {
-        const int titleBase = showBackChevron ? headBase : (y + tf.ascent);
-        c.drawTextEllipsis(tf, headX, titleBase, title.c_str(), area.x + area.width - numW - 16 - headX);
-      }
+      c.drawText(sf, rightX - numW, pageBase, buf);
+      rightX -= numW + 16;
     }
-  } else if (textTitle && (touch || showBackChevron)) {
-    c.drawTextEllipsis(tf, headX, headBase, title.c_str(), area.x + area.width - headX);
-  } else if (textTitle) {
-    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title.c_str(), area.width);
+  }
+  if (!badge.empty()) {
+    const int titleW = textTitle ? tf.textWidth(title.c_str()) : 0;
+    const int minBadgeX = headX + (textTitle ? titleW + 16 : 0);
+    const int iconW = badgeCheck ? (kCheckIconW + 8) : 0;
+    const int maxTextW = rightX - minBadgeX - iconW;
+    if (maxTextW > 0) {
+      const int rawW = f.textWidth(badge.c_str());
+      const int drawW = rawW < maxTextW ? rawW : maxTextW;
+      const int badgeX = rightX - drawW - iconW;
+      const int badgeBase = showBackChevron ? (headCy - f.lineHeight / 2 + f.ascent)
+                                            : (y + (textTitle ? tf.ascent : f.ascent));
+      if (badgeCheck) {
+        const int cy = badgeBase - (f.ascent * 2) / 5;
+        drawCheckIcon(c, badgeX, cy - kCheckIconH / 2);
+      }
+      c.drawTextEllipsis(f, badgeX + iconW, badgeBase, badge.c_str(), drawW);
+      rightX = badgeX - 16;
+    }
+  }
+  if (textTitle) {
+    const int titleBase = (touch || showBackChevron) ? headBase : (y + tf.ascent);
+    const int titleX = (touch || showBackChevron) ? headX : area.x;
+    c.drawTextEllipsis(tf, titleX, titleBase, title.c_str(), rightX - titleX);
   }
   if (showBackChevron && bubble) c.hline(area.x, y + titleH - 6, area.width);
   y += titleH;
@@ -913,7 +936,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     }
     layout.rows.push_back({i, y, h});
     if (!bubble && i == selected && !backFocused) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
-    if (it.ruleAbove && !bubble && i > first) c.hline(area.x + kLabelIndent, y, area.width - kLabelIndent);
+    if (it.ruleAbove && i > first) c.hline(area.x + labelIndent, y, area.width - labelIndent);
     const int textTop = y + (it.note ? kNoteBoxGap : 0);
     const int baseline = textTop + rowPad + f.ascent;
     if (it.note) {
@@ -946,6 +969,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const int px = area.x + labelIndent, cy = baseline - (f.ascent * 2) / 5;
       c.fillRect(px, cy - 1, kPlusW, 2);
       c.fillRect(px + kPlusW / 2 - 1, cy - kPlusW / 2, 2, kPlusW);
+    }
+    if (it.check) {
+      const int cy = baseline - (f.ascent * 2) / 5;
+      drawCheckIcon(c, area.x + labelIndent, cy - kCheckIconH / 2);
     }
     c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
                        area.x + area.width - labelX - rightUsed - (it.note ? kNoteFold + 2 : 0));
