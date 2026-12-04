@@ -353,8 +353,10 @@ async function connectDevice(useFilters) {
       transport,
       baudrate: 115200,
       romBaudrate: 115200,
+      serialOptions: { bufferSize: 65536 },
       terminal,
     });
+    loader.FLASH_READ_TIMEOUT = 15000;
 
     const chipDesc = await loader.main();
     const chipName = loader.chip?.CHIP_NAME || "";
@@ -402,13 +404,14 @@ async function connectDevice(useFilters) {
     logLine(`[info] Detected ${chipDesc} (${chipName}), flash=${flashSize}, layout=${layout.id}`);
     setProgress(false);
   } catch (err) {
-    logLine(`[error] ${err?.message || err}`);
+    const errText = String(err?.message || err).replace(/\.+$/, "");
+    logLine(`[error] ${errText}`);
     $("log-accordion").open = true;
     await disconnectDevice();
     setProgress(false);
     setBanner(
       "status-err",
-      `Could not connect: ${err?.message || err}. Make sure the device is awake and no other serial monitor is open.`
+      `Could not connect: ${errText}. Make sure the device is awake and no other serial monitor is open.`
     );
   } finally {
     state.busy = false;
@@ -450,11 +453,13 @@ async function runFlashMode(mode) {
         calculateMD5Hash: md5,
         reportProgress(fileIndex, written, fileTotal) {
           const seg = plan[fileIndex];
-          const done = segmentStarts[fileIndex] + written;
+          const segBytes = seg ? seg.data.length : fileTotal;
+          const segDone = fileTotal > 0 ? Math.min(segBytes, (written / fileTotal) * segBytes) : segBytes;
+          const done = segmentStarts[fileIndex] + segDone;
           const pct = totalBytes > 0 ? (100 * done) / totalBytes : 100;
           const label = seg ? `Writing ${seg.label}…` : "Writing…";
           const detail = seg
-            ? `Region ${fileIndex + 1}/${plan.length} at 0x${seg.address.toString(16)} (${formatMB(written)} / ${formatMB(fileTotal)})`
+            ? `Region ${fileIndex + 1}/${plan.length} at 0x${seg.address.toString(16)} (${formatMB(written)} / ${formatMB(fileTotal)} compressed)`
             : "";
           setProgress(true, label, pct, detail);
         },
@@ -462,7 +467,16 @@ async function runFlashMode(mode) {
 
       setProgress(true, "Restarting device…", 100, "All MD5 flash checksums verified.");
     }
-    await state.esploader.after("hard_reset");
+    try {
+      const usbOtg = await state.esploader.usesUsbOtg();
+      if (usbOtg) {
+        await state.esploader.after("hard_reset", true);
+      } else {
+        await state.esploader.after("custom_reset", false, "D0|R1|W100|R0|W100");
+      }
+    } catch (resetErr) {
+      logLine(`[info] Device reset sent (${resetErr?.message || resetErr})`);
+    }
     await disconnectDevice();
     setProgress(false);
 
@@ -500,11 +514,18 @@ async function runFullBackup() {
 
   const totalSize = 16 * 1024 * 1024;
   try {
+    const chunkSize = 64 * 1024;
+    const data = new Uint8Array(totalSize);
     setProgress(true, "Reading 16 MB flash backup…", 0, "Do not unplug USB while reading.");
-    const data = await state.esploader.readFlash(0, totalSize, (_pkt, received, size) => {
-      const pct = (100 * received) / size;
-      setProgress(true, "Reading 16 MB flash backup…", pct, `${formatMB(received)} / ${formatMB(size)}`);
-    });
+    for (let offset = 0; offset < totalSize; offset += chunkSize) {
+      const len = Math.min(chunkSize, totalSize - offset);
+      const chunk = await state.esploader.readFlash(offset, len, (_pkt, received) => {
+        const done = offset + received;
+        const pct = (100 * done) / totalSize;
+        setProgress(true, "Reading 16 MB flash backup…", pct, `${formatMB(done)} / ${formatMB(totalSize)}`);
+      });
+      data.set(chunk, offset);
+    }
     const stamp = new Date().toISOString().slice(0, 10);
     const filename = `${state.device}-flash-backup-${stamp}.bin`;
     const blob = new Blob([data], { type: "application/octet-stream" });

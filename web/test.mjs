@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ESPLoader, Transport } from "./vendor/esptool-js.bundle.js";
 import { md5 } from "./md5.js";
 import {
   APP_SLOT_BYTES,
@@ -293,5 +294,194 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
       if (key === "bootloader") validateBootloaderImage(data);
       if (key === "xtype" || key === "crosspoint") validateAppImage(data, APP_SLOT_BYTES, `${devId}.${key}`);
     }
+  }
+});
+
+function slipEncode(payload) {
+  const out = [0xc0];
+  for (let i = 0; i < payload.length; i++) {
+    const b = payload[i];
+    if (b === 0xc0) out.push(0xdb, 0xdc);
+    else if (b === 0xdb) out.push(0xdb, 0xdd);
+    else out.push(b);
+  }
+  out.push(0xc0);
+  return new Uint8Array(out);
+}
+
+function makeSlipDecoder(onFrame) {
+  let frame = null;
+  let escaping = false;
+  return (chunk) => {
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i];
+      if (frame === null) {
+        if (b === 0xc0) frame = [];
+      } else if (escaping) {
+        escaping = false;
+        if (b === 0xdc) frame.push(0xc0);
+        else if (b === 0xdd) frame.push(0xdb);
+      } else if (b === 0xdb) {
+        escaping = true;
+      } else if (b === 0xc0) {
+        onFrame(new Uint8Array(frame));
+        frame = null;
+      } else {
+        frame.push(b);
+      }
+    }
+  };
+}
+
+function createMockStubPort(flash, opts = {}) {
+  let rxController = null;
+  let closed = false;
+  let activeRead = null;
+  const readCmdCalls = [];
+  const acks = [];
+  const state = { openOptions: null, open: false, corruptDigest: Boolean(opts.corruptDigest) };
+
+  function pushUsbFrames(rawBytes) {
+    for (let off = 0; off < rawBytes.length; off += 64) {
+      const slice = rawBytes.subarray(off, Math.min(rawBytes.length, off + 64));
+      if (!closed && rxController) rxController.enqueue(slice);
+    }
+  }
+
+  function startReadTransfer(offset, size, blockSize, maxInFlight) {
+    const target = flash.subarray(offset, offset + size);
+    const respHdr = new Uint8Array(10);
+    respHdr[0] = 0x01;
+    respHdr[1] = 0xd2;
+    respHdr[2] = 0x02;
+    activeRead = {
+      offset,
+      size,
+      blockSize,
+      maxInFlight,
+      target,
+      sent: 0,
+      acked: 0,
+      digestSent: false,
+    };
+    pushUsbFrames(slipEncode(respHdr));
+    pumpReadTransfer();
+  }
+
+  function pumpReadTransfer() {
+    if (!activeRead) return;
+    while (activeRead.sent < activeRead.size && activeRead.sent - activeRead.acked < activeRead.maxInFlight * activeRead.blockSize) {
+      const len = Math.min(activeRead.blockSize, activeRead.size - activeRead.sent);
+      const pkt = activeRead.target.subarray(activeRead.sent, activeRead.sent + len);
+      activeRead.sent += len;
+      pushUsbFrames(slipEncode(pkt));
+    }
+    if (!activeRead.digestSent && activeRead.acked >= activeRead.size) {
+      activeRead.digestSent = true;
+      const digest = new Uint8Array(crypto.createHash("md5").update(activeRead.target).digest());
+      if (state.corruptDigest) digest[0] ^= 0xff;
+      pushUsbFrames(slipEncode(digest));
+      activeRead = null;
+    }
+  }
+
+  const decodeHostFrame = makeSlipDecoder((frame) => {
+    if (activeRead && frame.length === 4) {
+      const ack = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(0, true);
+      acks.push(ack);
+      activeRead.acked = ack;
+      pumpReadTransfer();
+      return;
+    }
+    if (frame.length >= 24 && frame[0] === 0x00 && frame[1] === 0xd2) {
+      const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+      const offset = dv.getUint32(8, true);
+      const size = dv.getUint32(12, true);
+      const blockSize = dv.getUint32(16, true);
+      const maxInFlight = dv.getUint32(20, true);
+      readCmdCalls.push({ offset, size, blockSize, maxInFlight });
+      setTimeout(() => startReadTransfer(offset, size, blockSize, maxInFlight), 2);
+    }
+  });
+
+  const readable = new ReadableStream({
+    start(controller) {
+      rxController = controller;
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+
+  const writable = new WritableStream({
+    write(chunk) {
+      decodeHostFrame(chunk);
+    },
+  });
+
+  const port = {
+    getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }),
+    async open(options) {
+      state.openOptions = options;
+      state.open = true;
+    },
+    async close() {
+      closed = true;
+      state.open = false;
+      try {
+        rxController?.close();
+      } catch (_) {
+        // already closed/cancelled
+      }
+    },
+    async setSignals() {},
+    readable,
+    writable,
+  };
+
+  return { port, state, readCmdCalls, acks };
+}
+
+test("esptool-js Transport + ESPLoader.readFlash uses 64 KiB buffer, maxInFlight=4, ACKs, and MD5 digest", async () => {
+  const flash = new Uint8Array(0x14000).fill(0xff);
+  for (let i = 0; i < flash.length; i++) {
+    flash[i] = i % 251;
+  }
+  // Inject raw SLIP control bytes (0xC0, 0xDB) inside read regions across 64-byte USB chunks
+  flash.set([0xc0, 0xdb, 0xdc, 0xdd, 0xc0, 0xdb], 0x803e);
+  flash.set([0xc0, 0xdb, 0xaa, 0x50, 0xc0], 0xeffe);
+
+  const mock = createMockStubPort(flash);
+  const transport = new Transport(mock.port, false);
+  const terminal = { clean() {}, writeLine() {}, write() {} };
+  const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200, terminal });
+  loader.FLASH_READ_TIMEOUT = 2000;
+
+  await transport.connect(115200);
+  void transport.readLoop();
+
+  try {
+    assert.equal(mock.state.openOptions.bufferSize, 65536);
+
+    const tableBytes = await loader.readFlash(0x8000, 0xc00);
+    assert.deepEqual(tableBytes, flash.subarray(0x8000, 0x8000 + 0xc00));
+    assert.equal(transport.inWaiting(), 0);
+    assert.deepEqual(mock.readCmdCalls[0], {
+      offset: 0x8000,
+      size: 0xc00,
+      blockSize: 4096,
+      maxInFlight: 4,
+    });
+    assert.deepEqual(mock.acks, [0xc00]);
+
+    const otadataBytes = await loader.readFlash(0xe000, 0x2000);
+    assert.deepEqual(otadataBytes, flash.subarray(0xe000, 0xe000 + 0x2000));
+    assert.equal(transport.inWaiting(), 0);
+    assert.deepEqual(mock.acks, [0xc00, 0x1000, 0x2000]);
+
+    mock.state.corruptDigest = true;
+    await assert.rejects(() => loader.readFlash(0x8000, 0xc00), /Digest mismatch/);
+  } finally {
+    await transport.disconnect();
   }
 });
