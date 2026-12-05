@@ -705,18 +705,33 @@ function initEvents() {
     window.dispatchEvent(new CustomEvent("xtype-view-change", { detail: { view } }));
   }
 
+  function openDirectDownloads() {
+    const el = $("direct-downloads");
+    if (el) {
+      el.open = true;
+      requestAnimationFrame(() => el.scrollIntoView());
+    }
+  }
+
+  document.querySelector('a[href="#direct-downloads"]')?.addEventListener("click", () => {
+    setSiteView("flasher", false);
+    openDirectDownloads();
+  });
+
   $("nav-flasher").addEventListener("click", () => setSiteView("flasher", true));
   $("nav-emulator").addEventListener("click", () => setSiteView("emulator", true));
   window.addEventListener("hashchange", () => {
     const isEmu = location.hash === "#emulator";
     setSiteView(isEmu ? "emulator" : "flasher", false);
     if (!isEmu && location.hash === "#direct-downloads") {
-      requestAnimationFrame(() => $("direct-downloads")?.scrollIntoView());
+      openDirectDownloads();
     }
   });
 
   if (location.hash === "#emulator") {
     setSiteView("emulator", false);
+  } else if (location.hash === "#direct-downloads") {
+    openDirectDownloads();
   }
 }
 

@@ -252,18 +252,18 @@
         </div>
       </details>
 
-      <section class="section" id="direct-downloads" aria-labelledby="downloads-heading">
-        <div class="section-header">
-          <h2 id="downloads-heading">Direct download bin files</h2>
-          <a class="pill pill-link" href="./firmware/manifest.json" target="_blank" rel="noopener">manifest.json (SHA-256)</a>
-        </div>
-
-        <p class="dl-intro">
-          Prefer flashing manually from the command line with <code>esptool</code>, installing via
-          <strong>Launcher-X4</strong> on your SD card, or keeping offline copies for
-          <strong>More tools &rarr; Use local firmware .bin files</strong>? These are the exact verified
-          binaries served to the Web Flasher above.
-        </p>
+      <details class="accordion" id="direct-downloads">
+        <summary>Direct download bin files — X3, X4, X4 Pro, CrossPoint, Bootloaders &amp; Manual Guide</summary>
+        <div class="accordion-body">
+          <div class="dl-toolbar">
+            <p class="dl-intro">
+              Prefer flashing manually from the command line with <code>esptool</code>, installing via
+              <strong>Launcher-X4</strong> on your SD card, or keeping offline copies for
+              <strong>More tools &rarr; Use local firmware .bin files</strong>? These are the exact verified
+              binaries served to the Web Flasher above.
+            </p>
+            <a class="pill pill-link" href="./firmware/manifest.json" target="_blank" rel="noopener">manifest.json (SHA-256)</a>
+          </div>
 
         <div class="dl-filters" role="tablist" aria-label="Filter downloads by device">
           <button type="button" class="dl-filter-btn selected" data-dl-filter="all" role="tab" aria-selected="true">All devices</button>
@@ -512,7 +512,8 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
             </ol>
           </div>
         </details>
-      </section>
+        </div>
+      </details>
       </div>
 
       <section class="emu-view hidden" id="view-emulator" aria-label="XType Browser Emulator">

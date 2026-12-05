@@ -299,9 +299,13 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
 
 test("index.html direct-download .bin links exist and match manifest.json", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  const secMatch = /<section[^>]*id="direct-downloads"[\s\S]*?<\/section>/.exec(html);
-  assert.ok(secMatch, "missing #direct-downloads section in web/index.html");
-  const sectionHtml = secMatch[0];
+  const startIdx = html.search(/<details\b[^>]*id="direct-downloads"[^>]*>/);
+  assert.ok(startIdx >= 0, "missing #direct-downloads accordion in web/index.html");
+  const openTagMatch = /<details\b[^>]*id="direct-downloads"[^>]*>/.exec(html.slice(startIdx));
+  assert.ok(openTagMatch && !/\bopen\b/.test(openTagMatch[0]), "#direct-downloads must be collapsed by default");
+  const endIdx = html.indexOf('id="view-emulator"', startIdx);
+  assert.ok(endIdx > startIdx, "missing #view-emulator after #direct-downloads");
+  const sectionHtml = html.slice(startIdx, endIdx);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(FIRMWARE_DIR, "manifest.json"), "utf8"));
 

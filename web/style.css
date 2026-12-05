@@ -1724,10 +1724,24 @@ a:hover {
   opacity: 1;
 }
 
+.dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+
 .dl-intro {
   margin: 0 0 14px;
   font-size: 14px;
   color: var(--muted);
+}
+
+.dl-toolbar .dl-intro {
+  margin: 0;
+  flex: 1 1 360px;
 }
 
 .dl-filters {
@@ -1776,7 +1790,7 @@ a:hover {
 }
 
 .dl-card {
-  background: var(--surface);
+  background: var(--paper);
   border: 1.5px solid var(--rule);
   border-left: 5px solid var(--ink);
   padding: 15px 17px 14px;
