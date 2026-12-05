@@ -1,0 +1,1713 @@
+:root {
+  --paper: #f7f6f2;
+  --surface: #ffffff;
+  --surface-muted: #f0efe9;
+  --ink: #111111;
+  --muted: #57564f;
+  --rule: #d8d5cc;
+  --rule-strong: #111111;
+  --warn-bg: #fcf6e3;
+  --warn-border: #c59b27;
+  --warn-ink: #5a4200;
+  --err-bg: #fbeaea;
+  --err-border: #b3261e;
+  --err-ink: #72130e;
+  --ok-bg: #edf5ef;
+  --ok-border: #2c6e49;
+  --ok-ink: #17462c;
+  --serif: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--ink);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  opacity: 0.72;
+}
+
+.page {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+
+.page.emu-wide {
+  max-width: 1080px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--rule-strong);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  flex-shrink: 0;
+}
+
+.title-block h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.topbar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.pill {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.banner {
+  margin-top: 18px;
+  padding: 13px 16px;
+  border: 1.5px solid var(--rule-strong);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.banner strong {
+  font-weight: 600;
+}
+
+.banner-warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+}
+
+.banner-err {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err-ink);
+}
+
+.banner-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-ink);
+}
+
+.section {
+  margin-top: 28px;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-header h2 {
+  margin: 0;
+  font-size: 13px;
+  font-family: var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.device-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.device-tab {
+  appearance: none;
+  text-align: left;
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+  border-left: 5px solid transparent;
+  padding: 13px 15px;
+  cursor: pointer;
+  color: var(--ink);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.device-tab:hover {
+  border-color: var(--ink);
+}
+
+.device-tab.selected {
+  border-color: var(--ink);
+  border-left: 5px solid var(--ink);
+  background: var(--surface);
+}
+
+.device-tab:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.tab-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.tab-name {
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-ink);
+}
+
+.badge-warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+}
+
+.badge-err {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err-ink);
+}
+
+.tab-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.mode-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+  border-left: 5px solid transparent;
+  padding: 18px 18px 16px;
+  cursor: pointer;
+  color: var(--ink);
+  transition: border-color 0.12s ease;
+}
+
+.mode-card:hover {
+  border-color: var(--ink);
+}
+
+.mode-card.selected {
+  border-color: var(--ink);
+  border-left: 5px solid var(--ink);
+}
+
+.mode-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mode-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.mode-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.mode-desc {
+  margin: 8px 0 12px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.mode-notes {
+  margin: auto 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.mode-notes li + li {
+  margin-top: 4px;
+}
+
+.mode-size {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1.5px solid var(--rule-strong);
+  padding: 20px;
+}
+
+.connect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.btn {
+  appearance: none;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 11px 18px;
+  border: 1.5px solid var(--ink);
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--ink);
+  transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.btn-primary {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--ink);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btn-link {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.btn-link:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.btn-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.help-hint {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.device-info {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  font-size: 13px;
+}
+
+.kv-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.kv-value {
+  font-family: var(--mono);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.flash-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.progress-wrap {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.progress-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.progress-pct {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
+.progress-track {
+  width: 100%;
+  height: 12px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--ink);
+  transition: width 0.1s linear;
+}
+
+.progress-detail {
+  margin-top: 7px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.accordion {
+  margin-top: 20px;
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+}
+
+.accordion summary {
+  padding: 13px 16px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion summary::after {
+  content: "+";
+  font-family: var(--mono);
+  font-size: 16px;
+}
+
+.accordion[open] summary::after {
+  content: "−";
+}
+
+.accordion[open] summary {
+  border-bottom: 1px solid var(--rule);
+}
+
+.accordion-body {
+  padding: 16px;
+}
+
+.tool-list {
+  display: grid;
+  gap: 14px;
+}
+
+.tool-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.tool-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.tool-text strong {
+  display: block;
+  font-size: 14px;
+}
+
+.tool-text span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.local-pickers {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.picker-box {
+  border: 1px dashed var(--rule-strong);
+  padding: 10px 12px;
+  background: var(--paper);
+  font-size: 12px;
+}
+
+.picker-box label {
+  display: block;
+  font-family: var(--mono);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.picker-box input[type="file"] {
+  width: 100%;
+  font-size: 12px;
+}
+
+.log-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.log-output {
+  margin: 0;
+  padding: 12px;
+  background: #141413;
+  color: #f3f2ed;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.support-bar {
+  margin-top: 32px;
+  padding: 16px 20px;
+  border: 1.5px solid var(--rule);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+
+.support-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  color: var(--muted);
+  flex: 1 1 280px;
+  max-width: 520px;
+}
+
+.support-copy strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.support-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.support-action .bmc-btn-container {
+  line-height: 0;
+}
+
+.footer {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 680px) {
+  .device-tabs,
+  .mode-grid,
+  .device-info,
+  .local-pickers,
+  .emu-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- Top mode switcher + WASM emulator ------------------------------------------- */
+
+.site-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.site-tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 9px 15px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1.5px solid var(--rule);
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.site-tab:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.site-tab.selected {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
+.tab-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  opacity: 0.85;
+}
+
+.emu-view {
+  margin-top: 22px;
+}
+
+.emu-top-row {
+  margin-bottom: 12px;
+}
+
+.emu-device-tab {
+  appearance: none;
+  text-align: left;
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+  border-left: 5px solid transparent;
+  padding: 13px 15px;
+  cursor: pointer;
+  color: var(--ink);
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.emu-device-tab:hover {
+  border-color: var(--ink);
+}
+
+.emu-device-tab.selected {
+  border-color: var(--ink);
+  border-left: 5px solid var(--ink);
+}
+
+.emu-workspace {
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: max-content minmax(270px, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.emu-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.emu-device {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  --edge-gap: 6px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] {
+  padding: 28px 10px 28px 54px;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] {
+  padding: 28px 10px 10px 10px;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape"] {
+  padding: 28px 10px 28px 10px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] {
+  padding: 28px 54px 28px 10px;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] {
+  padding: 10px 10px 28px 10px;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] {
+  padding: 28px 10px 28px 10px;
+}
+
+.emu-device[data-orient="portrait"],
+.emu-device[data-orient="portrait-flipped"] {
+  padding: 14px 54px 14px 54px;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] {
+  padding: 28px 54px 14px 54px;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] {
+  padding: 14px 54px 28px 54px;
+}
+
+.emu-body {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  max-width: 100%;
+  background: linear-gradient(175deg, #252523 0%, #191917 55%, #121211 100%);
+  border-radius: var(--body-radius, 16px);
+  box-shadow:
+    0 0 0 1.5px #0b0b0a,
+    0 14px 32px rgba(17, 17, 17, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* X3 sculpted outer-rim chamfer step visible in hardware photo */
+.emu-device[data-device="x3"] .emu-body::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: calc(var(--body-radius, 22px) - 4px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* --- Device dimensions & grid tracks across orientations ----------------------- */
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-body,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-body {
+  --body-radius: 22px;
+  --screen-radius: 5px;
+  width: min(614px, calc(100vw - 112px));
+  aspect-ratio: 715 / 466;
+  grid-template-rows: 8.91% 82.18% 8.91%;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-body {
+  grid-template-columns: 5.17% 80.35% 14.48%;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-body {
+  grid-template-columns: 14.48% 80.35% 5.17%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-body,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-body {
+  --body-radius: 22px;
+  --screen-radius: 5px;
+  width: min(400px, calc(100vw - 156px));
+  aspect-ratio: 466 / 715;
+  grid-template-columns: 8.91% 82.18% 8.91%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-body {
+  grid-template-rows: 5.17% 80.35% 14.48%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-body {
+  grid-template-rows: 14.48% 80.35% 5.17%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-body,
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body {
+  --body-radius: 16px;
+  --screen-radius: 3px;
+  width: min(664px, calc(100vw - 68px));
+  aspect-ratio: 584 / 349;
+  grid-template-rows: 9.80% 80.40% 9.80%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-body {
+  grid-template-columns: 4.70% 80.10% 15.20%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body {
+  grid-template-columns: 15.20% 80.10% 4.70%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-body,
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body {
+  --body-radius: 16px;
+  --screen-radius: 3px;
+  width: min(397px, calc(100vw - 156px));
+  aspect-ratio: 349 / 584;
+  grid-template-columns: 9.80% 80.40% 9.80%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-body {
+  grid-template-rows: 4.70% 80.10% 15.20%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body {
+  grid-template-rows: 15.20% 80.10% 4.70%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-body,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-body {
+  --body-radius: 18px;
+  --screen-radius: 4px;
+  width: min(646px, calc(100vw - 68px));
+  aspect-ratio: 646 / 398;
+  grid-template-rows: 9.80% 80.40% 9.80%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-body {
+  grid-template-columns: 5.00% 82.60% 12.40%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-body {
+  grid-template-columns: 12.40% 82.60% 5.00%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-body,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-body {
+  --body-radius: 18px;
+  --screen-radius: 4px;
+  width: min(398px, calc(100vw - 156px));
+  aspect-ratio: 398 / 646;
+  grid-template-columns: 9.80% 80.40% 9.80%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-body {
+  grid-template-rows: 5.00% 82.60% 12.40%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-body {
+  grid-template-rows: 12.40% 82.60% 5.00%;
+}
+
+/* --- E-paper screen slot ------------------------------------------------------- */
+
+.emu-screen-wrap {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  z-index: 2;
+  background: #f7f6f1;
+  border: 1.5px solid #0b0b0a;
+  border-radius: var(--screen-radius, 3px);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  outline: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.emu-screen-wrap:focus-visible {
+  box-shadow: 0 0 0 3px #f7f6f2, 0 0 0 5px #111111;
+}
+
+.emu-screen-wrap.clean-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #141413;
+  animation: emu-clean-refresh 0.18s ease-out forwards;
+  pointer-events: none;
+}
+
+@keyframes emu-clean-refresh {
+  0% {
+    opacity: 0.72;
+  }
+  45% {
+    opacity: 0.25;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+#emu-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: default;
+}
+
+.emu-device[data-device="x4pro"] #emu-canvas {
+  cursor: pointer;
+}
+
+.emu-frontlight {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+/* --- Chin region: dual rockers (X3/X4) & capacitive Home circle (X4 Pro) ------ */
+
+.emu-chin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  z-index: 2;
+}
+
+.emu-device[data-orient="landscape"] .emu-chin {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.emu-device[data-orient="portrait"] .emu-chin {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.emu-device[data-orient="landscape-flipped"] .emu-chin {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.emu-device[data-orient="portrait-flipped"] .emu-chin {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.emu-chin-rockers {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.emu-device[data-orient="landscape"] .emu-chin-rockers {
+  width: 100%;
+  height: 90%;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 2.2%;
+  padding-right: 19%;
+}
+
+.emu-device[data-orient="landscape-flipped"] .emu-chin-rockers {
+  width: 100%;
+  height: 90%;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 2.2%;
+  padding-left: 19%;
+}
+
+.emu-device[data-orient="portrait"] .emu-chin-rockers {
+  width: 90%;
+  height: 100%;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 2.2%;
+  padding-bottom: 19%;
+}
+
+.emu-device[data-orient="portrait-flipped"] .emu-chin-rockers {
+  width: 90%;
+  height: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 2.2%;
+  padding-top: 19%;
+}
+
+.emu-rocker {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 1px;
+  background: #0d0d0c;
+  border: 1.5px solid #0a0a09;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.75),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.emu-device[data-orient="landscape"] .emu-rocker {
+  width: 21px;
+  flex-direction: column;
+}
+
+.emu-device[data-orient="landscape-flipped"] .emu-rocker {
+  width: 21px;
+  flex-direction: column-reverse;
+}
+
+.emu-device[data-orient="portrait"] .emu-rocker {
+  height: 21px;
+  flex-direction: row-reverse;
+}
+
+.emu-device[data-orient="portrait-flipped"] .emu-rocker {
+  height: 21px;
+  flex-direction: row;
+}
+
+.emu-rocker-half {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: linear-gradient(90deg, #2d2d2a 0%, #232321 100%);
+  color: rgba(235, 233, 225, 0.45);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.emu-device[data-orient="portrait"] .emu-rocker-half,
+.emu-device[data-orient="portrait-flipped"] .emu-rocker-half {
+  background: linear-gradient(180deg, #2d2d2a 0%, #232321 100%);
+}
+
+.emu-rocker-half:hover {
+  background: #3a3a35;
+  color: #f7f6f2;
+}
+
+.emu-rocker-half:active,
+.emu-rocker-half.pressed {
+  background: #131312;
+  color: #f7f6f2;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.emu-btn-icon {
+  display: block;
+  font-size: 9px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* X4 Pro: no physical chin rockers — only the subtle capacitive Home touch pad */
+.emu-x4pro-front {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.emu-cap-circle {
+  appearance: none;
+  padding: 0;
+  width: 55%;
+  max-width: 44px;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  border: none;
+  background: radial-gradient(circle at 40% 35%, #32322f 0%, #252523 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease;
+}
+
+.emu-device[data-orient="portrait"] .emu-cap-circle,
+.emu-device[data-orient="portrait-flipped"] .emu-cap-circle {
+  width: auto;
+  height: 55%;
+  max-height: 44px;
+}
+
+.emu-cap-circle:hover {
+  background: #383834;
+  box-shadow: 0 0 0 1.5px rgba(244, 243, 238, 0.25);
+}
+
+.emu-cap-circle:active,
+.emu-cap-circle.pressed {
+  background: #171715;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.75);
+  transform: scale(0.96);
+}
+
+/* --- Edge-mounted physical buttons (Power, PgUp, PgDn) ------------------------- */
+
+.emu-edge-btn {
+  position: absolute;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.emu-edge-cap {
+  display: block;
+  flex-shrink: 0;
+  background: #2c2c29;
+  border: 1px solid #0b0b0a;
+  box-sizing: border-box;
+  transition: background-color 0.1s ease, transform 0.07s ease;
+}
+
+.emu-edge-lbl {
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: #6a6860;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color 0.1s ease;
+}
+
+.emu-edge-btn:hover .emu-edge-cap {
+  background: #40403b;
+}
+
+.emu-edge-btn:hover .emu-edge-lbl {
+  color: var(--ink);
+}
+
+.emu-edge-btn:active .emu-edge-cap,
+.emu-edge-btn.pressed .emu-edge-cap {
+  background: #121210;
+}
+
+/* Shared cap & label orientation per chassis edge */
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn,
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn {
+  bottom: 100%;
+  top: auto;
+  height: 24px;
+  flex-direction: column-reverse;
+  gap: 3px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap {
+  width: 100%;
+  height: var(--edge-gap);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn:active .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap {
+  transform: translateY(2px);
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgdn,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup {
+  top: 100%;
+  bottom: auto;
+  height: 24px;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap {
+  width: 100%;
+  height: var(--edge-gap);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn:active .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup.pressed .emu-edge-cap {
+  transform: translateY(-2px);
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-power,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup {
+  right: 100%;
+  left: auto;
+  width: 48px;
+  flex-direction: row-reverse;
+  gap: 5px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap {
+  width: var(--edge-gap);
+  height: 100%;
+  border-right: none;
+  border-radius: 4px 0 0 4px;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn:active .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup.pressed .emu-edge-cap {
+  transform: translateX(2px);
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn,
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn {
+  left: 100%;
+  right: auto;
+  width: 48px;
+  flex-direction: row;
+  gap: 5px;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap {
+  width: var(--edge-gap);
+  height: 100%;
+  border-left: none;
+  border-radius: 0 4px 4px 0;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn:active .emu-edge-cap,
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap {
+  transform: translateX(-2px);
+}
+
+/* Exact coordinate placements per device & orientation */
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-power {
+  top: 13.5%;
+  bottom: auto;
+  height: 12.2%;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="landscape"] .emu-edge-pgdn {
+  left: 16.8%;
+  right: auto;
+  width: 16.1%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power {
+  left: 74.5%;
+  right: auto;
+  width: 12.2%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn {
+  top: 16.8%;
+  bottom: auto;
+  height: 16.1%;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power {
+  bottom: 13.5%;
+  top: auto;
+  height: 12.2%;
+}
+
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn {
+  right: 16.8%;
+  left: auto;
+  width: 16.1%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power {
+  right: 74.5%;
+  left: auto;
+  width: 12.2%;
+}
+
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn {
+  bottom: 16.8%;
+  top: auto;
+  height: 16.1%;
+}
+
+/* X4: Power left of center + joined PgUp/PgDn dual rocker just left of center */
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-power {
+  left: 10%;
+  right: auto;
+  width: 9.5%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-pgup {
+  left: 24.5%;
+  right: auto;
+  width: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-pgdn {
+  left: 35.7%;
+  right: auto;
+  width: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-pgup .emu-edge-cap {
+  border-radius: 4px 0 0 0;
+  border-right: 1px solid #0b0b0a;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-pgdn .emu-edge-cap {
+  border-radius: 0 4px 0 0;
+  border-left: none;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-power {
+  top: 10%;
+  bottom: auto;
+  height: 9.5%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-pgup {
+  top: 24.5%;
+  bottom: auto;
+  height: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-pgdn {
+  top: 35.7%;
+  bottom: auto;
+  height: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-pgup .emu-edge-cap {
+  border-radius: 0 4px 0 0;
+  border-bottom: 1px solid #0b0b0a;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap {
+  border-radius: 0 0 4px 0;
+  border-top: none;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-power {
+  right: 10%;
+  left: auto;
+  width: 9.5%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-pgup {
+  right: 24.5%;
+  left: auto;
+  width: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-pgdn {
+  right: 35.7%;
+  left: auto;
+  width: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap {
+  border-radius: 0 0 4px 0;
+  border-left: 1px solid #0b0b0a;
+}
+
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap {
+  border-radius: 0 0 0 4px;
+  border-right: none;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-power {
+  bottom: 10%;
+  top: auto;
+  height: 9.5%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-pgup {
+  bottom: 24.5%;
+  top: auto;
+  height: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-pgdn {
+  bottom: 35.7%;
+  top: auto;
+  height: 11.2%;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap {
+  border-radius: 0 0 0 4px;
+  border-top: 1px solid #0b0b0a;
+}
+
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap {
+  border-radius: 4px 0 0 0;
+  border-bottom: none;
+}
+
+/* X4 Pro: Power + PgUp on top edge, PgDn on opposite edge */
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power {
+  left: 8.2%;
+  right: auto;
+  width: 8.2%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn {
+  left: 23.1%;
+  right: auto;
+  width: 13.7%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power {
+  top: 8.2%;
+  bottom: auto;
+  height: 8.2%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn {
+  top: 23.1%;
+  bottom: auto;
+  height: 13.7%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power {
+  right: 8.2%;
+  left: auto;
+  width: 8.2%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn {
+  right: 23.1%;
+  left: auto;
+  width: 13.7%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power {
+  bottom: 8.2%;
+  top: auto;
+  height: 8.2%;
+}
+
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn {
+  bottom: 23.1%;
+  top: auto;
+  height: 13.7%;
+}
+
+@media (max-width: 640px) {
+  .emu-device[data-orient="landscape"] .emu-rocker,
+  .emu-device[data-orient="landscape-flipped"] .emu-rocker {
+    width: 18px;
+  }
+  .emu-device[data-orient="portrait"] .emu-rocker,
+  .emu-device[data-orient="portrait-flipped"] .emu-rocker {
+    height: 18px;
+  }
+  .emu-edge-lbl {
+    font-size: 9px;
+  }
+}
+
+.emu-canvas-hint {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.emu-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.emu-card h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-family: var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.emu-control-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.emu-control-list .btn {
+  font-size: 14px;
+  padding: 9px 12px;
+}
+
+.emu-row-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.emu-guide-list {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.emu-guide-list li + li {
+  margin-top: 5px;
+}
+
+@media (max-width: 1060px) {
+  .emu-workspace.is-landscape {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 920px) {
+  .emu-workspace {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>XType Web Flasher — Xteink X3, X4 &amp; X4 Pro</title>
+    <link rel="icon" href="./logo.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo-mark" aria-hidden="true">XT</div>
+          <div class="title-block">
+            <h1>XType Flasher &amp; Emulator</h1>
+            <p class="subtitle">Try XType live in your browser or flash Xteink X3, X4 &amp; X4 Pro over USB.</p>
+          </div>
+        </div>
+        <div class="topbar-meta">
+          <span class="pill" id="build-badge">Loading build manifest…</span>
+          <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms</a>
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </header>
+
+      <nav class="site-tabs" role="tablist" aria-label="XType mode">
+        <button type="button" class="site-tab selected" id="nav-flasher" role="tab" aria-selected="true">
+          Flash firmware
+        </button>
+        <button type="button" class="site-tab" id="nav-emulator" role="tab" aria-selected="false">
+          Try emulator <span class="tab-pill">X3, X4 &amp; X4 Pro</span>
+        </button>
+      </nav>
+
+      <div id="view-flasher">
+      <div class="banner banner-err hidden" id="serial-unsupported" role="alert">
+        <strong>Web Serial is not available in this browser.</strong>
+        Open this page in desktop <strong>Chrome</strong>, <strong>Edge</strong>, <strong>Brave</strong>, or
+        <strong>Opera</strong> (over HTTPS or localhost) to flash your device over USB.
+      </div>
+
+      <div class="banner banner-err hidden" id="manifest-error" role="alert"></div>
+
+      <section class="section" aria-labelledby="step-device-heading">
+        <div class="section-header">
+          <h2 id="step-device-heading">1. Select Device</h2>
+        </div>
+        <div class="device-tabs" role="tablist" aria-label="Device model">
+          <button type="button" class="device-tab" id="tab-x3" data-device="x3" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X3</span>
+              <span class="badge badge-ok">Verified on hardware</span>
+            </div>
+            <div class="tab-sub">ESP32-C3 · 16 MB · 792×528 · Buttons + BLE</div>
+          </button>
+          <button type="button" class="device-tab selected" id="tab-x4" data-device="x4" role="tab" aria-selected="true">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4</span>
+              <span class="badge badge-ok">Verified on hardware</span>
+            </div>
+            <div class="tab-sub">ESP32-C3 · 16 MB Flash · Buttons + BLE Keyboard</div>
+          </button>
+          <button type="button" class="device-tab" id="tab-x4pro" data-device="x4pro" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4 Pro</span>
+              <span class="badge badge-ok">Verified on hardware</span>
+            </div>
+            <div class="tab-sub">ESP32-S3 · 16 MB Flash · Touch + BLE Keyboard</div>
+          </button>
+        </div>
+
+        <div class="banner hidden" id="x3-notice">
+          <strong>Xteink X3 dual boot &amp; first-time backup tip:</strong>
+          Before flashing an X3 for the first time, expand <strong>More tools</strong> below and run
+          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware.
+          <strong>Dual Boot: XType + CrossPoint</strong> installs XType (<code>ota_0</code>) alongside patched
+          CrossPoint Reader (<code>ota_1</code>) with two-way switching from each app's main menu, while keeping
+          SD card files, Wi-Fi networks, Bluetooth pairings, and NVS intact.
+        </div>
+
+        <div class="banner hidden" id="x4pro-notice">
+          <strong>Xteink X4 Pro controls &amp; first-time backup tip:</strong>
+          Before flashing an X4 Pro for the first time, expand <strong>More tools</strong> below and run
+          <strong>Backup full flash (16 MB)</strong> so you can always restore stock firmware. On X4 Pro, tap any menu item
+          directly to select it, tap in a note to move the cursor, swipe to scroll half a page, tap the
+          buttons along the bottom to format highlighted text, short-press capacitive <strong>Home</strong> for Note
+          Settings (or long-press for the Home screen), and use the top-right keyboard icon for the full-ASCII on-screen
+          touch keyboard in any orientation.
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="step-mode-heading">
+        <div class="section-header">
+          <h2 id="step-mode-heading">2. Choose Firmware Setup</h2>
+        </div>
+        <div class="mode-grid">
+          <button type="button" class="mode-card selected" id="mode-dual" data-mode="dual">
+            <div class="mode-head">
+              <h3 class="mode-title" id="mode-dual-title">Dual Boot: XType + CrossPoint</h3>
+              <span class="badge" id="mode-dual-badge">Recommended</span>
+            </div>
+            <p class="mode-desc" id="mode-dual-desc">
+              Installs XType and patched CrossPoint Reader side by side. Switch between them from each app's main
+              menu; whichever was selected last boots across sleep and power-off.
+            </p>
+            <ul class="mode-notes" id="mode-dual-notes">
+              <li>SD card files, XType settings, Wi-Fi, Bluetooth pairing, and NVS are kept.</li>
+              <li>CrossPoint in-app OTA/SD updates are disabled so they cannot overwrite XType.</li>
+              <li><strong>Switch to XType</strong> works in all CrossPoint UI themes (list home menus, Cover Grid's <code>XT</code> tab, and Settings).</li>
+            </ul>
+            <div class="mode-size" id="dual-size">Loading sizes…</div>
+          </button>
+
+          <button type="button" class="mode-card" id="mode-standalone" data-mode="standalone">
+            <div class="mode-head">
+              <h3 class="mode-title">XType Only</h3>
+              <span class="badge">Single app</span>
+            </div>
+            <p class="mode-desc">
+              Makes XType the only firmware on the device. Wakes and powers on directly into XType with no launcher or
+              second app.
+            </p>
+            <ul class="mode-notes">
+              <li>SD card files and existing XType settings (NVS) are kept.</li>
+              <li>Replaces Launcher-X4 or CrossPoint Reader if installed.</li>
+              <li>You can switch to Dual Boot later by re-flashing here.</li>
+            </ul>
+            <div class="mode-size" id="standalone-size">Loading sizes…</div>
+          </button>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="step-flash-heading">
+        <div class="section-header">
+          <h2 id="step-flash-heading">3. Connect &amp; Flash</h2>
+          <span class="badge" id="connection-badge">Not connected</span>
+        </div>
+
+        <div class="panel">
+          <div class="connect-row">
+            <button type="button" class="btn btn-primary" id="btn-connect">Connect via USB</button>
+            <button type="button" class="btn hidden" id="btn-disconnect">Disconnect</button>
+            <button type="button" class="btn-link" id="btn-connect-all">Port not listed? Show all serial ports</button>
+          </div>
+          <p class="help-hint">
+            Plug the device into your computer with a USB-C data cable. If it is asleep, hold the power button for about
+            1 second to wake it before clicking Connect.
+          </p>
+
+          <div class="device-info hidden" id="device-info">
+            <div>
+              <div class="kv-label">Detected Chip</div>
+              <div class="kv-value" id="info-chip">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Flash &amp; MAC</div>
+              <div class="kv-value" id="info-flash">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Current Partition Layout</div>
+              <div class="kv-value" id="info-layout">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Safety Check</div>
+              <div class="kv-value" id="info-safety">—</div>
+            </div>
+          </div>
+
+          <div class="flash-actions">
+            <button type="button" class="btn btn-primary" id="btn-flash" disabled>
+              Flash Dual Boot (XType + CrossPoint)
+            </button>
+          </div>
+
+          <div class="progress-wrap hidden" id="progress-wrap">
+            <div class="progress-top">
+              <strong id="progress-label">Preparing…</strong>
+              <span class="progress-pct" id="progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+            <div class="progress-detail" id="progress-detail"></div>
+          </div>
+
+          <div class="banner banner-ok hidden" id="status-ok" role="status"></div>
+          <div class="banner banner-err hidden" id="status-err" role="alert"></div>
+        </div>
+      </section>
+
+      <details class="accordion" id="more-tools">
+        <summary>More tools — Backup, Fast Update, USB Recovery &amp; Local .bin Files</summary>
+        <div class="accordion-body">
+          <div class="tool-list">
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Update XType only (fast)</strong>
+                <span>Writes only the XType app slot when your device already runs Dual Boot, Standalone, or Launcher-X4, keeping CrossPoint and settings intact.</span>
+              </div>
+              <button type="button" class="btn" id="btn-update-xtype" disabled>Update XType Only</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Force boot to XType (USB recovery)</strong>
+                <span>Blanks <code>otadata</code> (<code>0xE000–0xFFFF</code>) on a dual-boot device so the next boot starts XType in <code>ota_0</code>.</span>
+              </div>
+              <button type="button" class="btn" id="btn-force-xtype" disabled>Force Boot to XType</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Backup full flash (16 MB)</strong>
+                <span>Reads all 16 MB of flash over USB (takes ~2–3 minutes) and saves a full recovery <code>.bin</code> file. Recommended before flashing an X3 or X4 Pro for the first time.</span>
+              </div>
+              <button type="button" class="btn" id="btn-backup" disabled>Download 16 MB Backup</button>
+            </div>
+
+            <div class="tool-item">
+              <div class="tool-text">
+                <strong>Use local firmware .bin files (optional)</strong>
+                <span>Override the hosted binaries with local builds for the selected device. Image magic (<code>0xE9</code>, <code>0xABCD5432</code>) and slot size are still checked.</span>
+              </div>
+              <button type="button" class="btn-link hidden" id="btn-clear-local">Clear local files</button>
+              <div class="local-pickers">
+                <div class="picker-box">
+                  <label for="file-xtype">Local XType .bin (slot ota_0 / factory)</label>
+                  <input type="file" id="file-xtype" accept=".bin" />
+                </div>
+                <div class="picker-box" id="picker-crosspoint">
+                  <label for="file-crosspoint">Local CrossPoint .bin (slot ota_1)</label>
+                  <input type="file" id="file-crosspoint" accept=".bin" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="accordion" id="log-accordion">
+        <summary>Flasher log</summary>
+        <div class="accordion-body">
+          <div class="log-header">
+            <span class="subtitle">Everything happens locally in your browser via Web Serial + esptool-js.</span>
+            <button type="button" class="btn-link" id="btn-copy-log">Copy log</button>
+          </div>
+          <pre class="log-output" id="log-output"></pre>
+        </div>
+      </details>
+      </div>
+
+      <section class="emu-view hidden" id="view-emulator" aria-label="XType Browser Emulator">
+        <div class="section-header emu-top-row">
+          <h2>Interactive Firmware Emulator</h2>
+          <span class="pill" id="emu-status-pill">Loading WASM…</span>
+        </div>
+
+        <div class="device-tabs" role="tablist" aria-label="Emulated hardware">
+          <button type="button" class="emu-device-tab" id="emu-tab-x3" data-emu-device="x3" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X3</span>
+              <span class="badge badge-ok">Buttons + BLE</span>
+            </div>
+            <div class="tab-sub">792×528 e-paper · Plain list UI · Physical front &amp; side keys</div>
+          </button>
+          <button type="button" class="emu-device-tab selected" id="emu-tab-x4" data-emu-device="x4" role="tab" aria-selected="true">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4</span>
+              <span class="badge badge-ok">Buttons + BLE</span>
+            </div>
+            <div class="tab-sub">800×480 e-paper · Plain list UI · Physical front &amp; side keys</div>
+          </button>
+          <button type="button" class="emu-device-tab" id="emu-tab-x4pro" data-emu-device="x4pro" role="tab" aria-selected="false">
+            <div class="tab-title-row">
+              <span class="tab-name">Xteink X4 Pro</span>
+              <span class="badge badge-ok">Touch + Frontlight</span>
+            </div>
+            <div class="tab-sub">800×480 e-paper · Capacitive touch · On-screen keyboard · Backlight</div>
+          </button>
+        </div>
+
+        <div class="banner banner-err hidden" id="emu-error" role="alert"></div>
+
+        <div class="emu-workspace is-landscape">
+          <div class="emu-stage">
+            <div class="emu-device" id="emu-device" data-device="x4" data-orient="landscape">
+              <div class="emu-body" id="emu-body">
+                <div class="emu-screen-wrap" id="emu-screen-wrap" tabindex="0" aria-label="Emulated e-paper display (click to focus keyboard input)">
+                  <canvas id="emu-canvas" width="800" height="480"></canvas>
+                  <div class="emu-frontlight" id="emu-frontlight" aria-hidden="true"></div>
+                </div>
+                <div class="emu-chin" id="emu-chin">
+                  <div class="emu-chin-rockers" id="emu-x4-front" aria-label="Front navigation rockers">
+                    <div class="emu-rocker emu-rocker-nav" role="group" aria-label="Up and Down rocker">
+                      <button type="button" class="emu-rocker-half" id="btn-x4-up" aria-label="Up / Previous" title="Up / Previous">
+                        <span class="emu-btn-icon" aria-hidden="true">▲</span>
+                      </button>
+                      <button type="button" class="emu-rocker-half" id="btn-x4-down" aria-label="Down / Next" title="Down / Next">
+                        <span class="emu-btn-icon" aria-hidden="true">▼</span>
+                      </button>
+                    </div>
+                    <div class="emu-rocker emu-rocker-act" role="group" aria-label="OK and Back rocker">
+                      <button type="button" class="emu-rocker-half" id="btn-x4-ok" aria-label="OK / Confirm" title="OK (short: note menu / select; hold: action)">
+                        <span class="emu-btn-icon" aria-hidden="true">✓</span>
+                      </button>
+                      <button type="button" class="emu-rocker-half" id="btn-x4-back" aria-label="Back / Home" title="Back (short) / Home (hold)">
+                        <span class="emu-btn-icon" aria-hidden="true">↩</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="emu-x4pro-front hidden" id="emu-x4pro-front" aria-label="X4 Pro capacitive Home sensor">
+                    <button type="button" class="emu-cap-circle" id="btn-pro-home" aria-label="Capacitive Home / Note menu" title="Capacitive Home — tap: Note menu / Back · hold: Home screen"></button>
+                  </div>
+                </div>
+                <button type="button" class="emu-edge-btn emu-edge-power" id="btn-side-power" title="Power (short: clean refresh; hold: sleep)">
+                  <span class="emu-edge-cap" aria-hidden="true"></span>
+                  <span class="emu-edge-lbl">Power</span>
+                </button>
+                <button type="button" class="emu-edge-btn emu-edge-pgup" id="btn-side-up" title="Page Up / Previous">
+                  <span class="emu-edge-cap" aria-hidden="true"></span>
+                  <span class="emu-edge-lbl">PgUp</span>
+                </button>
+                <button type="button" class="emu-edge-btn emu-edge-pgdn" id="btn-side-down" title="Page Down / Next">
+                  <span class="emu-edge-cap" aria-hidden="true"></span>
+                  <span class="emu-edge-lbl">PgDn</span>
+                </button>
+              </div>
+            </div>
+            <div class="emu-canvas-hint" id="emu-focus-hint">
+              Click the screen to type directly from your keyboard. Notes persist locally in this browser.
+            </div>
+          </div>
+
+          <aside class="emu-sidebar">
+            <div class="panel emu-card">
+              <h3>Simulator controls</h3>
+              <div class="emu-control-list">
+                <button type="button" class="btn btn-primary hidden" id="btn-emu-wake">Wake / Return to XType</button>
+                <button type="button" class="btn btn-primary hidden" id="btn-emu-approve-drive">Approve Demo Google Sign-In</button>
+                <button type="button" class="btn hidden" id="btn-side-light" title="Open Backlight overlay (or swipe down from top edge)">Backlight overlay</button>
+                <button type="button" class="btn" id="btn-emu-bt">BLE Keyboard: Connected</button>
+                <div class="emu-row-split">
+                  <button type="button" class="btn" id="btn-emu-download-rtf">Download .rtf</button>
+                  <button type="button" class="btn" id="btn-emu-reset">Reset demo</button>
+                </div>
+              </div>
+              <p class="help-hint" id="emu-note-indicator">No active note</p>
+            </div>
+
+            <div class="panel emu-card">
+              <h3>Keyboard &amp; controls</h3>
+              <ul class="emu-guide-list" id="emu-guide-x4">
+                <li><strong>X3 &amp; X4 buttons:</strong> <strong>Esc</strong> / <strong>Back</strong> leaves note or goes back · <strong>Enter</strong> / <strong>OK</strong> opens Note settings or selects</li>
+                <li><strong>Arrows</strong> / <strong>PgUp / PgDn</strong>: Move cursor, scroll, or navigate menus (<em>Up from top item focuses Back</em>)</li>
+                <li><strong>Ctrl/Cmd + B / I / U</strong>: Bold, italic, underline</li>
+                <li><strong>Ctrl/Cmd + Shift + 1 / 2 / 3 / 7 / 8</strong>: Headings &amp; lists</li>
+                <li><strong>Ctrl/Cmd + F</strong>: Full screen · <strong>Ctrl/Cmd + H</strong>: Hide/show cursor · <strong>Ctrl/Cmd + L</strong>: Clean refresh</li>
+              </ul>
+              <ul class="emu-guide-list hidden" id="emu-guide-x4pro">
+                <li><strong>Tap</strong>: Place cursor, toggle top bar icons or on-screen keyboard, tap Back / rows</li>
+                <li><strong>Hold + drag</strong>: Select text for Cut / Copy / Format bar</li>
+                <li><strong>Top-edge swipe down</strong> (or <strong>Backlight overlay</strong>): Open brightness &amp; warmth overlay</li>
+                <li><strong>Chin touch circle</strong>: Tap for Note settings / Back, hold for Home screen</li>
+                <li><strong>Ctrl/Cmd + B / I / U</strong>, <strong>Shift + 1/2/3/7/8</strong>, <strong>F</strong> (full screen), <strong>H</strong> (cursor)</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="support-bar" aria-label="Support XType">
+        <div class="support-copy">
+          <strong>Enjoying XType?</strong>
+          <span>XType is free and open-source. Support ongoing development for Xteink X3, X4 &amp; X4 Pro.</span>
+        </div>
+        <div class="support-action">
+          <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="arussellturner" data-color="#FFDD00" data-emoji="" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff" ></script>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>XType is open-source writing firmware for Xteink X3, X4 &amp; X4 Pro with optional one-way Google Drive (<code>drive.file</code>) note backup. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
+        <span>
+          <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
+          &nbsp;·&nbsp;
+          <a href="./privacy.html">Privacy Policy</a>
+          &nbsp;·&nbsp;
+          <a href="./terms.html">Terms of Service</a>
+          &nbsp;·&nbsp;
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">Source on GitHub</a>
+        </span>
+      </footer>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+    <script type="module" src="./emulator.js"></script>
+  </body>
+</html>
