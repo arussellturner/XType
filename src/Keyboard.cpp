@@ -266,7 +266,12 @@ void dumpTrace() {
   const uint32_t now = millis();
   const uint32_t lastRx = g_lastReportMs.load();
   const uint8_t* prev = g_decoder.heldKeys();
-  Serial.printf("[kb] rx_notify=%u rx_answer=%u bad_len=%u overflow=%u disconnects=%u last_rx_ago=%u ms\n",
+  const char* kbName = BleHid.isConnected() ? BleHid.connectedName() : "";
+  freeink::PairedHidDevice saved{};
+  if ((!kbName || !kbName[0]) && BleHid.firstSavedBond(saved)) kbName = saved.name;
+  Serial.printf("[kb] connected=%d name='%s' rx_notify=%u rx_answer=%u bad_len=%u overflow=%u disconnects=%u "
+                "last_rx_ago=%u ms\n",
+                BleHid.isConnected() ? 1 : 0, kbName ? kbName : "",
                 static_cast<unsigned>(g_rxNotify.load()), static_cast<unsigned>(g_rxAnswer.load()),
                 static_cast<unsigned>(g_rxBadLen.load()), static_cast<unsigned>(g_rxOverflow.load()),
                 static_cast<unsigned>(g_disconnects.load()), lastRx ? static_cast<unsigned>(now - lastRx) : 0u);

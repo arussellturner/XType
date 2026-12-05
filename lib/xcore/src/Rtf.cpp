@@ -66,9 +66,10 @@ void putChar(Out& o, uint32_t cp) {
 
 // The marker that tells Reader a file is XType's own (see Reader::control).
 constexpr char kHeader[] =
-    "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss\\fcharset0 Helvetica;}}"
+    "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\fswiss\\fcharset0 Helvetica;}"
+    "{\\f1\\fmodern\\fcharset0 Courier New;}}"
     "{\\stylesheet{\\s0 Normal;}{\\s1\\outlinelevel0 heading 1;}{\\s2\\outlinelevel1 heading 2;}"
-    "{\\s3\\outlinelevel2 heading 3;}{\\s4 List Bullet;}{\\s5 List Number;}}"
+    "{\\s3\\outlinelevel2 heading 3;}{\\s4 List Bullet;}{\\s5 List Number;}{\\s6 Quote;}{\\s7 Horizontal Rule;}}"
     "{\\*\\generator XType;}\\f0\\fs24\n";
 
 // --- Reading ------------------------------------------------------------------
@@ -158,6 +159,12 @@ void write(const TextBuffer& buf, Sink sink, void* ctx) {
         o.str(tmp);
         break;
       }
+      case 6:
+        o.str("\\pard\\s6\\li720\\brdrl\\brdrs\\brdrw30\\brsp120 {");
+        break;
+      case 7:
+        o.str("\\pard\\s7\\brdrb\\brdrs\\brdrw15\\brsp20 {");
+        break;
       default:
         o.str("\\pard\\s0 {");
         break;
@@ -172,6 +179,7 @@ void write(const TextBuffer& buf, Sink sink, void* ctx) {
         if ((diff & rt::kBold) && !heading) o.str((next & rt::kBold) ? "\\b " : "\\b0 ");
         if (diff & rt::kItalic) o.str((next & rt::kItalic) ? "\\i " : "\\i0 ");
         if (diff & rt::kUnderline) o.str((next & rt::kUnderline) ? "\\ul " : "\\ulnone ");
+        if (diff & rt::kCode) o.str((next & rt::kCode) ? "\\f1 " : "\\f0 ");
         style = next;
         ++i;
         continue;
@@ -354,10 +362,12 @@ void Reader::control(const char* w, bool hasParam, int param) {
   } else if (strcmp(w, "s") == 0) {
     // XType's own files say what a paragraph is with its paragraph style.
     if (xtype_) {
-      kind_ = (param >= 1 && param <= 5) ? static_cast<uint8_t>(param) : 0;
+      kind_ = (param >= 1 && param <= 7) ? static_cast<uint8_t>(param) : 0;
       stripMarker_ = kind_ == 4 || kind_ == 5;
     }
     paraOpen_ = true;
+  } else if (strcmp(w, "f") == 0) {
+    if (xtype_) g.style = static_cast<uint8_t>((hasParam && param == 1) ? (g.style | rt::kCode) : (g.style & ~rt::kCode));
   } else if (strcmp(w, "plain") == 0) {
     g.style = 0;
   } else if (strcmp(w, "b") == 0) {
@@ -498,6 +508,17 @@ void convertInline(const std::string& s, std::string& out, uint8_t keep) {
       i += 2;
       continue;
     }
+    if (c == '`') {
+      const size_t close = s.find('`', i + 1);
+      if (close != std::string::npos && close > i + 1) {
+        const uint8_t savedBits = bits;
+        bits = static_cast<uint8_t>(bits | rt::kCode);
+        for (size_t k = i + 1; k < close; ++k) put(s[k]);
+        bits = savedBits;
+        i = close + 1;
+        continue;
+      }
+    }
     if (c == '<') {
       if (!(bits & rt::kUnderline) && matchNoCase(s, i, "<u>")) {
         bool closes = false;
@@ -553,10 +574,14 @@ std::string convertLine(std::string line) {
   size_t i = 0;
   while (i < n && (line[i] == ' ' || line[i] == '\t')) ++i;
   std::string out;
-  uint8_t keep = rt::kBold | rt::kItalic | rt::kUnderline;
+  uint8_t keep = rt::kBold | rt::kItalic | rt::kUnderline | rt::kCode;
   size_t content = 0;  // a plain paragraph keeps its indentation
   size_t hashes = 0;
   while (i + hashes < n && line[i + hashes] == '#') ++hashes;
+  size_t dashes = 0;
+  while (i + dashes < n && line[i + dashes] == '-') ++dashes;
+  size_t afterDash = i + dashes;
+  while (afterDash < n && (line[afterDash] == ' ' || line[afterDash] == '\t')) ++afterDash;
   size_t digits = 0;
   while (i + digits < n && digits < 9 && line[i + digits] >= '0' && line[i + digits] <= '9') ++digits;
   if (hashes >= 1 && hashes <= 3 && (i + hashes == n || line[i + hashes] == ' ')) {
@@ -564,6 +589,13 @@ std::string convertLine(std::string line) {
     keep = static_cast<uint8_t>(keep & ~rt::kBold);
     content = i + hashes;
     while (content < n && line[content] == ' ') ++content;
+  } else if (i < n && line[i] == '>' && (i + 1 == n || line[i + 1] == ' ')) {
+    out.push_back(rt::kindCode(rt::Kind::Quote));
+    content = i + 1;
+    while (content < n && line[content] == ' ') ++content;
+  } else if (dashes >= 3 && afterDash == n) {
+    out.push_back(rt::kindCode(rt::Kind::Rule));
+    return out;
   } else if (i + 1 < n && (line[i] == '-' || line[i] == '*' || line[i] == '+') && line[i + 1] == ' ') {
     out.push_back(rt::kindCode(rt::Kind::Bullet));
     content = i + 2;

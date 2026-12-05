@@ -185,6 +185,16 @@ class Editor {
   void eraseRange(size_t a, size_t b);
   bool applyStyle(size_t a, size_t b, uint8_t bit, bool on);
   bool toggleKind(rt::Kind kind);
+  struct InlineMdMatch {
+    size_t openStart = 0;
+    size_t openEnd = 0;
+    size_t closeStart = 0;
+    uint8_t bits = 0;
+  };
+  bool tryMarkdownBlock();
+  bool tryMarkdownRule();
+  bool findInlineMarkdown(char ch, InlineMdMatch& out) const;
+  bool applyInlineMarkdown(const InlineMdMatch& m);
   bool typeNewline();
   bool pendingValid() const { return hasPending_ && anchor_ == cursor_ && pendingAt_ == cursor_; }
 

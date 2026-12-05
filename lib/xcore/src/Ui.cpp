@@ -1,6 +1,7 @@
 #include "xcore/Ui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -105,6 +106,19 @@ void drawTriangleLeft(Canvas& c, int x, int cy, int halfH) {
   }
 }
 
+// Computes the horizontal inset for row `dy` from either top or bottom edge
+// of a rounded rectangle with corner radius `r`.
+int roundedInset(int r, int dy) {
+  const int ey = 2 * (r - dy) - 1;
+  int inset = 0;
+  while (inset < r) {
+    const int ex = 2 * (r - inset) - 1;
+    if (ex * ex + ey * ey <= 4 * r * r) break;
+    ++inset;
+  }
+  return inset;
+}
+
 // A filled rectangle with quarter-circle corners of radius r (leaves exterior pixels untouched).
 void fillRounded(Canvas& c, int x, int y, int w, int h, int r, bool black) {
   if (w <= 0 || h <= 0) return;
@@ -113,17 +127,116 @@ void fillRounded(Canvas& c, int x, int y, int w, int h, int r, bool black) {
   if (2 * r > h) r = h / 2;
   if (h > 2 * r) c.fillRect(x, y + r, w, h - 2 * r, black);
   for (int dy = 0; dy < r; ++dy) {
-    const int ey = 2 * (r - dy) - 1;
-    int inset = 0;
-    while (inset < r) {
-      const int ex = 2 * (r - inset) - 1;
-      if (ex * ex + ey * ey <= 4 * r * r) break;
-      ++inset;
-    }
+    const int inset = roundedInset(r, dy);
     const int span = w - 2 * inset;
     if (span > 0) {
       c.fillRect(x + inset, y + dy, span, 1, black);
       c.fillRect(x + inset, y + h - 1 - dy, span, 1, black);
+    }
+  }
+}
+
+// Fills a rounded rectangle with CrossPoint's 25% 1-bit LightGray dot stipple
+// (`(x & 1) == 0 && (y & 1) == 0`), leaving exterior pixels untouched.
+void fillRoundedStipple(Canvas& c, int x, int y, int w, int h, int r) {
+  if (w <= 0 || h <= 0) return;
+  if (r < 0) r = 0;
+  if (2 * r > w) r = w / 2;
+  if (2 * r > h) r = h / 2;
+  auto stippleSpan = [&](int sx, int sy, int span) {
+    for (int xx = sx; xx < sx + span; ++xx) {
+      c.pixel(xx, sy, ((xx & 1) == 0) && ((sy & 1) == 0));
+    }
+  };
+  for (int dy = 0; dy < r; ++dy) {
+    const int inset = roundedInset(r, dy);
+    const int span = w - 2 * inset;
+    if (span > 0) {
+      stippleSpan(x + inset, y + dy, span);
+      stippleSpan(x + inset, y + h - 1 - dy, span);
+    }
+  }
+  for (int yy = y + r; yy < y + h - r; ++yy) {
+    stippleSpan(x, yy, w);
+  }
+}
+
+// Draws a rounded rectangular card with `borderW` black outline and either a
+// CrossPoint LightGray stipple interior or crisp white interior.
+void drawRoundedCard(Canvas& c, int x, int y, int w, int h, int r, int borderW, bool stipple) {
+  if (w <= 0 || h <= 0) return;
+  fillRounded(c, x, y, w, h, r, true);
+  if (w > 2 * borderW && h > 2 * borderW) {
+    const int innerR = r > borderW ? r - borderW : 0;
+    if (stipple) {
+      fillRoundedStipple(c, x + borderW, y + borderW, w - 2 * borderW, h - 2 * borderW, innerR);
+    } else {
+      fillRounded(c, x + borderW, y + borderW, w - 2 * borderW, h - 2 * borderW, innerR, false);
+    }
+  }
+}
+
+// Crisp 48x48 1-bit monochrome Google Drive folded triangle ribbon mark.
+// Leaves fold seams and center triangle transparent so underlying stipple shows through.
+void drawDriveLogo(Canvas& c, int ox, int oy) {
+  auto inQuad = [](float fx, float fy, float x0, float y0, float x1, float y1, float x2, float y2, float x3,
+                   float y3) {
+    return ((x1 - x0) * (fy - y0) - (y1 - y0) * (fx - x0)) >= 0.0f &&
+           ((x2 - x1) * (fy - y1) - (y2 - y1) * (fx - x1)) >= 0.0f &&
+           ((x3 - x2) * (fy - y2) - (y3 - y2) * (fx - x2)) >= 0.0f &&
+           ((x0 - x3) * (fy - y3) - (y0 - y3) * (fx - x3)) >= 0.0f;
+  };
+  auto distToSegSq = [](float fx, float fy, float ax, float ay, float bx, float by) {
+    const float vx = bx - ax;
+    const float vy = by - ay;
+    const float lenSq = vx * vx + vy * vy;
+    float t = lenSq > 0.0f ? ((fx - ax) * vx + (fy - ay) * vy) / lenSq : 0.0f;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    const float dx = fx - (ax + t * vx);
+    const float dy = fy - (ay + t * vy);
+    return dx * dx + dy * dy;
+  };
+  constexpr float kSeamSq = 1.2f * 1.2f;
+  for (int py = 0; py < 48; ++py) {
+    const float fy = static_cast<float>(py) + 0.5f;
+    for (int px = 0; px < 48; ++px) {
+      const float fx = static_cast<float>(px) + 0.5f;
+      const bool inRibbon = inQuad(fx, fy, 16.5f, 4.5f, 31.5f, 4.5f, 46.5f, 30.5f, 31.5f, 30.5f) ||
+                            inQuad(fx, fy, 16.5f, 30.5f, 46.5f, 30.5f, 39.0f, 43.5f, 9.0f, 43.5f) ||
+                            inQuad(fx, fy, 16.5f, 4.5f, 24.0f, 17.5f, 9.0f, 43.5f, 1.5f, 30.5f);
+      if (!inRibbon) continue;
+      if (distToSegSq(fx, fy, 16.5f, 4.5f, 24.0f, 17.5f) < kSeamSq ||
+          distToSegSq(fx, fy, 31.5f, 30.5f, 46.5f, 30.5f) < kSeamSq ||
+          distToSegSq(fx, fy, 16.5f, 30.5f, 9.0f, 43.5f) < kSeamSq) {
+        continue;
+      }
+      c.pixel(ox + px, oy + py, true);
+    }
+  }
+}
+
+// Opposing circular sync arrows glyph centered at (cx, cy), leaving background transparent.
+void drawSyncGlyph(Canvas& c, int cx, int cy, int r) {
+  auto inTri = [](float fx, float fy, float x0, float y0, float x1, float y1, float x2, float y2) {
+    return ((x1 - x0) * (fy - y0) - (y1 - y0) * (fx - x0)) >= 0.0f &&
+           ((x2 - x1) * (fy - y1) - (y2 - y1) * (fx - x1)) >= 0.0f &&
+           ((x0 - x2) * (fy - y2) - (y0 - y2) * (fx - x2)) >= 0.0f;
+  };
+  const float fr = static_cast<float>(r);
+  const float s = fr / 11.0f;
+  const int span = r + 4;
+  for (int dy = -span; dy <= span; ++dy) {
+    const float fy = static_cast<float>(dy);
+    for (int dx = -span; dx <= span; ++dx) {
+      const float fx = static_cast<float>(dx);
+      const float dist = std::sqrt(fx * fx + fy * fy);
+      const float ang = std::atan2(fy, fx);
+      const bool onArc = dist >= fr - 1.2f && dist <= fr + 1.2f &&
+                         ((ang >= -2.75f && ang <= -0.45f) || (ang >= 0.39f && ang <= 2.69f));
+      const bool onArrow = inTri(fx, fy, 10.6f * s, -1.6f * s, 5.2f * s, -3.8f * s, 11.8f * s, -7.2f * s) ||
+                           inTri(fx, fy, -10.6f * s, 1.6f * s, -5.2f * s, 3.8f * s, -11.8f * s, 7.2f * s);
+      if (onArc || onArrow) c.pixel(cx + dx, cy + dy, true);
     }
   }
 }
@@ -789,9 +902,22 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kNoteBoxGap = 4;   // above and below the row's text, inside the outline
   constexpr int kNoteFold = 10;
   constexpr int kPlusW = 13;
+  constexpr int kSyncBoxX = 14;         // past the 6px selection bar
+  constexpr int kSyncCardR = 8;
+  constexpr int kSyncLogoSize = 48;
+  constexpr int kSyncLogoPadX = 18;
+  constexpr int kSyncLogoGap = 16;
+  constexpr int kSyncGlyphR = 11;
+  constexpr int kSyncGlyphRight = 34;   // glyph center distance from card right edge
+  constexpr int kSyncPadY = 16;
+  constexpr int kSyncTopGap = 4;
+  constexpr int kSyncBottomGap = 12;
+  constexpr int kStippleRuleGap = 10;   // vertical gap below ruleAbove before stipple row
   const int cardW = area.width - kCardShadow;
   const int labelIndent = bubble ? 0 : kLabelIndent;
   auto labelXOf = [&](const MenuItem& it) {
+    if (it.syncCard) return (bubble ? area.x : area.x + kSyncBoxX) + kSyncLogoPadX + kSyncLogoSize + kSyncLogoGap;
+    if (it.stippleSelect) return (bubble ? area.x : area.x + kSyncBoxX) + 16;
     if (it.note && bubble) return area.x + kCardPadX + kNoteIconW + 10;
     if (it.note) return area.x + kNoteBoxX + kNoteBoxPad + kNoteIconW + 8;
     if (it.plus && !bubble) return area.x + labelIndent + kPlusW + 8;
@@ -799,6 +925,18 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
   };
   auto detailOf = [&](const MenuItem& it) {
+    if (it.syncCard) {
+      std::vector<std::string> lines;
+      size_t start = 0;
+      while (start < it.detail.size()) {
+        const size_t nl = it.detail.find('\n', start);
+        const size_t end = nl == std::string::npos ? it.detail.size() : nl;
+        if (end > start) lines.emplace_back(it.detail, start, end - start);
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+      }
+      return lines;
+    }
     const int rightLimit = !it.note ? (area.x + area.width)
                            : bubble  ? (area.x + cardW - kCardPadX)
                                     : (area.x + area.width - kNoteBoxPad);
@@ -817,10 +955,18 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     if (ch < 56) ch = 56;
     return ch;
   };
+  auto syncCardHeightOf = [&](int i) {
+    const int lines = detailRows[static_cast<size_t>(i)];
+    int ch = kSyncPadY + tf.lineHeight + (lines > 0 ? (6 + lines * detailH) : 0) + kSyncPadY;
+    if (ch < 96) ch = 96;
+    return ch;
+  };
   auto heightOf = [&](int i) {
-    const bool isNote = items[static_cast<size_t>(i)].note;
-    if (bubble && isNote) return cardHeightOf(i) + kCardShadow + kCardGap;
-    return rowH + detailRows[static_cast<size_t>(i)] * detailH + (isNote ? 2 * kNoteBoxGap : 0);
+    const MenuItem& it = items[static_cast<size_t>(i)];
+    if (it.syncCard) return kSyncTopGap + syncCardHeightOf(i) + kSyncBottomGap;
+    if (bubble && it.note) return cardHeightOf(i) + kCardShadow + kCardGap;
+    return rowH + detailRows[static_cast<size_t>(i)] * detailH + (it.note ? 2 * kNoteBoxGap : 0) +
+           (it.stippleSelect && it.ruleAbove ? kStippleRuleGap : 0);
   };
 
   // Rows differ in height, so pages are found by filling the space top-down. A
@@ -986,10 +1132,50 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       y += h;
       continue;
     }
-    layout.rows.push_back({i, y, h});
-    if (!bubble && i == selected && !backFocused) c.fillRect(area.x, y + 3, kMarkerW, h - 6);
-    if (it.ruleAbove && i > first) c.hline(area.x + labelIndent, y, area.width - labelIndent);
-    const int textTop = y + (it.note ? kNoteBoxGap : 0);
+    if (it.syncCard) {
+      const int ch = syncCardHeightOf(i);
+      const int boxX = bubble ? area.x : (area.x + kSyncBoxX);
+      const int boxW = area.x + area.width - boxX;
+      const int boxY = y + kSyncTopGap;
+      const bool focused = !bubble && i == selected && !backFocused;
+      const bool highlighted = bubble || focused;
+      if (focused) c.fillRect(area.x, boxY, kMarkerW, ch);
+      drawRoundedCard(c, boxX, boxY, boxW, ch, kSyncCardR, highlighted ? 2 : 1, highlighted);
+      drawDriveLogo(c, boxX + kSyncLogoPadX, boxY + (ch - kSyncLogoSize) / 2);
+      const int labelX = labelXOf(it);
+      const int maxTextW = (boxX + boxW - (kSyncGlyphRight + kSyncGlyphR + 14)) - labelX;
+      const std::vector<std::string> detailLines = it.detail.empty() ? std::vector<std::string>{} : detailOf(it);
+      const int textBlockH = tf.lineHeight +
+                             (detailLines.empty() ? 0 : (6 + static_cast<int>(detailLines.size()) * detailH));
+      const int textStartY = boxY + (ch - textBlockH) / 2;
+      c.drawTextEllipsis(tf, labelX, textStartY + tf.ascent, it.label.c_str(), maxTextW);
+      if (!detailLines.empty()) {
+        int detailBase = textStartY + tf.lineHeight + 6 + df.ascent;
+        for (const std::string& line : detailLines) {
+          c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), maxTextW);
+          detailBase += detailH;
+        }
+      }
+      drawSyncGlyph(c, boxX + boxW - kSyncGlyphRight, boxY + ch / 2, kSyncGlyphR);
+      layout.rows.push_back({i, boxY, ch});
+      y += h;
+      continue;
+    }
+    const int ruleGap = (it.stippleSelect && it.ruleAbove && i > first) ? kStippleRuleGap : 0;
+    if (it.ruleAbove && i > first) {
+      const int ruleX = it.stippleSelect ? (bubble ? area.x : area.x + kSyncBoxX) : (area.x + labelIndent);
+      c.hline(ruleX, y, area.x + area.width - ruleX);
+    }
+    const int rowTop = y + ruleGap;
+    const int rowBodyH = h - ruleGap;
+    layout.rows.push_back({i, rowTop, rowBodyH});
+    if (!bubble && i == selected && !backFocused) {
+      c.fillRect(area.x, rowTop + 3, kMarkerW, rowBodyH - 6);
+      if (it.stippleSelect) {
+        fillRoundedStipple(c, area.x + kSyncBoxX, rowTop + 2, area.width - kSyncBoxX, rowBodyH - 4, kSyncCardR);
+      }
+    }
+    const int textTop = rowTop + (it.note ? kNoteBoxGap : 0);
     const int baseline = textTop + rowPad + f.ascent;
     if (it.note) {
       const int x0 = area.x + kNoteBoxX, x1 = area.x + area.width - 1;

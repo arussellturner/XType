@@ -297,6 +297,42 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
   }
 });
 
+test("index.html direct-download .bin links exist and match manifest.json", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const secMatch = /<section[^>]*id="direct-downloads"[\s\S]*?<\/section>/.exec(html);
+  assert.ok(secMatch, "missing #direct-downloads section in web/index.html");
+  const sectionHtml = secMatch[0];
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(FIRMWARE_DIR, "manifest.json"), "utf8"));
+
+  const hrefRe = /<a\b[^>]*href="\.\/(firmware\/[^"]+\.bin)"[^>]*>/g;
+  const hrefs = [];
+  for (const m of sectionHtml.matchAll(hrefRe)) {
+    hrefs.push(m[1]);
+  }
+  assert.ok(hrefs.length >= 10, `expected at least 10 .bin download links, got ${hrefs.length}`);
+
+  for (const relPath of hrefs) {
+    const full = path.join(__dirname, relPath);
+    assert.ok(fs.existsSync(full), `direct download target missing: ${relPath}`);
+    assert.ok(fs.statSync(full).size > 0, `direct download target empty: ${relPath}`);
+  }
+
+  const cardRe = /<article\b[^>]*data-dl-device="([^"]+)"[^>]*data-dl-key="([^"]+)"[^>]*>[\s\S]*?<\/article>/g;
+  const cards = [...sectionHtml.matchAll(cardRe)];
+  assert.ok(cards.length >= 10, `expected at least 10 download cards with manifest keys, got ${cards.length}`);
+
+  for (const m of cards) {
+    const devId = m[1];
+    const key = m[2];
+    const entry = manifest.devices?.[devId]?.files?.[key];
+    assert.ok(entry, `manifest missing devices.${devId}.files.${key}`);
+    const linkMatch = /href="\.\/(firmware\/[^"]+\.bin)"/.exec(m[0]);
+    assert.ok(linkMatch, `card ${devId}.${key} missing .bin href`);
+    assert.equal(linkMatch[1], entry.path, `card ${devId}.${key} href mismatch`);
+  }
+});
+
 function slipEncode(payload) {
   const out = [0xc0];
   for (let i = 0; i < payload.length; i++) {

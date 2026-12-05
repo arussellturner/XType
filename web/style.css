@@ -1711,3 +1711,169 @@ a:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Direct download bin files section ------------------------------------------ */
+
+.pill-link {
+  text-decoration: none;
+}
+
+.pill-link:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.dl-intro {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.dl-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.dl-filter-btn {
+  appearance: none;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1.5px solid var(--rule);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.dl-filter-btn:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.dl-filter-btn.selected {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.dl-subhead {
+  margin: 20px 0 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dl-list {
+  display: grid;
+  gap: 12px;
+}
+
+.dl-card {
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+  border-left: 5px solid var(--ink);
+  padding: 15px 17px 14px;
+}
+
+.dl-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dl-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.dl-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.dl-title code {
+  font-family: var(--mono);
+  font-size: 16px;
+}
+
+.dl-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-size: 13px;
+  padding: 7px 13px;
+  white-space: nowrap;
+}
+
+.dl-desc {
+  margin: 10px 0 10px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.dl-meta {
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.manual-guide {
+  margin-top: 18px;
+}
+
+.manual-steps {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.manual-steps li + li {
+  margin-top: 12px;
+}
+
+.cmd-block {
+  margin: 7px 0 0;
+  padding: 10px 12px;
+  background: #141413;
+  color: #f3f2ed;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+@media (max-width: 680px) {
+  .dl-card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .btn-sm {
+    align-self: flex-start;
+  }
+}

@@ -1364,6 +1364,37 @@ static void testHidKeyboard() {
         }
       }
     }
+
+    // Modifier usages 0xE0..0xE7 sent inside key slots (both 7-byte and 8-byte reports).
+    {
+      HidKeyboard slotKb;
+      const uint8_t r8GuiA[8] = {0, 0, 0xE3, 0x04, 0, 0, 0, 0};  // Left GUI (0xE3) + 'a'
+      slotKb.feed(r8GuiA, sizeof(r8GuiA), 10);
+      KeyEvent kev;
+      CHECK(slotKb.pop(kev));
+      CHECK(kev.ctrl && !kev.alt && !kev.shift && kev.key == Key::Char && kev.ch == 'a');
+      CHECK(!slotKb.pop(kev));
+      const uint8_t r8Up[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      slotKb.feed(r8Up, sizeof(r8Up), 20);
+      CHECK(!slotKb.pop(kev));
+
+      const uint8_t r7AltB[7] = {0, 0xE2, 0x05, 0, 0, 0, 0};  // Left Alt (0xE2) + 'b'
+      slotKb.feed(r7AltB, sizeof(r7AltB), 30);
+      CHECK(slotKb.pop(kev));
+      CHECK(!kev.ctrl && kev.alt && !kev.shift && kev.key == Key::Char && kev.ch == 'b');
+      CHECK(!slotKb.pop(kev));
+      slotKb.tick(1000);
+      CHECK(!slotKb.pop(kev));  // Alt+letter shortcut must not auto-repeat
+      const uint8_t r7Up[7] = {0, 0, 0, 0, 0, 0, 0};
+      slotKb.feed(r7Up, sizeof(r7Up), 1010);
+
+      // Modifier usage 0xE3 + Left arrow must not be treated as multiple simultaneous keys.
+      const uint8_t r8GuiLeft[8] = {0, 0, 0xE3, 0x50, 0, 0, 0, 0};
+      slotKb.feed(r8GuiLeft, sizeof(r8GuiLeft), 1020);
+      CHECK(slotKb.pop(kev));
+      CHECK(kev.ctrl && kev.key == Key::Left);
+      CHECK(!slotKb.pop(kev));
+    }
   }
 }
 
@@ -2345,7 +2376,7 @@ static void testNoteTopBarAndPageNav() {
 
 static std::string S(uint8_t bits) { return std::string(1, rt::styleCode(bits)); }
 static std::string K(rt::Kind k) { return std::string(1, rt::kindCode(k)); }
-static const uint8_t kB = rt::kBold, kI = rt::kItalic, kU = rt::kUnderline;
+static const uint8_t kB = rt::kBold, kI = rt::kItalic, kU = rt::kUnderline, kC = rt::kCode;
 
 static std::string visible(const std::string& s) {
   std::string out;
@@ -2391,13 +2422,277 @@ static void testFormatting() {
   std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
   Canvas canvas(fb.data());
 
-  // What is typed is shown as typed: nothing typed turns into formatting.
-  typeStr("# *x* **y** - 1. <u>z</u>");
-  CHECK(contents(b) == "# *x* **y** - 1. <u>z</u>");
-  CHECK(!ed.typingFormat().bold && !ed.typingFormat().italic && !ed.typingFormat().underline);
+  // Live Markdown heading triggers (# , ## , ### ) on Space, and non-triggers.
   {
-    rt::Parser p(b);
-    CHECK(p.parseBlock(0).kind == rt::Kind::Para);
+    typeStr("# Title\n## Sub\n### Small\n#### Literal\n#hashtag ");
+    CHECK(contents(b) == K(rt::Kind::Heading1) + "Title\n" + K(rt::Kind::Heading2) + "Sub\n" +
+                             K(rt::Kind::Heading3) + "Small\n#### Literal\n#hashtag ");
+    checkFormatInvariants(ed, b);
+    {
+      rt::Parser p(b);
+      CHECK(p.parseBlock(0).kind == rt::Kind::Heading1);
+    }
+
+    // Adding "# " in front of existing text turns that paragraph into H1, and undo restores "#".
+    setText(b, ed, "Existing", 0);
+    typeStr("# ");
+    CHECK(contents(b) == K(rt::Kind::Heading1) + "Existing");
+    checkFormatInvariants(ed, b);
+    CHECK(ed.undo());
+    CHECK(contents(b) == "#Existing");
+    checkFormatInvariants(ed, b);
+    CHECK(ed.redo());
+    CHECK(contents(b) == K(rt::Kind::Heading1) + "Existing");
+    checkFormatInvariants(ed, b);
+  }
+
+  // Live Markdown inline triggers: *italic*, _italic_, **bold**, ***both***, __underline__, <u>underline</u>.
+  {
+    setText(b, ed, "", 0);
+    typeStr("*it* _it2_ **bd** ***bi*** __un__ <u>tag</u>");
+    CHECK(contents(b) == S(kI) + "it" + S(0) + " " + S(kI) + "it2" + S(0) + " " + S(kB) + "bd" + S(0) + " " +
+                             S(kB | kI) + "bi" + S(0) + " " + S(kU) + "un" + S(0) + " " + S(kU) + "tag");
+    CHECK(!ed.typingFormat().bold && !ed.typingFormat().italic && !ed.typingFormat().underline);
+    checkFormatInvariants(ed, b);
+    typeStr(" plain");
+    CHECK(contents(b) == S(kI) + "it" + S(0) + " " + S(kI) + "it2" + S(0) + " " + S(kB) + "bd" + S(0) + " " +
+                             S(kB | kI) + "bi" + S(0) + " " + S(kU) + "un" + S(0) + " " + S(kU) + "tag" + S(0) +
+                             " plain");
+    checkFormatInvariants(ed, b);
+
+    // Nested inline formatting (*a **b** c*) and outer style preservation across *italic* while bold is on.
+    setText(b, ed, "", 0);
+    typeStr("*a **b** c*");
+    CHECK(contents(b) == S(kI) + "a " + S(kB | kI) + "b" + S(kI) + " c");
+    CHECK(!ed.typingFormat().bold && !ed.typingFormat().italic);
+    checkFormatInvariants(ed, b);
+    CHECK(ed.undo());
+    CHECK(contents(b) == "*a " + S(kB) + "b" + S(0) + " c");
+    CHECK(ed.redo());
+    CHECK(contents(b) == S(kI) + "a " + S(kB | kI) + "b" + S(kI) + " c");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    CHECK(ed.toggleStyle(kB));
+    typeStr("*hi* there");
+    CHECK(contents(b) == S(kB | kI) + "hi" + S(kB) + " there");
+    checkFormatInvariants(ed, b);
+
+    // Non-triggers stay literal text.
+    setText(b, ed, "", 0);
+    typeStr("2 * 3 * 4 foo_bar_baz \\*lit\\* <u></u>");
+    CHECK(contents(b) == "2 * 3 * 4 foo_bar_baz \\*lit\\* <u></u>");
+    CHECK(!ed.typingFormat().bold && !ed.typingFormat().italic && !ed.typingFormat().underline);
+    checkFormatInvariants(ed, b);
+  }
+
+  // Live Markdown blockquote (> ) and inline code (`code here`) triggers, continuation, undo, and rendering.
+  {
+    setText(b, ed, "", 0);
+    typeStr("> Quote line\nSecond\n\nPlain");
+    CHECK(contents(b) == K(rt::Kind::Quote) + "Quote line\n" + K(rt::Kind::Quote) + "Second\nPlain");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "Existing", 0);
+    typeStr("> ");
+    CHECK(contents(b) == K(rt::Kind::Quote) + "Existing");
+    CHECK(ed.undo());
+    CHECK(contents(b) == ">Existing");
+    CHECK(ed.redo());
+    CHECK(contents(b) == K(rt::Kind::Quote) + "Existing");
+    CHECK(ed.backspace());
+    CHECK(contents(b) == "Existing");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr(">> literal \nword > quote");
+    CHECK(contents(b) == ">> literal \nword > quote");
+    checkFormatInvariants(ed, b);
+
+    // Multi-line wrapped Quote renders a continuous 3 px vertical bar at x0 + 4.
+    setText(b, ed, "", 0);
+    typeStr("> First wrapped quote line that crosses onto a second visual line cleanly");
+    canvas.setOrientation(Orientation::Landscape);
+    canvas.clear();
+    ed.draw(canvas, 20, 40, false);
+    auto isInk = [&](int x, int y) {
+      const uint8_t byte = fb[static_cast<size_t>(y) * Canvas::kPanelStride + (x >> 3)];
+      return (byte & static_cast<uint8_t>(0x80u >> (x & 7))) == 0;
+    };
+    int barRows = 0;
+    const int adv = ed.lineAdvance();
+    for (int y = 45; y < 40 + adv + 10; ++y) {
+      if (isInk(24, y) && isInk(25, y) && isInk(26, y)) ++barRows;
+      CHECK(!isInk(21, y));
+    }
+    CHECK(barRows >= adv);
+
+    // Inline code (`code here`) uses monospace + kCode, protects inner * / <u>, and round-trips undo/redo.
+    setText(b, ed, "", 0);
+    typeStr("`code here` next");
+    CHECK(contents(b) == S(kC) + "code here" + S(0) + " next");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr("`code here`");
+    CHECK(contents(b) == S(kC) + "code here");
+    CHECK(ed.undo());
+    CHECK(contents(b) == "`code here");
+    CHECK(ed.redo());
+    CHECK(contents(b) == S(kC) + "code here");
+    checkFormatInvariants(ed, b);
+
+    // Inline code renders stipple pill background dots (including across spaces).
+    setText(b, ed, "", 0);
+    typeStr("`   `");
+    CHECK(contents(b) == S(kC) + "   ");
+    canvas.clear();
+    ed.draw(canvas, 20, 40, false);
+    int stippleDots = 0;
+    for (int y = 44; y < 44 + 14; ++y) {
+      for (int x = 22; x < 34; ++x) {
+        if (isInk(x, y)) ++stippleDots;
+      }
+    }
+    CHECK(stippleDots > 8);
+
+    // Inner * and <u> stay literal inside code backticks; empty `` and escaped \` stay literal.
+    setText(b, ed, "", 0);
+    typeStr("`a *b* <u>c</u>` `` \\`lit\\`");
+    CHECK(contents(b) == S(kC) + "a *b* <u>c</u>" + S(0) + " `` \\`lit\\`");
+    checkFormatInvariants(ed, b);
+  }
+
+  // Live Markdown unordered lists (- , * , + ), ordered lists (1. , 2) ), and horizontal rule (---).
+  {
+    setText(b, ed, "", 0);
+    typeStr("- First\nSecond\n\nPlain");
+    CHECK(contents(b) == K(rt::Kind::Bullet) + "First\n" + K(rt::Kind::Bullet) + "Second\nPlain");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr("* Star");
+    CHECK(contents(b) == K(rt::Kind::Bullet) + "Star");
+    setText(b, ed, "", 0);
+    typeStr("+ Plus");
+    CHECK(contents(b) == K(rt::Kind::Bullet) + "Plus");
+
+    setText(b, ed, "Existing", 0);
+    typeStr("- ");
+    CHECK(contents(b) == K(rt::Kind::Bullet) + "Existing");
+    CHECK(ed.undo());
+    CHECK(contents(b) == "-Existing");
+    CHECK(ed.redo());
+    CHECK(contents(b) == K(rt::Kind::Bullet) + "Existing");
+    CHECK(ed.backspace());
+    CHECK(contents(b) == "Existing");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr("*italic*");
+    CHECK(contents(b) == S(kI) + "italic");
+    checkFormatInvariants(ed, b);
+
+    // Ordered lists: 1. , 2) , multi-digit, continuation, undo, and non-triggers.
+    setText(b, ed, "", 0);
+    typeStr("1. First\nSecond\nThird\n\nPlain");
+    CHECK(contents(b) == K(rt::Kind::Numbered) + "First\n" + K(rt::Kind::Numbered) + "Second\n" +
+                             K(rt::Kind::Numbered) + "Third\nPlain");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr("2) Paren");
+    CHECK(contents(b) == K(rt::Kind::Numbered) + "Paren");
+    setText(b, ed, "", 0);
+    typeStr("10. Ten");
+    CHECK(contents(b) == K(rt::Kind::Numbered) + "Ten");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "Existing", 0);
+    typeStr("1. ");
+    CHECK(contents(b) == K(rt::Kind::Numbered) + "Existing");
+    CHECK(ed.undo());
+    CHECK(contents(b) == "1.Existing");
+    CHECK(ed.redo());
+    CHECK(contents(b) == K(rt::Kind::Numbered) + "Existing");
+    CHECK(ed.backspace());
+    CHECK(contents(b) == "Existing");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr(". dot\n) paren\n1.a word\n1234567890. big\nfoo 1. bar\nfoo - bar");
+    CHECK(contents(b) == ". dot\n) paren\n1.a word\n1234567890. big\nfoo 1. bar\nfoo - bar");
+    checkFormatInvariants(ed, b);
+
+    // Horizontal rule (---): instant conversion, undo/redo, editing on rule line, non-triggers, and rendering.
+    setText(b, ed, "", 0);
+    typeStr("---");
+    CHECK(contents(b) == K(rt::Kind::Rule) + "\n");
+    CHECK(ed.cursor() == 2);
+    CHECK(ed.wordCount() == 0);
+    checkFormatInvariants(ed, b);
+    CHECK(ed.undo());
+    CHECK(contents(b) == "--");
+    CHECK(ed.redo());
+    CHECK(contents(b) == K(rt::Kind::Rule) + "\n");
+    typeStr("After");
+    CHECK(contents(b) == K(rt::Kind::Rule) + "\nAfter");
+    checkFormatInvariants(ed, b);
+
+    // Navigating up onto a horizontal rule and pressing Backspace removes it.
+    setText(b, ed, "", 0);
+    typeStr("---");
+    ed.up();
+    CHECK(ed.backspace());
+    CHECK(contents(b) == "\n");
+    checkFormatInvariants(ed, b);
+
+    // Typing text while cursor sits on a horizontal rule replaces the rule; Enter inserts a plain line below.
+    setText(b, ed, "", 0);
+    typeStr("---After");
+    ed.up();
+    typeStr("Text");
+    CHECK(contents(b) == "Text\nAfter");
+    CHECK(ed.undo());
+    CHECK(contents(b) == "T\nAfter");
+    CHECK(ed.undo());
+    CHECK(contents(b) == K(rt::Kind::Rule) + "\nAfter");
+    CHECK(ed.type("\n", 1));
+    CHECK(contents(b) == K(rt::Kind::Rule) + "\n\nAfter");
+    checkFormatInvariants(ed, b);
+
+    setText(b, ed, "", 0);
+    typeStr("hello ---\n-- ");
+    CHECK(contents(b) == "hello ---\n-- ");
+    setText(b, ed, "--tail", 2);
+    CHECK(ed.type("-", 1));
+    CHECK(contents(b) == "---tail");
+    checkFormatInvariants(ed, b);
+
+    // Horizontal rule renders a crisp 2 px full-width black line at top + bf.lineHeight / 2.
+    setText(b, ed, K(rt::Kind::Rule) + "\n", 2);
+    canvas.setOrientation(Orientation::Landscape);
+    canvas.clear();
+    ed.draw(canvas, 20, 40, false);
+    auto isInk = [&](int x, int y) {
+      const uint8_t byte = fb[static_cast<size_t>(y) * Canvas::kPanelStride + (x >> 3)];
+      return (byte & static_cast<uint8_t>(0x80u >> (x & 7))) == 0;
+    };
+    int ruleRows = 0;
+    const int adv = ed.lineAdvance();
+    for (int y = 40; y < 40 + adv; ++y) {
+      bool full = true;
+      for (int x = 20; x < 20 + 420; ++x) {
+        if (!isInk(x, y)) {
+          full = false;
+          break;
+        }
+      }
+      if (full) ++ruleRows;
+      CHECK(!isInk(19, y));
+      CHECK(!isInk(440, y));
+    }
+    CHECK(ruleRows == 2);
   }
 
   // A style chosen before typing writes nothing until a character is typed.
@@ -2405,7 +2700,7 @@ static void testFormatting() {
   typeStr("a ");
   CHECK(ed.toggleStyle(kB));
   CHECK(ed.toggleStyle(kU));
-  CHECK(!ed.toggleStyle(8));
+  CHECK(!ed.toggleStyle(16));
   CHECK(contents(b) == "a ");
   CHECK(ed.typingFormat().bold && ed.typingFormat().underline && !ed.typingFormat().italic);
   typeStr("next w");
@@ -2848,7 +3143,7 @@ static void testFormattingFuzz(uint32_t seed) {
   std::vector<uint8_t> fb(Canvas::kBufferBytes);
   Canvas canvas(fb.data());
   std::string clip;
-  static const char* pieces[] = {"a", "b", " ", " ", "\n", "word", "the ", "\xC3\xA9", "*", "#", "W", "."};
+  static const char* pieces[] = {"a", "b", " ", " ", "\n", "word", "the ", "\xC3\xA9", "*", "#", "W", ".", "-", ">", "`", "1"};
   for (int step = 0; step < 4000; ++step) {
     const int op = static_cast<int>(rng() % 26);
     const std::string before = visible(contents(b));
@@ -2932,7 +3227,8 @@ static std::string fromRtf(const std::string& doc, size_t chunk = 0, bool* sawRt
 static void testRtf() {
   // A note with everything in it comes back exactly.
   const std::string note = K(rt::Kind::Heading1) + "Title with " + S(kI) + "italic\n" + K(rt::Kind::Heading2) + "Sub\n" +
-                           K(rt::Kind::Heading3) + "Third\n" + "plain " + S(kB) + "bold" + S(kB | kI | kU) + " all" +
+                           K(rt::Kind::Heading3) + "Third\n" + K(rt::Kind::Quote) + "quoted " + S(kC) + "code" + S(0) +
+                           " end\n" + K(rt::Kind::Rule) + "\n" + "plain " + S(kB) + "bold" + S(kB | kI | kU) + " all" +
                            S(0) + " none \\ { } \t tab\n" + "\n" + K(rt::Kind::Bullet) + "one\n" + K(rt::Kind::Bullet) +
                            S(kU) + "two\n" + K(rt::Kind::Bullet) + "\n" + K(rt::Kind::Numbered) + "first\n" +
                            K(rt::Kind::Numbered) + "second\n" + "caf\xC3\xA9 \xE2\x80\x94 \xF0\x9F\x98\x80 1. not a list\n" +
@@ -2940,6 +3236,9 @@ static void testRtf() {
   const std::string doc = toRtf(note);
   CHECK(doc.rfind("{\\rtf1", 0) == 0);
   CHECK(doc.find("\\pard\\s1") != std::string::npos);
+  CHECK(doc.find("\\pard\\s6") != std::string::npos);
+  CHECK(doc.find("\\pard\\s7") != std::string::npos);
+  CHECK(doc.find("\\f1 code\\f0 ") != std::string::npos);
   CHECK(doc.find("{\\bullet\\tab one}") != std::string::npos);
   CHECK(doc.find("{1.\\tab first}") != std::string::npos);
   CHECK(doc.find("{2.\\tab second}") != std::string::npos);
@@ -2957,7 +3256,7 @@ static void testRtf() {
 
   // Edge cases: empty, a single line break, a trailing empty list item.
   for (const std::string& s : {std::string(), std::string("\n"), std::string("a\n"), K(rt::Kind::Bullet),
-                               "x\n" + K(rt::Kind::Numbered), std::string("\n\n\n"), S(kB) + "b"}) {
+                               "x\n" + K(rt::Kind::Numbered), K(rt::Kind::Rule), std::string("\n\n\n"), S(kB) + "b"}) {
     CHECK(fromRtf(toRtf(s)) == s);
     CHECK(fromRtf(toRtf(s), 3) == s);
   }
@@ -2981,12 +3280,12 @@ static void testRtf() {
     const int paras = 1 + static_cast<int>(rng() % 6);
     for (int p = 0; p < paras; ++p) {
       if (p) s += '\n';
-      const int kind = rng() % 3 == 0 ? 1 + static_cast<int>(rng() % 5) : 0;
+      const int kind = rng() % 3 == 0 ? 1 + static_cast<int>(rng() % 7) : 0;
       if (kind) s += static_cast<char>(kind);
       uint8_t style = 0;
       const int runs = static_cast<int>(rng() % 5);
       for (int r = 0; r < runs; ++r) {
-        uint8_t next = static_cast<uint8_t>(rng() % 8);
+        uint8_t next = static_cast<uint8_t>(rng() % 16);
         if (kind >= 1 && kind <= 3) next = static_cast<uint8_t>(next & ~kB);  // a heading is bold as a whole
         if (next != style) {
           s += rt::styleCode(next);
@@ -3005,15 +3304,16 @@ static void testRtf() {
 
 static void testImportMarkdown() {
   const std::string md =
-      "# Title\n## **Sub** *it*\r\n### Third\n#### Four\n- item **b**\n* star item\n1. first\n2) second\n"
+      "# Title\n## **Sub** *it*\r\n### Third\n#### Four\n> quote *em*\n---\n- item **b**\n* star item\n1. first\n2) second\n"
       "plain *it* and **bold** and <u>under</u> and ***both***\n<u>**next w**x</u>!\n2 * 3 * 4 and a_b_c\n"
       "\\*literal\\* and `code` and [link](url)\n  indented stays\n\x01\x11 stray controls\n";
   const std::string want = K(rt::Kind::Heading1) + "Title\n" + K(rt::Kind::Heading2) + "Sub " + S(kI) + "it\n" + K(rt::Kind::Heading3) +
-                           "Third\n#### Four\n" + K(rt::Kind::Bullet) + "item " + S(kB) + "b\n" + K(rt::Kind::Bullet) +
-                           "star item\n" + K(rt::Kind::Numbered) + "first\n" + K(rt::Kind::Numbered) + "second\n" +
-                           "plain " + S(kI) + "it" + S(0) + " and " + S(kB) + "bold" + S(0) + " and " + S(kU) + "under" +
-                           S(0) + " and " + S(kB | kI) + "both\n" + S(kB | kU) + "next w" + S(kU) + "x" + S(0) + "!\n" +
-                           "2 * 3 * 4 and a_b_c\n*literal* and `code` and [link](url)\n  indented stays\n stray controls\n";
+                           "Third\n#### Four\n" + K(rt::Kind::Quote) + "quote " + S(kI) + "em\n" + K(rt::Kind::Rule) +
+                           "\n" + K(rt::Kind::Bullet) + "item " + S(kB) + "b\n" + K(rt::Kind::Bullet) + "star item\n" +
+                           K(rt::Kind::Numbered) + "first\n" + K(rt::Kind::Numbered) + "second\n" + "plain " + S(kI) + "it" +
+                           S(0) + " and " + S(kB) + "bold" + S(0) + " and " + S(kU) + "under" + S(0) + " and " + S(kB | kI) +
+                           "both\n" + S(kB | kU) + "next w" + S(kU) + "x" + S(0) + "!\n" + "2 * 3 * 4 and a_b_c\n*literal* and " +
+                           S(kC) + "code" + S(0) + " and [link](url)\n  indented stays\n stray controls\n";
   TextBuffer b;
   CHECK(b.allocate(md.size()));
   CHECK(b.insert(0, md.data(), md.size()));
@@ -3030,6 +3330,111 @@ static void testImportMarkdown() {
   CHECK(b.insert(0, plain.data(), plain.size()));
   importMarkdown(b);
   CHECK(contents(b) == plain);
+}
+
+static void testSyncCardMenu() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+
+  auto isBlackLogical = [&](int x, int y) {
+    const int px = c.isPortrait() ? y : x;
+    const int py = c.isPortrait() ? (Canvas::kPanelH - 1 - x) : y;
+    const uint8_t byte = fb[static_cast<size_t>(py) * Canvas::kPanelStride + (px >> 3)];
+    return (byte & static_cast<uint8_t>(0x80u >> (px & 7))) == 0;
+  };
+
+  ui::setPlainUi(true);
+  ui::Menu twoRow;
+  twoRow.title = "Sync / Save";
+  twoRow.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM");
+  twoRow.items.back().syncCard = true;
+  c.setOrientation(Orientation::Landscape);
+  c.clear();
+  const ui::MenuLayout twoRowLay = twoRow.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+  CHECK(twoRowLay.rows.size() == 1u);
+  const int twoRowH = twoRowLay.rows[0].h;
+
+  for (Orientation ori : {Orientation::Landscape, Orientation::Portrait}) {
+    c.setOrientation(ori);
+    ui::Menu menu;
+    menu.title = "Sync / Save";
+    menu.badge = "Google Drive";
+    menu.badgeCheck = true;
+    menu.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
+    menu.items.back().syncCard = true;
+    menu.add("Disconnect Google Drive");
+    menu.items.back().ruleAbove = true;
+    menu.items.back().stippleSelect = true;
+
+    menu.selected = 0;
+    c.clear();
+    const ui::MenuLayout ml0 = menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(ml0.rows.size() == 2u);
+    CHECK(ml0.rows[0].h >= 96);
+    CHECK(ml0.rows[0].h > twoRowH);
+    CHECK(ml0.hitTestRow(ml0.area.x + 60, ml0.rows[0].y + ml0.rows[0].h / 2) == 0);
+    CHECK(ml0.hitTestRow(ml0.area.x + 60, ml0.rows[1].y + ml0.rows[1].h / 2) == 1);
+
+    const int boxX = ml0.area.x + 14;
+    const int cardY = ml0.rows[0].y;
+    for (int y = cardY + 6; y <= cardY + 14; ++y) {
+      for (int x = boxX + 6; x <= boxX + 14; ++x) {
+        CHECK(isBlackLogical(x, y) == (((x & 1) == 0) && ((y & 1) == 0)));
+      }
+    }
+    for (int y = ml0.rows[1].y + 8; y <= ml0.rows[1].y + 16; ++y) {
+      for (int x = boxX + 4; x <= boxX + 12; ++x) {
+        CHECK(!isBlackLogical(x, y));
+      }
+    }
+
+    menu.selected = 1;
+    c.clear();
+    const ui::MenuLayout ml1 = menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(ml1.rows.size() == 2u);
+    for (int y = cardY + 6; y <= cardY + 14; ++y) {
+      for (int x = boxX + 6; x <= boxX + 14; ++x) {
+        CHECK(!isBlackLogical(x, y));
+      }
+    }
+    for (int y = ml1.rows[1].y + 8; y <= ml1.rows[1].y + 16; ++y) {
+      for (int x = boxX + 4; x <= boxX + 12; ++x) {
+        CHECK(isBlackLogical(x, y) == (((x & 1) == 0) && ((y & 1) == 0)));
+      }
+    }
+    const int logoX = boxX + 18;
+    const int logoY = ml1.rows[0].y + (ml1.rows[0].h - 48) / 2;
+    int logoInk = 0;
+    for (int y = logoY; y < logoY + 48; ++y) {
+      for (int x = logoX; x < logoX + 48; ++x) {
+        if (isBlackLogical(x, y)) ++logoInk;
+      }
+    }
+    CHECK(logoInk > 300);
+
+    // Row 3 ("Wi-Fi: HomeNet") renders in the lower text band inside the white card.
+    const int textX = boxX + 18 + 48 + 16;
+    const int cardBottom = ml1.rows[0].y + ml1.rows[0].h;
+    int row3Ink = 0;
+    for (int y = cardBottom - 36; y <= cardBottom - 14; ++y) {
+      for (int x = textX; x < ml1.area.x + ml1.area.width - 60; ++x) {
+        if (isBlackLogical(x, y)) ++row3Ink;
+      }
+    }
+    CHECK(row3Ink > 20);
+
+    // Long SSID and middle-dot separator must stay strictly on row 3 (elided, not wrapped).
+    ui::Menu longMenu;
+    longMenu.title = "Sync / Save";
+    longMenu.add("Sync now", {}, false,
+                 "Last synced: 12/03/26 10:02 PM\nWi-Fi: Very Long Coffee Shop \xC2\xB7 Guest Wi-Fi Network Name");
+    longMenu.items.back().syncCard = true;
+    c.clear();
+    const ui::MenuLayout longLay = longMenu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
+    CHECK(longLay.rows.size() == 1u);
+    CHECK(longLay.rows[0].h == ml0.rows[0].h);
+  }
+  ui::setPlainUi(false);
 }
 
 int main() {
@@ -3057,6 +3462,7 @@ int main() {
   for (uint32_t seed = 1; seed <= 4; ++seed) testLiveEditorFuzz(true, seed);
   for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();
+  testSyncCardMenu();
   testDrawGlyphEquivalence();
   testTouchKeyboard();
   testHidKeyboard();

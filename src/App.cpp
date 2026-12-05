@@ -1368,7 +1368,7 @@ void App::editNote() {
       };
       switch (ev.key) {
         case Key::Char:
-          if (ev.ctrl) {
+          if (ev.ctrl || ev.alt) {
             const char cmd = (ev.ch >= 'A' && ev.ch <= 'Z') ? static_cast<char>(ev.ch - 'A' + 'a') : ev.ch;
             if (cmd == 's') {
               saveNow();
@@ -1425,7 +1425,7 @@ void App::editNote() {
                 forcePage = true;
               }
             }
-          } else if (!ev.alt) {
+          } else {
             caretPeek_ = false;
             edited = editor_.type(&ev.ch, 1);
             full = !edited;
@@ -1467,11 +1467,11 @@ void App::editNote() {
           break;
         case Key::Home:
           if (caretHidden_) caretPeek_ = true;
-          ev.ctrl ? editor_.docStart(ev.shift) : editor_.lineStart(ev.shift);
+          (ev.ctrl || ev.alt) ? editor_.docStart(ev.shift) : editor_.lineStart(ev.shift);
           break;
         case Key::End:
           if (caretHidden_) caretPeek_ = true;
-          ev.ctrl ? editor_.docEnd(ev.shift) : editor_.lineEnd(ev.shift);
+          (ev.ctrl || ev.alt) ? editor_.docEnd(ev.shift) : editor_.lineEnd(ev.shift);
           break;
         case Key::PageUp:
           if (caretHidden_) caretPeek_ = true;
@@ -3034,23 +3034,32 @@ void App::syncMenu() {
   bool focusBack = false;
   for (;;) {
     const bool signedIn = drive::signedIn();
+    const std::vector<storage::WifiCredential> savedWifi = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Sync / Save";
     menu.badge = signedIn ? "Google Drive" : "Not connected";
     menu.badgeCheck = signedIn;
     std::vector<SyncAction> actions;
-    std::string syncLabel = "Sync now";
+    std::string syncDetail;
     if (signedIn) {
       const uint32_t lastSync = drive::lastSyncedAt();
       if (lastSync != 0) {
         const std::string when = storage::formatWhen(lastSync, true);
-        if (!when.empty()) syncLabel += " (Last synced: " + when + ")";
+        if (!when.empty()) syncDetail = "Last synced: " + when;
       }
+      if (syncDetail.empty()) syncDetail = "Not yet synced";
+    } else {
+      syncDetail = "Sign in to connect Google Drive";
     }
-    menu.add(syncLabel);
+    syncDetail += "\nWi-Fi: ";
+    syncDetail += savedWifi.empty() ? "Not set up" : savedWifi.front().ssid;
+    menu.add("Sync now", {}, false, syncDetail);
+    menu.items.back().syncCard = true;
     actions.push_back(SyncAction::SyncNow);
     if (signedIn) {
       menu.add("Disconnect Google Drive");
+      menu.items.back().ruleAbove = true;
+      menu.items.back().stippleSelect = true;
       actions.push_back(SyncAction::Disconnect);
     }
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;

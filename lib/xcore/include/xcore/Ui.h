@@ -105,6 +105,8 @@ struct MenuItem {
   bool plus = false;     // draw a + before the label (plain menus)
   bool check = false;    // draw a checkmark before the label
   bool ruleAbove = false;  // a hairline between this row and the one above
+  bool syncCard = false;       // rectangular button lockup with Drive logo, sync glyph & stipple highlight
+  bool stippleSelect = false;  // fill selected row with CrossPoint 25% LightGray stipple
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,

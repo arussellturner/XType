@@ -16,6 +16,10 @@ bool isWordByte(char c) {
   return u >= 0x80 || (u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '\'' ||
          u == '_';
 }
+
+bool isAsciiAlnum(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
 }  // namespace
 
 // One visual line of the rendered layout (see "Rendered layout" below).
@@ -996,7 +1000,7 @@ bool Editor::applyStyle(size_t a, size_t b, uint8_t bit, bool on) {
 
 bool Editor::toggleStyle(uint8_t bit) {
   UndoScope undoScope(*this, UndoKind::Other);
-  if (bit != rt::kBold && bit != rt::kItalic && bit != rt::kUnderline) return false;
+  if (bit != rt::kBold && bit != rt::kItalic && bit != rt::kUnderline && bit != rt::kCode) return false;
   if (!hasSelection()) {
     // For what is typed next. Nothing is written until then.
     const uint8_t here = styleAt(cursor_);
@@ -1090,12 +1094,231 @@ bool Editor::toggleHeading(int level) {
 
 bool Editor::toggleList(bool numbered) { return toggleKind(numbered ? rt::Kind::Numbered : rt::Kind::Bullet); }
 
+bool Editor::tryMarkdownBlock() {
+  const size_t ps = paraStart(cursor_);
+  if (kindAt(ps) != rt::Kind::Para) return false;
+  char pre[12];
+  size_t len = 0;
+  for (size_t i = ps; i < cursor_; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) continue;
+    if (len >= sizeof(pre)) return false;
+    pre[len++] = c;
+  }
+  if (len == 0) return false;
+  rt::Kind kind = rt::Kind::Para;
+  if (len <= 3) {
+    bool allHash = true;
+    for (size_t k = 0; k < len; ++k) {
+      if (pre[k] != '#') {
+        allHash = false;
+        break;
+      }
+    }
+    if (allHash) kind = static_cast<rt::Kind>(len);
+  }
+  if (kind == rt::Kind::Para && len == 1) {
+    if (pre[0] == '>') {
+      kind = rt::Kind::Quote;
+    } else if (pre[0] == '-' || pre[0] == '*' || pre[0] == '+') {
+      kind = rt::Kind::Bullet;
+    }
+  }
+  if (kind == rt::Kind::Para && len >= 2 && len <= 10 && (pre[len - 1] == '.' || pre[len - 1] == ')')) {
+    bool allDigits = true;
+    for (size_t k = 0; k < len - 1; ++k) {
+      if (pre[k] < '0' || pre[k] > '9') {
+        allDigits = false;
+        break;
+      }
+    }
+    if (allDigits) kind = rt::Kind::Numbered;
+  }
+  if (kind == rt::Kind::Para) return false;
+  UndoScope undoScope(*this, UndoKind::Other);
+  eraseRange(ps, cursor_);
+  const char code = rt::kindCode(kind);
+  if (!bufInsert(ps, &code, 1)) return false;
+  cursor_ = anchor_ = canon(ps + 1);
+  normalizePara(ps);
+  cursor_ = anchor_ = canon(cursor_);
+  hasPending_ = false;
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::tryMarkdownRule() {
+  const size_t ps = paraStart(cursor_);
+  if (kindAt(ps) != rt::Kind::Para) return false;
+  size_t dashes = 0;
+  for (size_t i = ps; i < cursor_; ++i) {
+    const char c = buf_.at(i);
+    if (rt::isStyleCode(c)) continue;
+    if (c != '-') return false;
+    ++dashes;
+  }
+  if (dashes != 2) return false;
+  size_t le = cursor_;
+  while (le < buf_.size() && buf_.at(le) != '\n') {
+    if (!rt::isCode(buf_.at(le))) return false;
+    ++le;
+  }
+  UndoScope undoScope(*this, UndoKind::Other);
+  eraseRange(ps, le);
+  const char rule[2] = {rt::kindCode(rt::Kind::Rule), '\n'};
+  if (!bufInsert(ps, rule, 2)) return false;
+  cursor_ = anchor_ = canon(ps + 2);
+  normalizePara(ps);
+  normalizePara(ps + 2);
+  cursor_ = anchor_ = canon(cursor_);
+  hasPending_ = false;
+  keepView_ = false;
+  afterEdit();
+  return true;
+}
+
+bool Editor::findInlineMarkdown(char ch, InlineMdMatch& out) const {
+  const size_t ps = paraStart(cursor_);
+  auto hasVisibleContent = [&](size_t a, size_t b) {
+    for (size_t k = a; k < b; ++k) {
+      if (!rt::isCode(buf_.at(k))) return true;
+    }
+    return false;
+  };
+  auto isEscaped = [&](size_t pos) {
+    size_t k = pos;
+    size_t bs = 0;
+    while (k > ps && buf_.at(k - 1) == '\\') {
+      --k;
+      ++bs;
+    }
+    return (bs & 1u) != 0;
+  };
+  auto hasUnclosedBacktick = [&](size_t upTo) {
+    size_t ticks = 0;
+    for (size_t k = ps; k < upTo; ++k) {
+      if (buf_.at(k) == '`' && !isEscaped(k)) ++ticks;
+    }
+    return (ticks & 1u) != 0;
+  };
+
+  if (ch == '`') {
+    if ((styleAt(cursor_) & rt::kCode) != 0 || isEscaped(cursor_)) return false;
+    for (size_t i = cursor_; i > ps;) {
+      --i;
+      if (buf_.at(i) == '`' && !isEscaped(i)) {
+        if (hasVisibleContent(i + 1, cursor_)) {
+          out = {i, i + 1, cursor_, rt::kCode};
+          return true;
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  if ((styleAt(cursor_) & rt::kCode) != 0 || hasUnclosedBacktick(cursor_)) return false;
+
+  if (ch == '>') {
+    if (cursor_ < ps + 3) return false;
+    const size_t closeStart = cursor_ - 3;
+    const char u = buf_.at(closeStart + 2);
+    if (buf_.at(closeStart) != '<' || buf_.at(closeStart + 1) != '/' || (u != 'u' && u != 'U')) return false;
+    if (closeStart < ps + 4) return false;
+    for (size_t i = closeStart - 3;; --i) {
+      const char ou = buf_.at(i + 1);
+      if (buf_.at(i) == '<' && (ou == 'u' || ou == 'U') && buf_.at(i + 2) == '>') {
+        if (hasVisibleContent(i + 3, closeStart)) {
+          out = {i, i + 3, closeStart, rt::kUnderline};
+          return true;
+        }
+        return false;
+      }
+      if (i == ps) break;
+    }
+    return false;
+  }
+
+  if (ch != '*' && ch != '_') return false;
+  const size_t maxRun = (ch == '*') ? 3 : 2;
+  size_t closeStart = cursor_;
+  while (closeStart > ps && buf_.at(closeStart - 1) == ch) --closeStart;
+  const size_t closeRun = (cursor_ - closeStart) + 1;
+  if (closeRun > maxRun) return false;
+
+  size_t prev = closeStart;
+  while (prev > ps && rt::isStyleCode(buf_.at(prev - 1))) --prev;
+  if (prev == ps || rt::isKindCode(buf_.at(prev - 1))) return false;
+  const char bc = buf_.at(prev - 1);
+  if (bc == ' ' || bc == '\t' || bc == ch || isEscaped(closeStart)) return false;
+
+  for (size_t i = prev; i > ps;) {
+    --i;
+    if (buf_.at(i) != ch) continue;
+    const size_t openEnd = i + 1;
+    size_t openStart = i;
+    while (openStart > ps && buf_.at(openStart - 1) == ch) --openStart;
+
+    bool valid = !isEscaped(openStart);
+    if (valid && ch == '_' && openStart > ps && isAsciiAlnum(buf_.at(openStart - 1))) valid = false;
+    if (valid) {
+      size_t after = openEnd;
+      while (after < closeStart && rt::isStyleCode(buf_.at(after))) ++after;
+      if (after >= closeStart || buf_.at(after) == ' ' || buf_.at(after) == '\t' || buf_.at(after) == ch ||
+          !hasVisibleContent(openEnd, closeStart)) {
+        valid = false;
+      }
+    }
+    if (valid) {
+      const size_t openRun = openEnd - openStart;
+      if (openRun == closeRun) {
+        uint8_t bits = 0;
+        if (ch == '*') {
+          bits = closeRun == 1 ? rt::kItalic : closeRun == 2 ? rt::kBold : (rt::kBold | rt::kItalic);
+        } else {
+          bits = closeRun == 1 ? rt::kItalic : rt::kUnderline;
+        }
+        out = {openStart, openEnd, closeStart, bits};
+        return true;
+      }
+      if (openRun > closeRun) return false;
+    }
+    i = openStart;
+  }
+  return false;
+}
+
+bool Editor::applyInlineMarkdown(const InlineMdMatch& m) {
+  const size_t removed = (m.openEnd - m.openStart) + (cursor_ - m.closeStart);
+  if (buf_.size() + 4 > buf_.capacity() + removed) return false;
+  const uint8_t outerStyle = styleAt(m.openStart);
+  UndoScope undoScope(*this, UndoKind::Other);
+  bufErase(m.closeStart, cursor_ - m.closeStart);
+  bufErase(m.openStart, m.openEnd - m.openStart);
+  size_t a = m.openStart;
+  size_t b = m.closeStart - (m.openEnd - m.openStart);
+  anchor_ = cursor_ = a;
+  for (uint8_t bit : {rt::kBold, rt::kItalic, rt::kUnderline, rt::kCode}) {
+    if (!(m.bits & bit)) continue;
+    applyStyle(a, b, bit, true);
+    a = selStart();
+    b = selEnd();
+  }
+  cursor_ = anchor_ = canon(selEnd());
+  const uint8_t curStyle = styleAt(cursor_);
+  hasPending_ = curStyle != outerStyle;
+  pending_ = outerStyle;
+  pendingAt_ = cursor_;
+  return true;
+}
+
 bool Editor::typeNewline() {
   const size_t ps = paraStart(cursor_);
   const rt::Kind kind = kindAt(ps);
-  const bool list = kind == rt::Kind::Bullet || kind == rt::Kind::Numbered;
-  if (list && paraEmpty(ps)) {
-    // Enter on an empty list item ends the list.
+  const bool cont = kind == rt::Kind::Bullet || kind == rt::Kind::Numbered || kind == rt::Kind::Quote;
+  if (cont && paraEmpty(ps)) {
+    // Enter on an empty list/quote line returns to a plain paragraph.
     bufErase(ps, 1);
     cursor_ = anchor_ = canon(ps);
     keepView_ = false;
@@ -1111,7 +1334,7 @@ bool Editor::typeNewline() {
     }
   }
   std::string s = "\n";
-  if (list) s.push_back(rt::kindCode(kind));
+  if (cont) s.push_back(rt::kindCode(kind));
   if (rest && style) s.push_back(rt::styleCode(style));  // the rest keeps the style it had
   if (!bufInsert(cursor_, s.data(), s.size())) return false;
   const size_t brk = cursor_;
@@ -1130,10 +1353,20 @@ bool Editor::typeNewline() {
 }
 
 bool Editor::type(const char* text, size_t len) {
-  UndoScope undoScope(*this, len != 1 || hasSelection() || text[0] == '\n' ? UndoKind::Other
+  if (len == 0) return false;
+  if (live_ && len == 1 && !hasSelection()) {
+    if (text[0] == ' ' && tryMarkdownBlock()) return true;
+    if (text[0] == '-' && tryMarkdownRule()) return true;
+    if (text[0] == '*' || text[0] == '_' || text[0] == '>' || text[0] == '`') {
+      InlineMdMatch m;
+      if (findInlineMarkdown(text[0], m)) return applyInlineMarkdown(m);
+    }
+  }
+  const bool onRule =
+      live_ && !hasSelection() && kindAt(paraStart(cursor_)) == rt::Kind::Rule && !(len == 1 && text[0] == '\n');
+  UndoScope undoScope(*this, (len != 1 || hasSelection() || text[0] == '\n' || onRule) ? UndoKind::Other
                                     : text[0] == ' '                                  ? UndoKind::TypingSpace
                                                                                       : UndoKind::Typing);
-  if (len == 0) return false;
   if (hasSelection()) {
     const size_t selLen = selEnd() - selStart();
     if (len > selLen && buf_.size() - selLen + len > buf_.capacity()) return false;
@@ -1142,6 +1375,17 @@ bool Editor::type(const char* text, size_t len) {
   if (len == 1 && text[0] == '\n') return typeNewline();
   const uint8_t here = styleAt(cursor_);
   const uint8_t want = pendingValid() ? pending_ : here;
+  if (live_) {
+    const size_t ps = paraStart(cursor_);
+    if (kindAt(ps) == rt::Kind::Rule) {
+      const size_t need = (want == here) ? len : (len + 2);
+      if (buf_.size() - 1 + need > buf_.capacity()) return false;
+      bufErase(ps, 1);
+      if (cursor_ > ps) --cursor_;
+      if (pendingAt_ > ps) --pendingAt_;
+      anchor_ = cursor_;
+    }
+  }
   if (want == here) return insert(text, len);
   // The chosen style, the text, and the style that was there for what follows.
   std::string s;
@@ -1638,6 +1882,13 @@ void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool sh
   const int top = y + l.lead;
   const int baseline = top + bf.ascent;
   if (l.first) parser_.drawMarker(canvas, b, x0, baseline);
+  if (b.kind == rt::Kind::Quote) {
+    const int barTop = l.first ? (top + 2) : y;
+    const int barBot = l.tail ? (top + bf.lineHeight - 2) : (y + l.height);
+    if (barBot > barTop) canvas.fillRect(x0 + 4, barTop, 3, barBot - barTop);
+  } else if (b.kind == rt::Kind::Rule && l.first) {
+    canvas.fillRect(x0, top + bf.lineHeight / 2, width_, 2);
+  }
   const bool sel = hasSelection();
   const size_t selS = sel ? selStart() : 0;
   const size_t selE = sel ? selEnd() : 0;

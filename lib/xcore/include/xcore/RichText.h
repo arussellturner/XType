@@ -4,13 +4,14 @@
 // characters that no keyboard types, so everything a writer types is shown
 // exactly as typed; formatting comes only from the editor's commands.
 //
-//   Style code (0x10..0x17): the low three bits are the bold, italic and
-//   underline in force from there to the next style code or the end of the
-//   paragraph. Every paragraph starts plain.
+//   Style code (0x10..0x1F): the low four bits are bold, italic, underline
+//   and inline code in force from there to the next style code or the end of
+//   the paragraph. Every paragraph starts plain.
 //
-//   Kind code (0x01..0x05), only as the first byte of a paragraph: heading 1,
-//   2 or 3, a bullet item, or a numbered item. A numbered item's number is not
-//   stored: it counts the numbered items directly above it.
+//   Kind code (0x01..0x07), only as the first byte of a paragraph: heading 1,
+//   2 or 3, a bullet item, a numbered item, a blockquote, or a horizontal
+//   rule. A numbered item's number is not stored: it counts the numbered items
+//   directly above it.
 //
 // A paragraph is a line of the text (a newline always ends one). The parser
 // streams straight from the TextBuffer and allocates nothing: a position in a
@@ -26,19 +27,19 @@
 namespace xcore::rt {
 
 // Style bits, in style codes and in Token::style / Pos::style.
-enum : uint8_t { kBold = 1, kItalic = 2, kUnderline = 4 };
+enum : uint8_t { kBold = 1, kItalic = 2, kUnderline = 4, kCode = 8 };
 
-enum class Kind : uint8_t { Para = 0, Heading1 = 1, Heading2 = 2, Heading3 = 3, Bullet = 4, Numbered = 5 };
+enum class Kind : uint8_t { Para = 0, Heading1 = 1, Heading2 = 2, Heading3 = 3, Bullet = 4, Numbered = 5, Quote = 6, Rule = 7 };
 
 inline bool isStyleCode(char c) {
   const auto u = static_cast<unsigned char>(c);
-  return u >= 0x10 && u <= 0x17;
+  return u >= 0x10 && u <= 0x1F;
 }
-inline uint8_t styleBits(char c) { return static_cast<uint8_t>(c & 7); }
-inline char styleCode(uint8_t bits) { return static_cast<char>(0x10 | (bits & 7)); }
+inline uint8_t styleBits(char c) { return static_cast<uint8_t>(c & 0x0F); }
+inline char styleCode(uint8_t bits) { return static_cast<char>(0x10 | (bits & 0x0F)); }
 inline bool isKindCode(char c) {
   const auto u = static_cast<unsigned char>(c);
-  return u >= 1 && u <= 5;
+  return u >= 1 && u <= 7;
 }
 inline char kindCode(Kind k) { return static_cast<char>(k); }
 inline bool isCode(char c) { return isStyleCode(c) || isKindCode(c); }

@@ -18,6 +18,7 @@ void Parser::setSize(int sizeIndex) {
 }
 
 const Font& Parser::fontFor(const Block& b, uint8_t style) const {
+  if (style & kCode) return monoFace(b.sizeIdx);
   const bool bold = b.bold || (style & kBold);
   const bool italic = style & kItalic;
   return face(bold ? (italic ? Face::BoldItalic : Face::Bold) : (italic ? Face::Italic : Face::Regular), b.sizeIdx);
@@ -95,6 +96,12 @@ Block Parser::parseBlock(size_t lineStart) const {
       b.indent = f.textWidth(num) + f.advance(' ');
       break;
     }
+    case Kind::Quote: {
+      const int qi = (unit * 3) / 4;
+      b.indent = qi > 18 ? qi : 18;
+      break;
+    }
+    case Kind::Rule:
     case Kind::Para:
       break;
   }
@@ -168,9 +175,20 @@ Pos Parser::breakLine(const Pos& start, const Block& b, int width, Pos* drawEnd)
 int Parser::drawToken(Canvas& canvas, const Block& b, const Token& t, int x, int baseline, int maxX) const {
   const Font& f = fontFor(b, t.style);
   const int adv = advanceOf(b, t);
-  if (t.cp > 0x20 && x < maxX) canvas.drawGlyph(f, x, baseline, t.cp);
   int decoW = adv;
   if (x + decoW > maxX) decoW = maxX - x;
+  if (decoW > 0 && (t.style & kCode) && t.cp != '\t') {
+    const int bgTop = baseline - f.ascent + 1;
+    const int bgBot = baseline + f.descent - 1;
+    for (int yy = bgTop; yy <= bgBot; ++yy) {
+      for (int xx = x; xx < x + decoW; ++xx) {
+        if (((xx & 3) == 0 && (yy & 3) == 0) || ((xx & 3) == 2 && (yy & 3) == 2)) {
+          canvas.pixel(xx, yy, true);
+        }
+      }
+    }
+  }
+  if (t.cp > 0x20 && x < maxX) canvas.drawGlyph(f, x, baseline, t.cp);
   if (decoW > 0 && (t.style & kUnderline)) canvas.hline(x, baseline + 3, decoW);
   return adv;
 }

@@ -12,10 +12,12 @@ the sole firmware, or launch it on the X4 through
 - **[User Guide, Architecture & CrossPoint Dual-Boot Manual (PDF)](docs/XType-Guide.pdf)** — how to use XType (with Landscape screen captures), how it was built, and switching between XType and CrossPoint
 - **[Privacy Policy](https://xtype.aboutrussell.com/privacy.html)** · **[Terms of Service](https://xtype.aboutrussell.com/terms.html)** · **[App Branding Logo (512×512 PNG)](docs/xtype-logo.png)**
 
-Pair a Bluetooth LE keyboard and write. Bold, italic, underline, headings and
-lists are a key command away (no Markdown, no marks to type), the page scrolls
-in half-pages, and notes are Rich Text files backed up to Google Drive over
-your phone's hotspot.
+Pair a Bluetooth LE keyboard and write. Bold, italic, underline, headings,
+quotes, inline code, lists, and horizontal rules are a key command away — or
+typed live in Markdown (`# `, `**bold**`, `*italic*`, `__underline__`, `> `,
+`` `code` ``, `- `, `1. `, `---`) with one clean Rich Text view — the page
+scrolls in half-pages, and notes back up to Google Drive over your phone's
+hotspot.
 
 ## Status
 
@@ -70,6 +72,12 @@ Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 All firmware binaries are verified with SHA-256 before flashing and checked by
 on-chip MD5 after writing; existing SD card files and NVS settings (Wi-Fi,
 keyboard pairing, Google sign-in, and X4 Pro panel calibration) are preserved.
+
+Prefer manual `esptool` USB flashing, Launcher-X4 SD installation, or offline
+local-file flashing? See **[Direct download bin files](https://xtype.aboutrussell.com/#direct-downloads)**
+on the flasher site for ready-to-flash `.bin` images (`XType-x3.bin`, `XType.bin`,
+`XType-x4pro.bin`, patched CrossPoint dual-boot partners, bootloaders, and
+partition tables) with per-file instructions and SHA-256 checksums.
 
 ### From the command line (X3 & X4)
 
@@ -152,7 +160,7 @@ Menus can also be worked from the keyboard: Up and Down move, Enter or the Right
 
 The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, Sync / Save and, on the X4 Pro, Backlight.
 
-**Keyboard**, **Wi-Fi**, and **Sync / Save** share one layout: the active keyboard, network, or service appears with a checkmark in the upper-right header alongside **Switch to …**, **Pair a new keyboard** / **Find a network** / **Sync now** (appending `Last synced: mm/dd/yy h:mm am/pm` once synced), and **Forget** / **Disconnect Google Drive** separated by hairline rules. Completing a sync cleanly refreshes both the QR sign-in and result screens and lands focus on the Back arrow.
+**Keyboard**, **Wi-Fi**, and **Sync / Save** share one layout: the active keyboard, network, or service appears with a checkmark in the upper-right header. On **Sync / Save**, **Sync now** renders as a rounded Google Drive logo card displaying `Last synced:` plus a 3rd `Wi-Fi:` row for the active network that will be used to sync (highlighted with CrossPoint's 25% stipple fill when selected), followed by **Disconnect Google Drive** below a hairline rule. Completing a sync cleanly refreshes both the QR sign-in and result screens and lands focus on the Back arrow.
 
 An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note cards) is kept in the source as the "Bubble UI": the git tag `bubble-ui` is a snapshot of it, and one line in `App::begin()` (`ui::setPlainUi(...)`) switches it back on.
 
@@ -164,7 +172,7 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | Settings | Font (Serif or Sans), Font size (XS to XL), Orientation (defaults to **Landscape**), and **Time zone** (23 global zones saved to `/XType/config.json`) |
 | Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, and **Forget** rows |
 | Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
-| Sync / Save | Upper-right Google Drive status badge, **Sync now** (with `Last synced:` timestamp and 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel** |
+| Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel** |
 | Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
@@ -209,7 +217,7 @@ landscape and their flipped versions.
 | Cmd/Ctrl+Home / Cmd/Ctrl+End | Start / end of the note |
 | Side and Left/Right buttons | Half a page up / down |
 
-`Cmd` and `Ctrl` work identically for every keyboard shortcut.
+`Cmd` and `Ctrl` work identically for every keyboard shortcut across multi-OS BLE keyboards (including keyboards whose physical `⌘ / Alt` key emits HID `Alt` or modifier usages in key slots).
 
 A keyboard only says when a key goes down and when it comes up; the repeats in
 between are generated by XType. Printable keys (`Char`, `Enter`, `Tab`) never
@@ -252,40 +260,52 @@ page too.
 
 ### Formatting
 
-Formatting is done with key commands, and the text always reads as it will
-look: there are no marks to type and no second view. Hold Cmd or Ctrl:
+Formatting can be triggered either with **key commands** (`Cmd` or `Ctrl`) or by
+**typing Markdown live** — both convert directly into Rich Text so the page always
+reads cleanly as it will look (no second preview pane):
 
-| Keys | Format |
-| --- | --- |
-| Cmd/Ctrl + B, I, U | **Bold**, *italic*, underline |
-| Cmd/Ctrl + Shift + 1, 2, 3 | Heading 1, 2, 3 |
-| Cmd/Ctrl + Shift + 7 | Numbered list |
-| Cmd/Ctrl + Shift + 8 | Bullet list |
+| Format | Key command (Cmd or Ctrl) | Live Markdown trigger |
+| --- | --- | --- |
+| **Bold** | `Cmd/Ctrl + B` | `**bold text**` |
+| *Italic* | `Cmd/Ctrl + I` | `*italicized text*` or `_italic_` |
+| ***Bold + Italic*** | `Cmd/Ctrl + B` + `I` | `***both***` |
+| Underline | `Cmd/Ctrl + U` | `__underline__` or `<u>underline</u>` |
+| Heading 1 / 2 / 3 | `Cmd/Ctrl + Shift + 1` / `2` / `3` | `# ` / `## ` / `### ` at start of line |
+| Blockquote | — | `> ` at start of line (renders indented with a 3 px left bar) |
+| Ordered list | `Cmd/Ctrl + Shift + 7` | `1. ` or `1) ` (up to 9 digits) at start of line |
+| Bullet list | `Cmd/Ctrl + Shift + 8` | `- `, `* `, or `+ ` at start of line |
+| Inline `code` | — | `` `code` `` (JetBrains Mono + subtle stipple pill) |
+| Horizontal rule | — | `---` on a blank line (full-width 2 px divider + new line below) |
 
 - **With text highlighted** (Shift + arrows, Home, End, Page Up/Down, or
   Cmd/Ctrl+A for the whole note), bold, italic and underline apply to the
   highlighted text; pressing the same keys again removes the format.
-- **With nothing highlighted**, they apply to what you type next: press
+- **With nothing highlighted**, style keys apply to what you type next: press
   Cmd/Ctrl+B, type a word, press Cmd/Ctrl+B again. On all devices (X3, X4,
   and X4 Pro), the top bar shows `B`, `I`, and `U` badges while they are on
   (unless hidden in full-screen mode via Cmd/Ctrl+F).
-- **Headings and lists** apply to the paragraph the cursor is in (or every
-  paragraph in the highlight); the same keys again make it plain text. Enter
-  in a list starts the next item, Enter on an empty item ends the list, and
-  Backspace at the start of a heading or list item makes it plain.
+- **Live Markdown**: `# `, `## `, `### `, `> `, `- `, `* `, `+ `, and `1. ` / `1) `
+  convert on `Space`; `---` converts immediately on the third hyphen; inline spans
+  convert when you type the closing delimiter (with `Cmd/Ctrl+Z` restoring the raw
+  characters). Non-matching, escaped, or mid-line punctuation (`2 * 3 * 4`,
+  `foo_bar_baz`, `\*literal\*`, `hello ---`) stays literal text, and `*` / `_` /
+  `<u>` inside `` `backticks` `` stay literal.
+- **Headings, blockquotes, lists & rules**: headings/lists toggle back to plain
+  text with the same key command; `Enter` inside a blockquote or list continues
+  the block (and `Enter` on an empty item exits to a plain paragraph);
+  `Backspace` at the start of any formatted block returns it to plain text.
 
-While text is highlighted, a bar along the bottom helps: on the X4 it lists
+While text is highlighted, a bar along the bottom helps: on the X3 and X4 it lists
 the key commands; on the X4 Pro it has buttons to tap for **B**, *I*, U, H1,
 H2, H3, Copy, Cut and Delete (Paste once something has been copied). The text
 area ends above the bar, so it never covers the line you are on.
 
-Symbols such as `*`, `#` and `-` are ordinary characters and stay as typed.
-
 Notes are saved as Rich Text (`.rtf`) files in `/XType/notes`, a standard format that
-Word, Pages, Google Docs and TextEdit can open. Notes
-written with earlier versions of XType (Markdown `.md` files) are converted
-once, the first time this version starts: each is rewritten as `.rtf`, read
-back to check it, and only then is the old file removed.
+Word, Pages, Google Docs and TextEdit can open (preserving headings, bold, italic,
+underline, inline `Courier New` code, left-bordered blockquotes, and horizontal
+rules). Notes written with earlier versions of XType (Markdown `.md` files) are
+converted once, the first time this version starts: each is rewritten as `.rtf`,
+read back to check it, and only then is the old file removed.
 
 ### Note settings and times
 

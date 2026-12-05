@@ -376,7 +376,7 @@ void seedDefaults() {
     appendRich(s, "Press OK or Ctrl/Cmd+, (X3 / X4) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Use Ctrl/Cmd + B, I, U to style text, or Ctrl/Cmd + Shift + 1/2/3/7/8 for headings & lists.\n");
+    appendRich(s, "Format with Cmd/Ctrl + B/I/U & Shift+1/2/3/7/8, or type Markdown live (# , **bold**, *italic*, > , `code`, - , 1. , ---).\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
     appendRich(s, "Arrow keys move through menus cleanly; use Up from Row 1 on X3 / X4 inner menus to focus Back.\n");

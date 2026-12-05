@@ -217,6 +217,13 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
     if (isErrorCode(keys[i])) return;
   }
 
+  // Some keyboards put modifier keys (Left Ctrl 0xE0 .. Right GUI 0xE7) in the
+  // key slots instead of (or in addition to) the modifier byte. Fold them into
+  // `mods` so Cmd/Ctrl/Alt work consistently across every BLE keyboard.
+  for (int i = 0; i < 6; ++i) {
+    if (keys[i] >= 0xE0 && keys[i] <= 0xE7) mods |= static_cast<uint8_t>(1u << (keys[i] - 0xE0));
+  }
+
   if (std::memcmp(prev_, keys, sizeof(prev_)) != 0 || mods != mods_) purgeRepeats();
   mods_ = mods;
   // Some keyboards report a key that is not pressed when a modifier and an
@@ -227,17 +234,18 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
   // counts. The others are still remembered as down, so they are not taken as
   // presses later either.
   auto isArrow = [](uint8_t usage) { return usage >= 0x4F && usage <= 0x52; };
+  auto isModUsage = [](uint8_t usage) { return usage >= 0xE0 && usage <= 0xE7; };
   bool newArrow = false;
   int newKeys = 0;
   for (int i = 0; i < 6; ++i) {
-    if (keys[i] == 0 || contains(prev_, keys[i])) continue;
+    if (keys[i] == 0 || isModUsage(keys[i]) || contains(prev_, keys[i])) continue;
     ++newKeys;
     if (isArrow(keys[i])) newArrow = true;
   }
   const bool arrowsOnly = mods != 0 && newArrow && newKeys > 1;
   for (int i = 0; i < 6; ++i) {
     const uint8_t usage = keys[i];
-    if (usage == 0 || contains(prev_, usage)) continue;
+    if (usage == 0 || isModUsage(usage) || contains(prev_, usage)) continue;
     if (arrowsOnly && !isArrow(usage)) continue;
     if (usage == kUsageCapsLock) {
       caps_ = !caps_;
@@ -248,7 +256,7 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
     push(ev);
     // Only navigation/erase keys auto-repeat; printable characters never
     // auto-repeat so a missed key-up notification can never spam text.
-    if (!isRepeatableKey(ev.key) || (ev.key == Key::Char && ev.ctrl)) {
+    if (!isRepeatableKey(ev.key) || (ev.key == Key::Char && (ev.ctrl || ev.alt))) {
       repeatUsage_ = 0;
     } else {
       repeatUsage_ = usage;
@@ -274,7 +282,7 @@ void HidKeyboard::tick(uint32_t nowMs) {
     return;
   }
   KeyEvent ev;
-  if (!translate(repeatUsage_, mods_, ev) || !isRepeatableKey(ev.key) || (ev.key == Key::Char && ev.ctrl)) {
+  if (!translate(repeatUsage_, mods_, ev) || !isRepeatableKey(ev.key) || (ev.key == Key::Char && (ev.ctrl || ev.alt))) {
     repeatUsage_ = 0;
     return;
   }

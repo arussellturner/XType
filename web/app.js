@@ -52,6 +52,30 @@ function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatDlSize(bytes) {
+  if (bytes < 100 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return formatMB(bytes);
+}
+
+function updateDirectDownloads() {
+  for (const card of document.querySelectorAll("[data-dl-device][data-dl-key]")) {
+    const devId = card.dataset.dlDevice;
+    const key = card.dataset.dlKey;
+    const meta = card.querySelector(".dl-meta");
+    if (!meta) continue;
+    const info = state.manifest?.devices?.[devId]?.files?.[key];
+    if (!info) {
+      meta.textContent = "Size & SHA-256 unavailable until manifest loads";
+      meta.removeAttribute("title");
+      continue;
+    }
+    meta.textContent = `${formatDlSize(info.size)} (${info.size.toLocaleString()} bytes) · sha256: ${info.sha256.slice(0, 12)}…`;
+    meta.title = `SHA-256: ${info.sha256}`;
+  }
+}
+
 function sha256Hex(bytes) {
   const slice = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   return crypto.subtle.digest("SHA-256", slice).then((buf) => {
@@ -176,6 +200,7 @@ function updateUI() {
   }
 
   updateSizes();
+  updateDirectDownloads();
 
   const devLabel = DEVICES[state.device].label;
   $("btn-flash").textContent =
@@ -648,6 +673,22 @@ function initEvents() {
     }
   });
 
+  function setDownloadFilter(filter) {
+    for (const btn of document.querySelectorAll(".dl-filter-btn")) {
+      const match = btn.dataset.dlFilter === filter;
+      btn.classList.toggle("selected", match);
+      btn.setAttribute("aria-selected", String(match));
+    }
+    for (const card of document.querySelectorAll("#direct-downloads .dl-card")) {
+      const devs = (card.dataset.devices || "").split(/\s+/).filter(Boolean);
+      card.classList.toggle("hidden", filter !== "all" && !devs.includes(filter));
+    }
+  }
+
+  for (const btn of document.querySelectorAll(".dl-filter-btn")) {
+    btn.addEventListener("click", () => setDownloadFilter(btn.dataset.dlFilter || "all"));
+  }
+
   function setSiteView(view, updateHash) {
     const isEmu = view === "emulator";
     $("nav-flasher").classList.toggle("selected", !isEmu);
@@ -667,7 +708,11 @@ function initEvents() {
   $("nav-flasher").addEventListener("click", () => setSiteView("flasher", true));
   $("nav-emulator").addEventListener("click", () => setSiteView("emulator", true));
   window.addEventListener("hashchange", () => {
-    setSiteView(location.hash === "#emulator" ? "emulator" : "flasher", false);
+    const isEmu = location.hash === "#emulator";
+    setSiteView(isEmu ? "emulator" : "flasher", false);
+    if (!isEmu && location.hash === "#direct-downloads") {
+      requestAnimationFrame(() => $("direct-downloads")?.scrollIntoView());
+    }
   });
 
   if (location.hash === "#emulator") {
