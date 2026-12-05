@@ -23,7 +23,7 @@ enum HidMod : uint8_t {
 };
 
 inline bool hidShift(uint8_t mods) { return (mods & (HID_LSHIFT | HID_RSHIFT)) != 0; }
-inline bool hidCtrl(uint8_t mods) { return (mods & (HID_LCTRL | HID_RCTRL)) != 0; }
+inline bool hidCtrl(uint8_t mods) { return (mods & (HID_LCTRL | HID_RCTRL | HID_LGUI | HID_RGUI)) != 0; }
 
 // Translate a HID usage id (+ modifier byte) into a KeyEvent payload.
 // Writes `ch` (printable ASCII, else 0) and `special`. Returns false for keys

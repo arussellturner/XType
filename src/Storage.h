@@ -109,7 +109,7 @@ inline constexpr int kTypingFramesX4 = 4;
 // updates, so these are 5 ms frames: 12 of them drive the ink for as long as 3
 // ordinary ones did, in a little over half the total time.
 inline constexpr int kTypingFramesPro = 12;
-inline constexpr int kTypingFramesX3Uc8253 = 14;
+inline constexpr int kTypingFramesX3Uc8253 = 11;
 inline constexpr int kTypingFramesX3Uc8279 = 12;
 
 inline constexpr size_t kMaxRecent = 5;

@@ -111,6 +111,8 @@ void onReport(uint8_t reportId, const uint8_t* data, size_t len) {
   if (xQueueSend(g_reports, &r, 0) != pdTRUE) {
     g_overflow.store(true);
     g_rxOverflow.fetch_add(1);
+  } else {
+    hw::notifyInput();
   }
 }
 

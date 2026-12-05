@@ -835,8 +835,8 @@ function mapCtrlChar(e) {
   if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
   if (e.code === "Comma") return ",";
-  if (e.code === "Equal") return "=";
-  if (e.code === "Minus") return "-";
+  if (e.code === "Equal" || e.code === "NumpadAdd") return "=";
+  if (e.code === "Minus" || e.code === "NumpadSubtract") return "-";
   if (e.key && e.key.length === 1) return e.key.toLowerCase();
   return "";
 }
@@ -871,7 +871,9 @@ function onKeyDown(e) {
     if (c === "l" && activeEl !== $("emu-screen-wrap")) {
       return;
     }
-    const allowedCtrl = ["b", "i", "u", "h", "l", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8"];
+    const allowedCtrl = [
+      "b", "i", "u", "f", "h", "l", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
+    ];
     if (allowedCtrl.includes(c)) {
       e.preventDefault();
       pushKey({ key: KEY.Char, ch: c.charCodeAt(0), ctrl: true, alt, shift, repeat: e.repeat });

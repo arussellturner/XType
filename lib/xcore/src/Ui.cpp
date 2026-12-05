@@ -230,6 +230,43 @@ void drawBoldKeyboardIcon(Canvas& c, int cx, int cy, bool fg) {
   c.fillRect(kx + 7, ky + 12, 12, 2, fg);
   c.fillRect(kx + 20, ky + 12, 2, 2, fg);
 }
+
+int drawFormatBadges(Canvas& c, int rightX, int centerY, int boxSize, uint8_t styleMask) {
+  const uint8_t bits[3] = {rt::kUnderline, rt::kItalic, rt::kBold};
+  int x = rightX;
+  bool anyDrawn = false;
+  for (uint8_t bit : bits) {
+    if ((styleMask & bit) == 0) continue;
+    const int bx = anyDrawn ? (x - 4 - boxSize) : (x - boxSize);
+    if (bx < kMargin) break;
+    const int by = centerY - boxSize / 2;
+    const int cx = bx + boxSize / 2;
+    const int cy = by + boxSize / 2;
+    c.fillRect(bx, by, boxSize, boxSize, true);
+    if (bit == rt::kBold) {
+      const Font& bf = face(Face::Bold, 0);
+      const Glyph& g = bf.glyph('B');
+      c.drawGlyph(bf, cx - static_cast<int>(g.width) / 2 - g.left, cy - static_cast<int>(g.height) / 2 + g.top, 'B',
+                  false);
+    } else if (bit == rt::kItalic) {
+      c.fillRect(cx - 2, cy - 6, 7, 2, false);
+      c.fillRect(cx - 5, cy + 5, 7, 2, false);
+      for (int i = 0; i <= 9; ++i) {
+        const int sx = cx + 1 - (i * 3 + 4) / 9;
+        c.fillRect(sx, cy - 4 + i, 2, 1, false);
+      }
+    } else {
+      const Font& bf = face(Face::Bold, 0);
+      const Glyph& g = bf.glyph('U');
+      c.drawGlyph(bf, cx - static_cast<int>(g.width) / 2 - g.left, cy - 2 - static_cast<int>(g.height) / 2 + g.top,
+                  'U', false);
+      c.fillRect(cx - 6, cy + 6, 13, 2, false);
+    }
+    x = bx;
+    anyDrawn = true;
+  }
+  return x;
+}
 }  // namespace
 
 void drawBackButton(Canvas& c, int x, int y, bool selected) {
@@ -286,7 +323,7 @@ NoteBarAction NoteBarLayout::hitTest(int x, int y) const {
 }
 
 NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, bool kbActive, const char* notices,
-                             bool kbMissing) {
+                             bool kbMissing, uint8_t styleMask) {
   NoteBarLayout layout;
   layout.barH = kNoteBarH;
   const Font& sf = smallFont();
@@ -340,6 +377,11 @@ NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, boo
     layout.targets.push_back({NoteBarAction::KeyboardSetup, x, btnY, w, kBtnD});
   }
 
+  if (styleMask & (rt::kBold | rt::kItalic | rt::kUnderline)) {
+    x -= 10;
+    x = drawFormatBadges(c, x, btnCenterY, 26, styleMask);
+  }
+
   if (notices && *notices) {
     x -= 10;
     x -= sf.textWidth(notices);
@@ -355,7 +397,7 @@ NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, boo
 }
 
 void drawStatusBar(Canvas& c, const char* left, const char* right, const char* notices, const char* page,
-                   bool kbButton, bool kbActive, bool backArrow) {
+                   bool kbButton, bool kbActive, bool backArrow, uint8_t styleMask) {
   const Font& f = smallFont();
   const int baseline = kBarPad + f.ascent;
   int x = c.width() - kMargin;  // everything on the right is laid out leftwards from here
@@ -370,10 +412,20 @@ void drawStatusBar(Canvas& c, const char* left, const char* right, const char* n
     c.drawText(f, x, baseline, right);
     x -= 12;
   }
-  for (const char* text : {page, notices}) {
-    if (!text || !*text) continue;
-    x -= f.textWidth(text);
-    c.drawText(f, x, baseline, text);
+  if (page && *page) {
+    x -= f.textWidth(page);
+    c.drawText(f, x, baseline, page);
+    x -= 12;
+  }
+  if (styleMask & (rt::kBold | rt::kItalic | rt::kUnderline)) {
+    const int barH = statusBarHeight() - 1;
+    const int boxSize = std::min(22, std::max(18, barH - 6));
+    x = drawFormatBadges(c, x, barH / 2, boxSize, styleMask);
+    x -= 12;
+  }
+  if (notices && *notices) {
+    x -= f.textWidth(notices);
+    c.drawText(f, x, baseline, notices);
     x -= 12;
   }
   int leftX = kMargin;

@@ -134,14 +134,114 @@ int Canvas::drawGlyph(const Font& font, int x, int baseline, uint32_t codepoint,
   const Glyph& g = font.glyph(codepoint);
   const int gx = x + g.left;
   const int gy = baseline - g.top;
-  // Skip glyphs that are entirely off-screen; pixel() clips the partial ones.
-  if (gx < width() && gy < height() && gx + g.width > 0 && gy + g.height > 0) {
+  const int w = width();
+  const int h = height();
+  // Skip glyphs that are entirely off-screen or empty.
+  if (gx < w && gy < h && gx + g.width > 0 && gy + g.height > 0 && g.width > 0 && g.height > 0) {
     const int rowBytes = (g.width + 7) / 8;
     const uint8_t* rows = font.bitmap + g.offset;
-    for (int ry = 0; ry < g.height; ++ry) {
-      const uint8_t* row = rows + ry * rowBytes;
-      for (int rx = 0; rx < g.width; ++rx) {
-        if (row[rx >> 3] & (0x80u >> (rx & 7))) pixel(gx + rx, gy + ry, black);
+    const int remBits = g.width & 7;
+    const uint8_t tailMask = remBits ? static_cast<uint8_t>(0xFFu << (8 - remBits)) : 0xFFu;
+    if (gx >= 0 && gy >= 0 && gx + g.width <= w && gy + g.height <= h) {
+      if (orientation_ == Orientation::Landscape) {
+        const int bitOff = gx & 7;
+        const int byte0 = gx >> 3;
+        for (int ry = 0; ry < g.height; ++ry) {
+          uint8_t* dst = fb_ + static_cast<size_t>(gy + ry) * kPanelStride + byte0;
+          const uint8_t* row = rows + ry * rowBytes;
+          for (int b = 0; b < rowBytes; ++b) {
+            uint8_t bits = row[b];
+            if (b == rowBytes - 1) bits = static_cast<uint8_t>(bits & tailMask);
+            if (!bits) continue;
+            if (bitOff == 0) {
+              dst[b] = black ? static_cast<uint8_t>(dst[b] & ~bits) : static_cast<uint8_t>(dst[b] | bits);
+            } else {
+              const uint8_t lo = static_cast<uint8_t>(bits >> bitOff);
+              const uint8_t hi = static_cast<uint8_t>(bits << (8 - bitOff));
+              if (black) {
+                dst[b] = static_cast<uint8_t>(dst[b] & ~lo);
+                if (hi) dst[b + 1] = static_cast<uint8_t>(dst[b + 1] & ~hi);
+              } else {
+                dst[b] = static_cast<uint8_t>(dst[b] | lo);
+                if (hi) dst[b + 1] = static_cast<uint8_t>(dst[b + 1] | hi);
+              }
+            }
+          }
+        }
+      } else if (orientation_ == Orientation::Portrait) {
+        for (int ry = 0; ry < g.height; ++ry) {
+          const int px = gy + ry;
+          const int colByte = px >> 3;
+          const uint8_t pxMask = static_cast<uint8_t>(0x80u >> (px & 7));
+          const uint8_t invMask = static_cast<uint8_t>(~pxMask);
+          const uint8_t* row = rows + ry * rowBytes;
+          for (int b = 0; b < rowBytes; ++b) {
+            uint8_t bits = row[b];
+            if (b == rowBytes - 1) bits = static_cast<uint8_t>(bits & tailMask);
+            if (!bits) continue;
+            int py = kPanelH - 1 - (gx + b * 8);
+            for (; bits; --py, bits = static_cast<uint8_t>(bits << 1)) {
+              if (bits & 0x80u) {
+                uint8_t& dst = fb_[static_cast<size_t>(py) * kPanelStride + colByte];
+                dst = black ? static_cast<uint8_t>(dst & invMask) : static_cast<uint8_t>(dst | pxMask);
+              }
+            }
+          }
+        }
+      } else if (orientation_ == Orientation::PortraitFlipped) {
+        for (int ry = 0; ry < g.height; ++ry) {
+          const int px = kPanelW - 1 - (gy + ry);
+          const int colByte = px >> 3;
+          const uint8_t pxMask = static_cast<uint8_t>(0x80u >> (px & 7));
+          const uint8_t invMask = static_cast<uint8_t>(~pxMask);
+          const uint8_t* row = rows + ry * rowBytes;
+          for (int b = 0; b < rowBytes; ++b) {
+            uint8_t bits = row[b];
+            if (b == rowBytes - 1) bits = static_cast<uint8_t>(bits & tailMask);
+            if (!bits) continue;
+            int py = gx + b * 8;
+            for (; bits; ++py, bits = static_cast<uint8_t>(bits << 1)) {
+              if (bits & 0x80u) {
+                uint8_t& dst = fb_[static_cast<size_t>(py) * kPanelStride + colByte];
+                dst = black ? static_cast<uint8_t>(dst & invMask) : static_cast<uint8_t>(dst | pxMask);
+              }
+            }
+          }
+        }
+      } else {  // Orientation::LandscapeFlipped
+        for (int ry = 0; ry < g.height; ++ry) {
+          uint8_t* dstRow = fb_ + static_cast<size_t>(kPanelH - 1 - (gy + ry)) * kPanelStride;
+          const uint8_t* row = rows + ry * rowBytes;
+          for (int b = 0; b < rowBytes; ++b) {
+            uint8_t bits = row[b];
+            if (b == rowBytes - 1) bits = static_cast<uint8_t>(bits & tailMask);
+            if (!bits) continue;
+            int px = kPanelW - 1 - (gx + b * 8);
+            for (; bits; --px, bits = static_cast<uint8_t>(bits << 1)) {
+              if (bits & 0x80u) {
+                uint8_t& dst = dstRow[px >> 3];
+                const uint8_t mask = static_cast<uint8_t>(0x80u >> (px & 7));
+                dst = black ? static_cast<uint8_t>(dst & ~mask) : static_cast<uint8_t>(dst | mask);
+              }
+            }
+          }
+        }
+      }
+    } else {
+      const int ry0 = gy < 0 ? -gy : 0;
+      const int ry1 = gy + g.height > h ? h - gy : g.height;
+      for (int ry = ry0; ry < ry1; ++ry) {
+        const uint8_t* row = rows + ry * rowBytes;
+        const int yy = gy + ry;
+        for (int b = 0; b < rowBytes; ++b) {
+          uint8_t bits = row[b];
+          if (b == rowBytes - 1) bits = static_cast<uint8_t>(bits & tailMask);
+          if (!bits) continue;
+          int rx = b * 8;
+          for (; bits; ++rx, bits = static_cast<uint8_t>(bits << 1)) {
+            if (bits & 0x80u) pixel(gx + rx, yy, black);
+          }
+        }
       }
     }
   }

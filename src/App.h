@@ -75,7 +75,7 @@ class App : private drive::Ui {
   // immediately, then parks the panel rails while blocking work runs.
   void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Page);
   void drawStatus(const char* left, const char* page = nullptr, bool kbButton = false, bool kbActive = false,
-                  bool backArrow = false);
+                  bool backArrow = false, uint8_t styleMask = 0);
 
   // --- Note handling -------------------------------------------------------------
   bool openNote(const std::string& name, uint32_t cursor);
@@ -117,8 +117,11 @@ class App : private drive::Ui {
   uint32_t lastEditMs_ = 0;
   uint32_t dirtySinceMs_ = 0;   // 0 while everything is saved
   bool saveFailed_ = false;
-  // Cmd/Ctrl+H: the bar at the top of the note is hidden and the text uses its room.
+  // Cmd/Ctrl+F: the bar at the top of the note is hidden and the text uses its room.
   bool barHidden_ = false;
+  // Cmd/Ctrl+H: hide the text cursor while typing (reappears on arrow movement).
+  bool caretHidden_ = false;
+  bool caretPeek_ = false;
   xcore::ui::TextArea noteArea() const;
   uint32_t lastSaveAttemptMs_ = 0;
   uint32_t lastInputMs_ = 0;

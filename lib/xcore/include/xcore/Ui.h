@@ -36,7 +36,7 @@ int hintBarHeight();
 // drawn at the far right edge and `right` shifts left of it.
 void drawStatusBar(Canvas& c, const char* left, const char* right, const char* notices = nullptr,
                    const char* page = nullptr, bool kbButton = false, bool kbActive = false,
-                   bool backArrow = false);
+                   bool backArrow = false, uint8_t styleMask = 0);
 bool hitTestKeyboardToggle(const Canvas& c, int x, int y);
 
 inline constexpr int kNoteBarH = 46;
@@ -66,7 +66,7 @@ struct NoteBarLayout {
 // pill ("No keyboard" where that would not fit) sits to the left of those;
 // tapping it is NoteBarAction::KeyboardSetup.
 NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, bool kbActive,
-                             const char* notices = nullptr, bool kbMissing = false);
+                             const char* notices = nullptr, bool kbMissing = false, uint8_t styleMask = 0);
 
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);

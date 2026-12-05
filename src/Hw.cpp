@@ -40,6 +40,8 @@ int8_t spiMisoPin() {
 uint32_t epdSpiHz() {
 #if FREEINK_DEVICE_X4
   return 20000000;  // rated write clock on the X4 SSD1677
+#elif FREEINK_DEVICE_X3
+  return 16000000;  // UC8253 X3 SPI clock (matches Uc8253X3Driver::spiHz())
 #else
   return BoardConfig::ACTIVE.displaySpiHz;
 #endif
@@ -742,16 +744,35 @@ int x3Uc8253PllLow() { return g_x3Pll >= 0 ? (g_x3Pll & 0x0F) : kX3PllDefault; }
 bool x3WaitBusy(bool waitForStart) {
   const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
   if (waitForStart) {
-    const uint32_t t0 = millis();
-    while (digitalRead(busyPin) == HIGH && millis() - t0 < 200) delay(1);
+    const uint32_t us0 = micros();
+    while (digitalRead(busyPin) == HIGH && (micros() - us0) < 2000u) delayMicroseconds(20);
+    if (digitalRead(busyPin) == HIGH) {
+      const uint32_t t0 = millis();
+      while (digitalRead(busyPin) == HIGH && millis() - t0 < 200) delay(1);
+    }
     if (digitalRead(busyPin) != LOW) {
       Serial.println("[epd] x3 busy did not assert");
       return false;
     }
-  } else {
-    delay(1);
+  } else if (digitalRead(busyPin) == HIGH) {
+    return true;
   }
   if (waitForStart) beginBusyPowerSave();
+  if (g_epdBusySem) {
+    xSemaphoreTake(g_epdBusySem, 0);
+    attachInterrupt(digitalPinToInterrupt(busyPin), epdBusyIsr, RISING);
+    const uint32_t start = millis();
+    while (digitalRead(busyPin) == LOW) {
+      const uint32_t elapsed = millis() - start;
+      if (elapsed >= kBusyTimeoutMs) break;
+      const uint32_t rem = kBusyTimeoutMs - elapsed;
+      const TickType_t ticks = pdMS_TO_TICKS(rem);
+      xSemaphoreTake(g_epdBusySem, ticks > 0 ? ticks : 1);
+    }
+    detachInterrupt(digitalPinToInterrupt(busyPin));
+    if (waitForStart) endBusyPowerSave();
+    return digitalRead(busyPin) == HIGH;
+  }
   const uint32_t start = millis();
   while (digitalRead(busyPin) == LOW) {
     if (millis() - start > kBusyTimeoutMs) {
@@ -884,21 +905,24 @@ bool x3QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int
   const uint32_t t0 = micros();
   if (!x3WaitBusy(false)) return false;
   if (!supportsQuickUc8279X3()) {
-    // Write changed rows via PTL strip (matches Uc8253X3Driver::writeGrayscalePlaneStrip,
-    // no DATA_STOP inside PTIN), then exit partial mode before LUT/CDI/PON/PLL/DRF.
-    // Running DRF inside PTIN with CDI 0xA9 skips whole-screen TypeHold refreshes and
-    // greys the surrounding panel during sustained typing.
+    // Run DRF inside PTIN with CDI 0x29 to avoid the ~72 ms full-mode penalty.
+    // On TypeHold passes, temporarily reset PTL to the full panel so every
+    // unchanged pixel still receives a hold frame.
     epdWrite(kUcCmdPtin);
-    x3SetPartialWindow(0, row0, xcore::Canvas::kPanelStride, rows);
-    x3SendWindow(kUcCmdDtm2, fb, 0, row0, xcore::Canvas::kPanelStride, rows, false);
-    epdWrite(kUcCmdPtout);
+    x3SetPartialWindow(col0, row0, cols, rows);
+    x3SendWindow(kUcCmdDtm2, fb, col0, row0, cols, rows, false);
     const uint32_t t1 = micros();
     x3LoadLut(lut);
     const uint8_t cdiActive[2] = {0x29, 0x07};
     epdWrite(kUcCmdCdi, cdiActive, sizeof(cdiActive));
+    if (lut == Lut::TypeHold) x3ResetPartialWindow();
     if (!g_railsOn) {
       epdWrite(kUcCmdPon);
-      if (!x3WaitBusy(true)) return false;
+      if (!x3WaitBusy(true)) {
+        x3ResetPartialWindow();
+        epdWrite(kUcCmdPtout);
+        return false;
+      }
       g_railsOn = true;
     }
     if (g_x3Pll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_x3Pll));
@@ -910,9 +934,9 @@ bool x3QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int
     g_stage[0] += t1 - t0;  // sending the new contents
     g_stage[1] += t2 - t1;  // waveform + power-up
     g_stage[2] += t3 - t2;  // the panel driving
-    epdWrite(kUcCmdPtin);
-    x3SetPartialWindow(0, row0, xcore::Canvas::kPanelStride, rows);
-    x3SendWindow(kUcCmdDtm1, fb, 0, row0, xcore::Canvas::kPanelStride, rows, false);
+    x3SetPartialWindow(col0, row0, cols, rows);
+    x3SendWindow(kUcCmdDtm1, fb, col0, row0, cols, rows, false);
+    x3ResetPartialWindow();
     epdWrite(kUcCmdPtout);
     return ok;
   }
@@ -989,11 +1013,14 @@ bool x3Settle() {
   g_settlePending = false;
   g_quickSinceHold = 0;
   if (!supportsQuickUc8279X3()) {
+    epdWrite(kUcCmdPtin);
+    x3ResetPartialWindow();
     x3LoadLut(Lut::Settle);
     if (g_x3Pll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_x3Pll));
     epdWrite(kUcCmdDrf);
     const bool ok = x3WaitBusy(true);
     if (g_x3Pll >= 0) epdWrite1(kUcCmdPll, kX3PllDefault);
+    epdWrite(kUcCmdPtout);
     return ok;
   }
   epdWrite(kUcCmdPtin);
@@ -1017,9 +1044,11 @@ void x3RailsOff() {
     const uint8_t cdi[2] = {0x29, 0x07};
     epdWrite(kUcCmdCdi, cdi, sizeof(cdi));
     g_lutLoaded = Lut::None;
+    if (g_x3Pll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_x3Pll));
   }
   epdWrite(kUcCmdPof);
   x3WaitBusy(true);
+  if (!supportsQuickUc8279X3() && g_x3Pll >= 0) epdWrite1(kUcCmdPll, kX3PllDefault);
   delay(5);
   g_railsOn = false;
 }
@@ -1081,8 +1110,11 @@ void epdRead(uint8_t command, uint8_t* out, size_t len) {
 // keystroke sends a few hundred bytes to the panel instead of the whole frame.
 constexpr int kRows = xcore::Canvas::kPanelH;
 constexpr int kCols = xcore::Canvas::kPanelStride;
+constexpr int kColGroups = (kCols + 3) / 4;
+constexpr int kFullWords = kCols / 4;
+constexpr int kTailBytes = kCols % 4;
 uint32_t g_rowHash[kRows];
-uint32_t g_colHash[kCols];
+uint32_t g_colHash[kColGroups];
 bool g_hashValid = false;
 // A window larger than this is sent as a whole frame (the driver copies the
 // window into a temporary buffer of this size).
@@ -1196,15 +1228,25 @@ int splitDirty(const uint8_t* fb, Dirty* out) {
 // Hashes the frame into the tables and reports which rows/columns differ from
 // what the tables held.
 Dirty rehash(const uint8_t* fb) {
-  static uint32_t cols[kCols];
-  for (int c = 0; c < kCols; ++c) cols[c] = 2166136261u;
+  static uint32_t cols[kColGroups];
+  for (int g = 0; g < kColGroups; ++g) cols[g] = 2166136261u;
   Dirty d;
   for (int r = 0; r < kRows; ++r) {
     const uint8_t* row = fb + r * kCols;
     uint32_t h = 2166136261u;
-    for (int c = 0; c < kCols; ++c) {
-      h = (h ^ row[c]) * 16777619u;
-      cols[c] = (cols[c] ^ row[c]) * 16777619u;
+    for (int g = 0; g < kFullWords; ++g) {
+      uint32_t w = 0;
+      memcpy(&w, row + g * 4, 4);
+      h = (h ^ w) * 16777619u;
+      cols[g] = (cols[g] ^ w) * 16777619u;
+    }
+    if constexpr (kTailBytes > 0) {
+      uint32_t tail = 0;
+      for (int b = 0; b < kTailBytes; ++b) {
+        tail |= static_cast<uint32_t>(row[kFullWords * 4 + b]) << (b * 8);
+      }
+      h = (h ^ tail) * 16777619u;
+      cols[kFullWords] = (cols[kFullWords] ^ tail) * 16777619u;
     }
     if (h != g_rowHash[r]) {
       if (r < d.r0) d.r0 = r;
@@ -1212,11 +1254,13 @@ Dirty rehash(const uint8_t* fb) {
       g_rowHash[r] = h;
     }
   }
-  for (int c = 0; c < kCols; ++c) {
-    if (cols[c] != g_colHash[c]) {
-      if (c < d.c0) d.c0 = c;
-      d.c1 = c;
-      g_colHash[c] = cols[c];
+  for (int g = 0; g < kColGroups; ++g) {
+    if (cols[g] != g_colHash[g]) {
+      const int c0 = g * 4;
+      const int c1 = c0 + 3 < kCols ? c0 + 3 : kCols - 1;
+      if (c0 < d.c0) d.c0 = c0;
+      if (c1 > d.c1) d.c1 = c1;
+      g_colHash[g] = cols[g];
     }
   }
   return d;
@@ -1243,6 +1287,7 @@ constexpr uint32_t kButtonSampleMs = 10;
 constexpr uint32_t kButtonIdleSampleMs = 40;
 QueueHandle_t g_buttonQueue = nullptr;
 QueueHandle_t g_touchQueue = nullptr;
+std::atomic<TaskHandle_t> g_inputTask{nullptr};
 portMUX_TYPE g_touchLiveMux = portMUX_INITIALIZER_UNLOCKED;
 bool g_touchDown = false;
 float g_touchLiveNx = 0;
@@ -1271,7 +1316,7 @@ void buttonTask(void*) {
     if (g_buttonLog.load(std::memory_order_relaxed)) {
       Serial.printf("[btn] key=%u\n", static_cast<unsigned>(k));
     }
-    xQueueSend(g_buttonQueue, &key, 0);  // queue full: the press is dropped
+    if (xQueueSend(g_buttonQueue, &key, 0) == pdTRUE) notifyInput();  // queue full: the press is dropped
   };
   // The press that woke the device must not count as a new press (it would put
   // the device straight back to sleep), so the power button is ignored until it
@@ -1371,7 +1416,7 @@ void buttonTask(void*) {
                           bool holdMove = false, bool holdEnd = false) {
         if (!g_touchQueue) return;
         const TouchEvent tev{nx, ny, endNx, endNy, millis(), longPress, swipe, holdMove, holdEnd};
-        xQueueSend(g_touchQueue, &tev, 0);
+        if (xQueueSend(g_touchQueue, &tev, 0) == pdTRUE) notifyInput();
       };
       float nx = 0, ny = 0, endNx = 0, endNy = 0;
       bool emitted = false;
@@ -1899,7 +1944,7 @@ int defaultFastFrames() {
     case BoardConfig::DisplayController::UC8179:
       return 12;
     case BoardConfig::DisplayController::UC8253:
-      return 14;
+      return 11;
     case BoardConfig::DisplayController::UC8279:
       return FREEINK_DEVICE_X3 ? 12 : 0;
     default:
@@ -1928,6 +1973,19 @@ void drainBackButtons() {
     kept[keptCount++] = raw;
   }
   for (int i = 0; i < keptCount; ++i) xQueueSend(g_buttonQueue, &kept[i], 0);
+}
+
+void registerInputTask() { g_inputTask.store(xTaskGetCurrentTaskHandle(), std::memory_order_release); }
+
+void notifyInput() {
+  TaskHandle_t t = g_inputTask.load(std::memory_order_acquire);
+  if (t) xTaskNotifyGive(t);
+}
+
+void waitInput(uint32_t maxMs) {
+  if (maxMs == 0) return;
+  const TickType_t ticks = pdMS_TO_TICKS(maxMs);
+  ulTaskNotifyTake(pdTRUE, ticks > 0 ? ticks : 1);
 }
 
 bool hasTouch() { return g_input.hasTouch(); }

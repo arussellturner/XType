@@ -84,6 +84,7 @@ constexpr NamedKey kKeys[] = {
     {"ctrl-s", Key::Char, 's', true, false},
     {"ctrl-z", Key::Char, 'z', true, false},         {"ctrl-shift-z", Key::Char, 'z', true, true},
     {"ctrl-l", Key::Char, 'l', true, false},         {"ctrl-a", Key::Char, 'a', true, false},
+    {"ctrl-f", Key::Char, 'f', true, false},         {"ctrl-h", Key::Char, 'h', true, false},
     {"ctrl-b", Key::Char, 'b', true, false},         {"ctrl-i", Key::Char, 'i', true, false},
     {"ctrl-u", Key::Char, 'u', true, false},         {"ctrl-comma", Key::Char, ',', true, false},
     {"ctrl-shift-1", Key::Char, '1', true, true},    {"ctrl-shift-2", Key::Char, '2', true, true},
@@ -142,8 +143,17 @@ void cmdType(const char* text) {
 }
 
 void cmdKey(const char* name) {
+  char buf[32];
+  const char* lookup = name;
+  if (strncmp(name, "cmd-", 4) == 0) {
+    snprintf(buf, sizeof(buf), "ctrl-%s", name + 4);
+    lookup = buf;
+  } else if (strncmp(name, "shift-cmd-", 10) == 0) {
+    snprintf(buf, sizeof(buf), "shift-ctrl-%s", name + 10);
+    lookup = buf;
+  }
   for (const NamedKey& k : kKeys) {
-    if (strcmp(k.name, name) != 0) continue;
+    if (strcmp(k.name, lookup) != 0) continue;
     KeyEvent ev;
     ev.key = k.key;
     ev.ch = k.ch;

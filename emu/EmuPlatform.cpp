@@ -894,7 +894,7 @@ void setFrontlight(bool on, int brightness, int warmth) {
 void setFastFrames(int) {}
 int defaultFastFrames() {
 #ifdef XTYPE_EMU_X3
-  return 14;
+  return 11;
 #else
   return g_isPro ? 12 : 4;
 #endif
@@ -965,6 +965,10 @@ void drainBackButtons() {
   int k = 0, rep = 0;
   while (js_pop_button(&k, &rep)) {}
 }
+
+void registerInputTask() {}
+void notifyInput() {}
+void waitInput(uint32_t maxMs) { delay(maxMs); }
 
 void setPowerSaving(bool) {}
 void setBleActive(bool) {}

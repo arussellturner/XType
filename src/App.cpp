@@ -116,6 +116,7 @@ int swipeDir(const xcore::Canvas& c, const hw::TouchEvent& tev) {
 
 void App::begin() {
   hw::confirmWake();  // back to sleep, without returning, unless the power button is being held
+  hw::registerInputTask();
   const bool sd = hw::begin();
   // The look. true: the plain list UI on both devices (square buttons to tap on
   // the X4 Pro). `!hw::hasTouch()` instead gives the X4 Pro its rounded "Bubble
@@ -252,13 +253,14 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     hw::setPowerSaving(idleMode);
     const uint32_t elapsed = millis() - start;
     const uint32_t rem = elapsed < waitMs ? waitMs - elapsed : 0;
-    delay(idleMode ? std::min<uint32_t>(30, rem > 0 ? rem : 1) : 5);
+    hw::waitInput(idleMode ? std::min<uint32_t>(30, rem > 0 ? rem : 1) : 5);
   }
 }
 
 // --- Shared drawing ------------------------------------------------------------------
 
-void App::drawStatus(const char* left, const char* page, bool kbButton, bool kbActive, bool backArrow) {
+void App::drawStatus(const char* left, const char* page, bool kbButton, bool kbActive, bool backArrow,
+                     uint8_t styleMask) {
   char notices[64];
   int n = 0;
   notices[0] = '\0';
@@ -270,7 +272,7 @@ void App::drawStatus(const char* left, const char* page, bool kbButton, bool kbA
   if (!keyboard::connected() && !kbActive) add("No keyboard");
   char battery[8];
   snprintf(battery, sizeof(battery), "%d%%", hw::batteryPercent());
-  ui::drawStatusBar(hw::canvas(), left, battery, notices, page, kbButton, kbActive, backArrow);
+  ui::drawStatusBar(hw::canvas(), left, battery, notices, page, kbButton, kbActive, backArrow, styleMask);
 }
 
 void App::backlightOverlay() {
@@ -989,13 +991,14 @@ void App::editNote() {
   int doubleTapLastX = 0, doubleTapLastY = 0;
   int doubleTapSentX = 0, doubleTapSentY = 0;
   ui::NoteBarLayout noteBar;
-  // Cmd/Ctrl+H hides the bar at the top (name, page, battery) and the text moves
+  // Cmd/Ctrl+F hides the bar at the top (name, page, battery) and the text moves
   // up into its room. The same keys, a touch on the screen, or coming back into
   // the note show it again.
   if (barHidden_) {
     barHidden_ = false;
     applyLayout();
   }
+  caretPeek_ = false;
   ui::SelectionMenuLayout selLayout;
   bool selMenuVisible = false;
   bool pasteFloatVisible = false;
@@ -1168,6 +1171,7 @@ void App::editNote() {
           tapCount = 0;
           holdSelectingText = false;
           if ((oskVisible_ && sy >= osk_.top(c)) || selLayout.contains(sx, sy)) continue;
+          if (caretHidden_) caretPeek_ = true;
           if (swipeDir(c, tev) > 0) {
             editor_.pageDown();
           } else {
@@ -1191,11 +1195,13 @@ void App::editNote() {
               dirty = true;
               break;
             case ui::NoteBarAction::PageUp:
+              if (caretHidden_) caretPeek_ = true;
               editor_.pageUp();
               forcePage = true;
               dirty = true;
               break;
             case ui::NoteBarAction::PageDown:
+              if (caretHidden_) caretPeek_ = true;
               editor_.pageDown();
               forcePage = true;
               dirty = true;
@@ -1212,24 +1218,30 @@ void App::editNote() {
           const ui::OskResult res = osk_.hitTest(c, tx, ty);
           switch (res.action) {
             case ui::OskAction::Char:
+              caretPeek_ = false;
               edited = editor_.type(&res.ch, 1);
               full = !edited;
               break;
             case ui::OskAction::Enter:
+              caretPeek_ = false;
               edited = editor_.type("\n", 1);
               full = !edited;
               break;
             case ui::OskAction::Backspace:
+              caretPeek_ = false;
               edited = editor_.backspace();
               break;
             case ui::OskAction::Tab:
+              caretPeek_ = false;
               edited = editor_.insert("    ", 4);
               full = !edited;
               break;
             case ui::OskAction::Left:
+              if (caretHidden_) caretPeek_ = true;
               editor_.left();
               break;
             case ui::OskAction::Right:
+              if (caretHidden_) caretPeek_ = true;
               editor_.right();
               break;
             case ui::OskAction::StateChanged:
@@ -1272,17 +1284,20 @@ void App::editNote() {
               break;
             case ui::SelectionAction::Cut:
               if (editor_.hasSelection()) {
+                caretPeek_ = false;
                 clipboard_ = editor_.selectedText();
                 edited = editor_.del();
               }
               break;
             case ui::SelectionAction::Paste:
               if (!clipboard_.empty()) {
+                caretPeek_ = false;
                 edited = editor_.paste(clipboard_.data(), clipboard_.size());
                 if (!edited) full = true;
               }
               break;
             case ui::SelectionAction::Delete:
+              caretPeek_ = false;
               edited = editor_.del();
               break;
             case ui::SelectionAction::DismissClipboard:
@@ -1323,6 +1338,7 @@ void App::editNote() {
           const int ry = lastTapY - area.y;
           bool changed = false;
           if (tapCount == 1) {
+            if (caretHidden_) caretPeek_ = true;
             changed = editor_.tap(rx, ry);
           } else if (tapCount == 2) {
             changed = editor_.selectWordAt(rx, ry);
@@ -1353,47 +1369,55 @@ void App::editNote() {
       switch (ev.key) {
         case Key::Char:
           if (ev.ctrl) {
-            if (ev.ch == 's') {
+            const char cmd = (ev.ch >= 'A' && ev.ch <= 'Z') ? static_cast<char>(ev.ch - 'A' + 'a') : ev.ch;
+            if (cmd == 's') {
               saveNow();
-            } else if (ev.ch == 'l') {
+            } else if (cmd == 'l') {
               forceClean = true;  // redraw cleanly, clearing ghosting
-            } else if (ev.ch == 'h' && !ev.repeat) {
+            } else if (cmd == 'f' && !ev.repeat) {
               barHidden_ = !barHidden_;
               applyLayout(true);
               forcePage = true;
-            } else if (ev.ch == 'z') {
+            } else if (cmd == 'h' && !ev.repeat) {
+              const bool showing = !caretHidden_ || caretPeek_;
+              caretHidden_ = showing;
+              caretPeek_ = false;
+            } else if (cmd == 'z') {
               // Undo; with Shift, redo. Held down, it steps on through the history.
+              caretPeek_ = false;
               edited = ev.shift ? editor_.redo() : editor_.undo();
-            } else if (ev.ch == 'a' && !ev.repeat) {
+            } else if (cmd == 'a' && !ev.repeat) {
               editor_.selectAll();
-            } else if (ev.ch == 'b' && !ev.repeat) {
+            } else if (cmd == 'b' && !ev.repeat) {
               style(xcore::rt::kBold);
-            } else if (ev.ch == 'i' && !ev.repeat) {
+            } else if (cmd == 'i' && !ev.repeat) {
               style(xcore::rt::kItalic);
-            } else if (ev.ch == 'u' && !ev.repeat) {
+            } else if (cmd == 'u' && !ev.repeat) {
               style(xcore::rt::kUnderline);
-            } else if (ev.shift && ev.ch >= '1' && ev.ch <= '3' && !ev.repeat) {
-              edited = editor_.toggleHeading(ev.ch - '0');
+            } else if (ev.shift && cmd >= '1' && cmd <= '3' && !ev.repeat) {
+              edited = editor_.toggleHeading(cmd - '0');
               full = !edited && buf_.size() + 4 > buf_.capacity();
-            } else if (ev.shift && (ev.ch == '7' || ev.ch == '8') && !ev.repeat) {
-              edited = editor_.toggleList(ev.ch == '7');  // 7: numbered, 8: bullets
+            } else if (ev.shift && (cmd == '7' || cmd == '8') && !ev.repeat) {
+              edited = editor_.toggleList(cmd == '7');  // 7: numbered, 8: bullets
               full = !edited && buf_.size() + 4 > buf_.capacity();
-            } else if (ev.ch == 'c' && !ev.repeat) {
+            } else if (cmd == 'c' && !ev.repeat) {
               if (editor_.hasSelection()) clipboard_ = editor_.selectedText();
-            } else if (ev.ch == 'x' && !ev.repeat) {
+            } else if (cmd == 'x' && !ev.repeat) {
               if (editor_.hasSelection()) {
+                caretPeek_ = false;
                 clipboard_ = editor_.selectedText();
                 edited = editor_.del();
               }
-            } else if (ev.ch == 'v' && !ev.repeat) {
+            } else if (cmd == 'v' && !ev.repeat) {
               if (!clipboard_.empty()) {
+                caretPeek_ = false;
                 edited = editor_.paste(clipboard_.data(), clipboard_.size());
                 full = !edited;
               }
-            } else if (ev.ch == ',' && !ev.repeat) {
+            } else if (cmd == ',' && !ev.repeat) {
               settings = true;
-            } else if ((ev.ch == '=' || ev.ch == '-') && !ev.repeat) {
-              const int next = settings_.fontSize + (ev.ch == '=' ? 1 : -1);
+            } else if ((cmd == '=' || cmd == '+' || cmd == '-') && !ev.repeat) {
+              const int next = settings_.fontSize + (cmd == '-' ? -1 : 1);
               if (next >= 0 && next < xcore::kNumBodySizes) {
                 settings_.fontSize = next;
                 storage::saveSettings(settings_);
@@ -1402,63 +1426,80 @@ void App::editNote() {
               }
             }
           } else if (!ev.alt) {
+            caretPeek_ = false;
             edited = editor_.type(&ev.ch, 1);
             full = !edited;
           }
           break;
         case Key::Enter:
+          caretPeek_ = false;
           edited = editor_.type("\n", 1);
           full = !edited;
           break;
         case Key::Tab:
+          caretPeek_ = false;
           edited = editor_.insert("    ", 4);
           full = !edited;
           break;
         case Key::Backspace:
+          caretPeek_ = false;
           edited = word ? editor_.deleteWordBack() : editor_.backspace();
           break;
         case Key::Delete:
+          caretPeek_ = false;
           edited = editor_.del();
           break;
         case Key::Left:
+          if (caretHidden_) caretPeek_ = true;
           word ? editor_.wordLeft(ev.shift) : editor_.left(ev.shift);
           break;
         case Key::Right:
+          if (caretHidden_) caretPeek_ = true;
           word ? editor_.wordRight(ev.shift) : editor_.right(ev.shift);
           break;
         case Key::Up:
+          if (caretHidden_) caretPeek_ = true;
           editor_.up(ev.shift);
           break;
         case Key::Down:
+          if (caretHidden_) caretPeek_ = true;
           editor_.down(ev.shift);
           break;
         case Key::Home:
+          if (caretHidden_) caretPeek_ = true;
           ev.ctrl ? editor_.docStart(ev.shift) : editor_.lineStart(ev.shift);
           break;
         case Key::End:
+          if (caretHidden_) caretPeek_ = true;
           ev.ctrl ? editor_.docEnd(ev.shift) : editor_.lineEnd(ev.shift);
           break;
         case Key::PageUp:
+          if (caretHidden_) caretPeek_ = true;
           editor_.pageUp(ev.shift);
           forcePage = true;
           break;
         case Key::BtnUp:
+          if (caretHidden_) caretPeek_ = true;
           swapSideUpDown() ? editor_.pageDown() : editor_.pageUp();
           forcePage = true;
           break;
         case Key::BtnLeft:
+          if (caretHidden_) caretPeek_ = true;
           swapFrontUpDown() ? editor_.pageDown() : editor_.pageUp();
           forcePage = true;
           break;
         case Key::PageDown:
+          if (caretHidden_) caretPeek_ = true;
           editor_.pageDown(ev.shift);
           forcePage = true;
           break;
         case Key::BtnDown:
+          if (caretHidden_) caretPeek_ = true;
           swapSideUpDown() ? editor_.pageUp() : editor_.pageDown();
           forcePage = true;
           break;
         case Key::BtnRight:
+          if (caretHidden_) caretPeek_ = true;
           swapFrontUpDown() ? editor_.pageUp() : editor_.pageDown();
           forcePage = true;
           break;
@@ -1557,7 +1598,7 @@ void App::editNote() {
       c.clear();
       const ui::TextArea area = noteArea();
       const uint32_t drawStart = millis();
-      const bool scrolled = editor_.draw(c, area.x, area.y);
+      const bool scrolled = editor_.draw(c, area.x, area.y, !caretHidden_ || caretPeek_);
       if (millis() - drawStart > 25) Serial.printf("[edit] draw %u ms\n", static_cast<unsigned>(millis() - drawStart));
       // The status bar after the text: drawing the text is what settles which
       // half page the view is on. No word count here: it would change the bar
@@ -1588,20 +1629,25 @@ void App::editNote() {
       }
       if (barHidden_) {
         noteBar = {};
-      } else if (touch) {
-        // Notices: a failed save, Caps Lock, and the formats the next typed
-        // character will have (B, I, U).
-        const xcore::SelectionFormat typing = editor_.typingFormat();
-        char notices[32];
-        snprintf(notices, sizeof(notices), "%s%s%s%s%s", saveFailed_ ? "NOT SAVED " : "",
-                 keyboard::capsLock() ? "CAPS " : "", typing.bold ? "B " : "", typing.italic ? "I " : "",
-                 typing.underline ? "U " : "");
-        const size_t nl = strlen(notices);
-        if (nl > 0) notices[nl - 1] = '\0';  // the trailing space
-        noteBar = ui::drawNoteTopBar(c, noteName_.c_str(), page, oskVisible_, notices, !keyboard::connected());
       } else {
-        noteBar = {};
-        drawStatus(noteName_.c_str(), page, false, false);
+        const xcore::SelectionFormat fmt =
+            editor_.hasSelection() ? editor_.selectionFormat() : editor_.typingFormat();
+        const uint8_t styleMask = static_cast<uint8_t>((fmt.bold ? xcore::rt::kBold : 0) |
+                                                       (fmt.italic ? xcore::rt::kItalic : 0) |
+                                                       (fmt.underline ? xcore::rt::kUnderline : 0));
+        if (touch) {
+          // Notices: a failed save and Caps Lock. Active B/I/U styles appear as square badges.
+          char notices[24];
+          snprintf(notices, sizeof(notices), "%s%s", saveFailed_ ? "NOT SAVED " : "",
+                   keyboard::capsLock() ? "CAPS " : "");
+          const size_t nl = strlen(notices);
+          if (nl > 0) notices[nl - 1] = '\0';  // the trailing space
+          noteBar = ui::drawNoteTopBar(c, noteName_.c_str(), page, oskVisible_, notices, !keyboard::connected(),
+                                       styleMask);
+        } else {
+          noteBar = {};
+          drawStatus(noteName_.c_str(), page, false, false, false, styleMask);
+        }
       }
       if (forceClean) Serial.println("[edit] clean refresh asked for (Ctrl+L)");
       hw::show(forceClean ? hw::Refresh::Clean : forcePage || scrolled ? hw::Refresh::Page : hw::Refresh::Fast);
@@ -2341,7 +2387,7 @@ bool App::noteSettings() {
     {
       if (!state.note.empty()) state.note += "\n";
       state.note += "Formatting, on a keyboard: Cmd/Ctrl + B bold, I italic, U underline. With Shift: 1 2 3 heading, "
-                    "7 numbers, 8 bullets. Cmd/Ctrl + H hides or shows the bar at the top of a note.";
+                    "7 numbers, 8 bullets. Cmd/Ctrl + F toggles full screen; Cmd/Ctrl + H hides or shows the cursor.";
     }
     state.hasBacklight = hw::hasFrontlight();
     state.backlightOn = settings_.backlightOn && settings_.backlightBrightness > 0;

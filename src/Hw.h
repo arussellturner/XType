@@ -59,6 +59,11 @@ bool pollButton(xcore::KeyEvent& ev);
 // Discards stale Back / Home-key presses queued before a screen settled.
 void drainBackButtons();
 
+// Wakes the app input loop immediately when BLE HID reports or buttons arrive.
+void registerInputTask();
+void notifyInput();
+void waitInput(uint32_t maxMs);
+
 // Adaptive power saving (lowers CPU clock and polling cadence when idle).
 void setPowerSaving(bool idle);
 void setBleActive(bool active);

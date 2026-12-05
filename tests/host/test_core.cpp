@@ -940,6 +940,66 @@ static void testCanvasAndUi() {
   for (size_t i = Canvas::kBufferBytes; i < fb.size(); ++i) CHECK(fb[i] == 0xAA);
 }
 
+static void testDrawGlyphEquivalence() {
+  auto refDrawGlyph = [](Canvas& c, const Font& font, int x, int baseline, uint32_t cp, bool black) {
+    const Glyph& g = font.glyph(cp);
+    const int gx = x + g.left;
+    const int gy = baseline - g.top;
+    if (gx < c.width() && gy < c.height() && gx + g.width > 0 && gy + g.height > 0) {
+      const int rowBytes = (g.width + 7) / 8;
+      const uint8_t* rows = font.bitmap + g.offset;
+      for (int ry = 0; ry < g.height; ++ry) {
+        const uint8_t* row = rows + ry * rowBytes;
+        for (int rx = 0; rx < g.width; ++rx) {
+          if (row[rx >> 3] & (0x80u >> (rx & 7))) c.pixel(gx + rx, gy + ry, black);
+        }
+      }
+    }
+    return x + g.advance;
+  };
+  const Font* fonts[] = {&kFont_regular_24, &kFont_bold_39};
+  const uint32_t cps[] = {'A', 'W', 'g', 'j', '.', 'M', 0x2014u};
+  std::vector<uint8_t> fbFast(Canvas::kBufferBytes + 32, 0xA5);
+  std::vector<uint8_t> fbRef(Canvas::kBufferBytes + 32, 0xA5);
+  Canvas cFast(fbFast.data());
+  Canvas cRef(fbRef.data());
+  for (int o = 0; o < kOrientationCount; ++o) {
+    const Orientation ori = static_cast<Orientation>(o);
+    cFast.setOrientation(ori);
+    cRef.setOrientation(ori);
+    const int w = cFast.width();
+    const int h = cFast.height();
+    for (const Font* fp : fonts) {
+      const Font& f = *fp;
+      for (uint32_t cp : cps) {
+        const Glyph& g = f.glyph(cp);
+        const int xs[] = {
+            -12, -g.left - 1, -g.left,
+            40, 41, 42, 43, 44, 45, 46, 47,
+            w - g.width - g.left, w - g.width - g.left + 1, w - 1, w + 4,
+        };
+        const int ys[] = {
+            -4, g.top - 2, g.top, g.top + 1, 120,
+            h - g.height + g.top, h - g.height + g.top + 2, h + g.top - 1, h + g.top + 5,
+        };
+        for (bool black : {true, false}) {
+          for (int bx : xs) {
+            for (int by : ys) {
+              const uint8_t fill = black ? 0xF0 : 0x0F;
+              std::fill(fbFast.begin(), fbFast.begin() + Canvas::kBufferBytes, fill);
+              std::fill(fbRef.begin(), fbRef.begin() + Canvas::kBufferBytes, fill);
+              const int advFast = cFast.drawGlyph(f, bx, by, cp, black);
+              const int advRef = refDrawGlyph(cRef, f, bx, by, cp, black);
+              CHECK(advFast == advRef);
+              CHECK(std::memcmp(fbFast.data(), fbRef.data(), fbFast.size()) == 0);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 static void report(HidKeyboard& kb, uint32_t now, uint8_t mods, std::initializer_list<uint8_t> keys) {
@@ -1248,6 +1308,61 @@ static void testHidKeyboard() {
     while (kb.pop(ev)) {
       CHECK(ev.key != Key::None);
       if (ev.key == Key::Char) CHECK(ev.ch >= 0x20 && ev.ch <= 0x7E);
+    }
+  }
+
+  // Every shortcut works identically with Left/Right Ctrl or Left/Right Command (GUI),
+  // both with Caps Lock off and Caps Lock on.
+  {
+    const uint8_t RCTRL = 0x10, RGUI = 0x80;
+    struct ModCase {
+      uint8_t extraMod;
+      uint8_t usage;
+      Key key;
+      char ch;
+      bool shift;
+    };
+    const ModCase cases[] = {
+        {0, 0x04, Key::Char, 'a', false},       {0, 0x05, Key::Char, 'b', false},
+        {0, 0x0C, Key::Char, 'i', false},       {0, 0x18, Key::Char, 'u', false},
+        {0, 0x09, Key::Char, 'f', false},       {0, 0x0B, Key::Char, 'h', false},
+        {0, 0x06, Key::Char, 'c', false},       {0, 0x1B, Key::Char, 'x', false},
+        {0, 0x19, Key::Char, 'v', false},       {0, 0x1D, Key::Char, 'z', false},
+        {LSHIFT, 0x1D, Key::Char, 'z', true},   {0, 0x16, Key::Char, 's', false},
+        {0, 0x0F, Key::Char, 'l', false},       {0, 0x36, Key::Char, ',', false},
+        {0, 0x2E, Key::Char, '=', false},       {0, 0x2D, Key::Char, '-', false},
+        {LSHIFT, 0x1E, Key::Char, '1', true},   {LSHIFT, 0x1F, Key::Char, '2', true},
+        {LSHIFT, 0x20, Key::Char, '3', true},   {LSHIFT, 0x24, Key::Char, '7', true},
+        {LSHIFT, 0x25, Key::Char, '8', true},   {0, 0x50, Key::Left, 0, false},
+        {0, 0x4F, Key::Right, 0, false},        {0, 0x4A, Key::Home, 0, false},
+        {0, 0x4D, Key::End, 0, false},          {0, 0x2A, Key::Backspace, 0, false},
+    };
+    uint32_t ts = 100;
+    for (bool withCaps : {false, true}) {
+      HidKeyboard modKb;
+      if (withCaps) {
+        report(modKb, ts, 0, {CAPS});
+        ts += 10;
+        report(modKb, ts, 0, {});
+        ts += 10;
+        CHECK(modKb.capsLock());
+      }
+      for (uint8_t mod : {LCTRL, RCTRL, LGUI, RGUI}) {
+        for (const ModCase& mc : cases) {
+          report(modKb, ts, static_cast<uint8_t>(mod | mc.extraMod), {mc.usage});
+          ts += 10;
+          report(modKb, ts, 0, {});
+          ts += 10;
+          KeyEvent kev;
+          CHECK(modKb.pop(kev));
+          CHECK(kev.ctrl);
+          CHECK(!kev.alt);
+          CHECK(kev.key == mc.key);
+          CHECK(kev.ch == mc.ch);
+          CHECK(kev.shift == mc.shift);
+          CHECK(!modKb.pop(kev));
+        }
+      }
     }
   }
 }
@@ -2151,6 +2266,78 @@ static void testNoteTopBarAndPageNav() {
     CHECK(anLay.hitTestRow(anLay.area.x + 40, r.y + r.h / 2) == r.index);
     CHECK(isWhitePortrait(anLay.area.x, r.y));  // rounded card corner remains white
   }
+
+  // Top-bar B/I/U active style badges render across both X4 Pro and X3/X4 status bars
+  // without breaking layout or touch targets.
+  for (Orientation orient : {Orientation::Portrait, Orientation::Landscape}) {
+    std::vector<uint8_t> fbPlain(Canvas::kBufferBytes, 0xFF);
+    std::vector<uint8_t> fbBadges(Canvas::kBufferBytes, 0xFF);
+    Canvas cPlain(fbPlain.data());
+    Canvas cBadges(fbBadges.data());
+    cPlain.setOrientation(orient);
+    cBadges.setOrientation(orient);
+    cPlain.clear();
+    cBadges.clear();
+
+    const ui::NoteBarLayout plainBar = ui::drawNoteTopBar(cPlain, "Note", "1", false, nullptr, true, 0);
+    for (uint8_t mask : {uint8_t{rt::kBold}, uint8_t{rt::kItalic}, uint8_t{rt::kUnderline},
+                         static_cast<uint8_t>(rt::kBold | rt::kItalic | rt::kUnderline)}) {
+      cBadges.clear();
+      const ui::NoteBarLayout badgeBar = ui::drawNoteTopBar(cBadges, "Note", "1", false, nullptr, true, mask);
+      CHECK(fbBadges != fbPlain);
+      CHECK(badgeBar.targets.size() == plainBar.targets.size());
+      for (size_t i = 0; i < badgeBar.targets.size(); ++i) {
+        const auto& t = badgeBar.targets[i];
+        CHECK(badgeBar.hitTest(t.x + t.w / 2, t.y + t.h / 2) == t.action);
+        for (size_t j = i + 1; j < badgeBar.targets.size(); ++j) {
+          const auto& u = badgeBar.targets[j];
+          CHECK(!(t.x < u.x + u.w && t.x + t.w > u.x && t.y < u.y + u.h && t.y + t.h > u.y));
+        }
+      }
+    }
+
+    cPlain.clear();
+    ui::drawStatusBar(cPlain, "Note", "88%", nullptr, "Page 1", false, false, false, 0);
+    for (uint8_t mask : {uint8_t{rt::kBold}, uint8_t{rt::kItalic}, uint8_t{rt::kUnderline},
+                         static_cast<uint8_t>(rt::kBold | rt::kItalic | rt::kUnderline)}) {
+      cBadges.clear();
+      ui::drawStatusBar(cBadges, "Note", "88%", nullptr, "Page 1", false, false, false, mask);
+      CHECK(fbBadges != fbPlain);
+    }
+  }
+
+  // Editor::draw(..., showCursor=false) hides the caret pixels while still rendering selections.
+  {
+    TextBuffer edBuf;
+    CHECK(edBuf.allocate(256));
+    CHECK(edBuf.insert(0, "hi", 2));
+    Editor ed(edBuf);
+    ed.setLiveLayout(2, 420, 300);
+    ed.reset(0);
+
+    std::vector<uint8_t> fbShown(Canvas::kBufferBytes, 0xFF);
+    std::vector<uint8_t> fbHidden0(Canvas::kBufferBytes, 0xFF);
+    std::vector<uint8_t> fbHidden2(Canvas::kBufferBytes, 0xFF);
+    std::vector<uint8_t> fbSel(Canvas::kBufferBytes, 0xFF);
+    Canvas cShown(fbShown.data()), cH0(fbHidden0.data()), cH2(fbHidden2.data()), cSel(fbSel.data());
+    cShown.clear();
+    cH0.clear();
+    cH2.clear();
+    cSel.clear();
+
+    ed.draw(cShown, 20, 60, true);
+    ed.draw(cH0, 20, 60, false);
+    CHECK(fbShown != fbHidden0);
+
+    ed.right();
+    ed.right();
+    ed.draw(cH2, 20, 60, false);
+    CHECK(fbHidden0 == fbHidden2);
+
+    CHECK(ed.selectAll());
+    ed.draw(cSel, 20, 60, false);
+    CHECK(fbSel != fbHidden0);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2870,6 +3057,7 @@ int main() {
   for (uint32_t seed = 1; seed <= 4; ++seed) testLiveEditorFuzz(true, seed);
   for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();
+  testDrawGlyphEquivalence();
   testTouchKeyboard();
   testHidKeyboard();
   testUtil();
