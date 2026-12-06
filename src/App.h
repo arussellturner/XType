@@ -92,6 +92,7 @@ class App : private drive::Ui {
   // viewOnly: only the height in view changed (the selection bar came or
   // went); the view stays where it is if the cursor is still in it.
   void applyLayout(bool viewOnly = false);
+  void rotateOrientation();
   // Free the note's memory for radio-heavy work, and bring it back afterwards.
   void suspendNote();
   void resumeNote();

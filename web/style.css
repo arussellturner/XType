@@ -172,7 +172,7 @@ a:hover {
 
 .device-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 12px;
 }
 
@@ -766,6 +766,7 @@ a:hover {
   padding: 28px 10px 10px 10px;
 }
 
+.emu-device[data-device="x4c"][data-orient="landscape"],
 .emu-device[data-device="x4pro"][data-orient="landscape"] {
   padding: 28px 10px 28px 10px;
 }
@@ -778,6 +779,7 @@ a:hover {
   padding: 10px 10px 28px 10px;
 }
 
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"],
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] {
   padding: 28px 10px 28px 10px;
 }
@@ -858,7 +860,9 @@ a:hover {
 }
 
 .emu-device[data-device="x4"][data-orient="landscape"] .emu-body,
-.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body {
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-body {
   --body-radius: 16px;
   --screen-radius: 3px;
   width: min(664px, calc(100vw - 68px));
@@ -866,16 +870,20 @@ a:hover {
   grid-template-rows: 9.80% 80.40% 9.80%;
 }
 
-.emu-device[data-device="x4"][data-orient="landscape"] .emu-body {
+.emu-device[data-device="x4"][data-orient="landscape"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-body {
   grid-template-columns: 4.70% 80.10% 15.20%;
 }
 
-.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body {
+.emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-body {
   grid-template-columns: 15.20% 80.10% 4.70%;
 }
 
 .emu-device[data-device="x4"][data-orient="portrait"] .emu-body,
-.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body {
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-body {
   --body-radius: 16px;
   --screen-radius: 3px;
   width: min(397px, calc(100vw - 156px));
@@ -883,11 +891,13 @@ a:hover {
   grid-template-columns: 9.80% 80.40% 9.80%;
 }
 
-.emu-device[data-device="x4"][data-orient="portrait"] .emu-body {
+.emu-device[data-device="x4"][data-orient="portrait"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-body {
   grid-template-rows: 4.70% 80.10% 15.20%;
 }
 
-.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body {
+.emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-body,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-body {
   grid-template-rows: 15.20% 80.10% 4.70%;
 }
 
@@ -1245,6 +1255,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power,
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-power,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn {
@@ -1259,6 +1272,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn .emu-edge-cap {
@@ -1276,6 +1292,12 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn:active .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power:active .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup:active .emu-edge-cap,
@@ -1289,6 +1311,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power,
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgdn,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-power,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup {
@@ -1303,6 +1328,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup .emu-edge-cap {
@@ -1320,6 +1348,12 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn:active .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="landscape-flipped"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn:active .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power:active .emu-edge-cap,
@@ -1333,6 +1367,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn,
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgdn,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-power,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup {
@@ -1347,6 +1384,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup .emu-edge-cap {
@@ -1364,6 +1404,12 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn:active .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait-flipped"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgdn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgup.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn:active .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power:active .emu-edge-cap,
@@ -1377,6 +1423,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power,
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-power,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn {
@@ -1391,6 +1440,9 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="landscape-flipped"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-power .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgup .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn .emu-edge-cap {
@@ -1408,6 +1460,12 @@ a:hover {
 .emu-device[data-device="x3"][data-orient="portrait-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn:active .emu-edge-cap,
 .emu-device[data-device="x4"][data-orient="portrait"] .emu-edge-btn.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-power:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-power.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgup:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgup.pressed .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgdn:active .emu-edge-cap,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgdn.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power:active .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power.pressed .emu-edge-cap,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup:active .emu-edge-cap,
@@ -1583,13 +1641,16 @@ a:hover {
   border-bottom: none;
 }
 
-/* X4 Pro: Power + PgUp on top edge, PgDn on opposite edge */
+/* X4 Classic (v2) & X4 Pro: Power + PgUp on top edge, PgDn on opposite edge */
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-power {
   left: 8.2%;
   right: auto;
   width: 8.2%;
 }
 
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="landscape"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="landscape"] .emu-edge-pgdn {
   left: 23.1%;
@@ -1597,12 +1658,15 @@ a:hover {
   width: 13.7%;
 }
 
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-power {
   top: 8.2%;
   bottom: auto;
   height: 8.2%;
 }
 
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="portrait"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="portrait"] .emu-edge-pgdn {
   top: 23.1%;
@@ -1610,12 +1674,15 @@ a:hover {
   height: 13.7%;
 }
 
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-power {
   right: 8.2%;
   left: auto;
   width: 8.2%;
 }
 
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="landscape-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="landscape-flipped"] .emu-edge-pgdn {
   right: 23.1%;
@@ -1623,12 +1690,15 @@ a:hover {
   width: 13.7%;
 }
 
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-power,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-power {
   bottom: 8.2%;
   top: auto;
   height: 8.2%;
 }
 
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgup,
+.emu-device[data-device="x4c"][data-orient="portrait-flipped"] .emu-edge-pgdn,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgup,
 .emu-device[data-device="x4pro"][data-orient="portrait-flipped"] .emu-edge-pgdn {
   bottom: 23.1%;

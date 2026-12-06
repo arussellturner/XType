@@ -9,7 +9,8 @@ import {
 
 const DEVICES = {
   x3: { id: "x3", label: "Xteink X3", chip: "ESP32-C3", hasCrosspointDual: true },
-  x4: { id: "x4", label: "Xteink X4", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4: { id: "x4", label: "Xteink X4 v1 (USB-C)", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4c: { id: "x4c", label: 'Xteink X4 v2 ("Classic")', chip: "ESP32-S3", hasCrosspointDual: true, beta: true },
   x4pro: { id: "x4pro", label: "Xteink X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
 };
 
@@ -143,7 +144,7 @@ function safetyAssessment() {
   if (!state.connectedDeviceId) {
     return {
       ok: false,
-      text: `Unsupported chip (${state.connectedChip || "unknown"}) — only X3 / X4 (ESP32-C3) and X4 Pro (ESP32-S3) are supported.`,
+      text: `Unsupported chip (${state.connectedChip || "unknown"}) — only X3 / X4 v1 (USB-C) (ESP32-C3) and X4 v2 ("Classic") / X4 Pro (ESP32-S3) are supported.`,
     };
   }
   if (state.connectedChip !== expected.chip) {
@@ -162,19 +163,25 @@ function safetyAssessment() {
   if (state.device === "x3" && layoutId === "launcher") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches Xteink X4 (Launcher-X4), but Xteink X3 is selected above.",
+      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected above.",
     };
   }
   if (state.device === "x4" && layoutId === "stock_x3") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 is selected above.",
+      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected above.",
     };
   }
   if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "launcher") {
     return {
       ok: true,
-      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 vs X4 tab above)`,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 vs X4 v1 (USB-C) tab above)`,
+    };
+  }
+  if (state.connectedChip === "ESP32-S3") {
+    return {
+      ok: true,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X4 v2 ("Classic") vs X4 Pro tab above)`,
     };
   }
   return { ok: true, text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize})` };
@@ -182,14 +189,19 @@ function safetyAssessment() {
 
 function updateUI() {
   const isX3 = state.device === "x3";
+  const isX4 = state.device === "x4";
+  const isX4c = state.device === "x4c";
   const isPro = state.device === "x4pro";
   $("tab-x3").classList.toggle("selected", isX3);
   $("tab-x3").setAttribute("aria-selected", String(isX3));
-  $("tab-x4").classList.toggle("selected", state.device === "x4");
-  $("tab-x4").setAttribute("aria-selected", String(state.device === "x4"));
+  $("tab-x4").classList.toggle("selected", isX4);
+  $("tab-x4").setAttribute("aria-selected", String(isX4));
+  $("tab-x4c").classList.toggle("selected", isX4c);
+  $("tab-x4c").setAttribute("aria-selected", String(isX4c));
   $("tab-x4pro").classList.toggle("selected", isPro);
   $("tab-x4pro").setAttribute("aria-selected", String(isPro));
   $("x3-notice").classList.toggle("hidden", !isX3);
+  $("x4c-notice").classList.toggle("hidden", !isX4c);
   $("x4pro-notice").classList.toggle("hidden", !isPro);
 
   $("mode-dual").classList.toggle("selected", state.mode === "dual");
@@ -420,8 +432,8 @@ async function connectDevice(useFilters) {
         state.connectedDeviceId = state.device;
       }
     } else if (chipName === "ESP32-S3") {
-      state.connectedDeviceId = "x4pro";
-      state.device = "x4pro";
+      state.device = state.device === "x4c" ? "x4c" : "x4pro";
+      state.connectedDeviceId = state.device;
     } else {
       state.connectedDeviceId = null;
     }
@@ -622,9 +634,16 @@ function initEvents() {
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x4";
     updateUI();
   });
+  $("tab-x4c").addEventListener("click", () => {
+    if (state.busy) return;
+    state.device = "x4c";
+    if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4c";
+    updateUI();
+  });
   $("tab-x4pro").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4pro";
+    if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4pro";
     updateUI();
   });
 

@@ -2219,14 +2219,15 @@ SettingsLayout drawSettingsScreen(Canvas& c, const SettingsState& state, bool re
   auto drawSizeSection = [&](int x, int y, int w) {
     drawLabel(x, y, "Font size", 1);
     const int py = y + labelH;
-    drawSegmentedPill(c, x, py, w, kPillH, 5, state.fontSize);
-    const char* names[5] = {"XS", "S", "M", "L", "XL"};
-    for (int i = 0; i < 5; ++i) {
-      const int sx0 = x + (i * w) / 5;
-      const int sx1 = x + ((i + 1) * w) / 5;
+    drawSegmentedPill(c, x, py, w, kPillH, 6, state.fontSize);
+    const char* names[6] = {"XS", "S", "M", "L", "XL", "XXL"};
+    for (int i = 0; i < 6; ++i) {
+      const int sx0 = x + (i * w) / 6;
+      const int sx1 = x + ((i + 1) * w) / 6;
       const int sw = sx1 - sx0;
       const bool sel = (i == state.fontSize);
-      const Font& sf = sel ? uiBoldFont() : f;
+      const Font& prefF = sel ? uiBoldFont() : f;
+      const Font& sf = (prefF.textWidth(names[i]) <= sw - 6) ? prefF : df;
       const int tw = sf.textWidth(names[i]);
       c.drawText(sf, sx0 + (sw - tw) / 2, py + (kPillH - sf.lineHeight) / 2 + sf.ascent, names[i], !sel);
       layout.targets.push_back({SettingsAction::FontSize, i, sx0, py, sw, kPillH});

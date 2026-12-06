@@ -1,8 +1,8 @@
 #!/bin/sh
 # Assembles web/firmware/ and web/firmware/manifest.json for the static Web
-# Serial flasher (Xteink X3, X4, and X4 Pro).
+# Serial flasher (Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic"), and X4 Pro).
 #
-# Updates X3, X4, and X4 Pro firmware and WASM emulator binaries by default
+# Updates X3, X4 v1, X4 v2 ("Classic"), and X4 Pro firmware and WASM emulator binaries by default
 # (pass --skip-x4pro to keep an existing web/firmware/x4pro snapshot).
 #
 # Usage: scripts/build_web.sh [--skip-x4pro] [--update-x4pro]
@@ -34,7 +34,7 @@ fi
 GEN="$HOME/.platformio/packages/framework-arduinoespressif32/tools/gen_esp32part.py"
 
 OUT="$ROOT/web/firmware"
-mkdir -p "$OUT/x3" "$OUT/x4" "$OUT/x4pro"
+mkdir -p "$OUT/x3" "$OUT/x4" "$OUT/x4c" "$OUT/x4pro"
 
 X3_BOOT="$ROOT/.pio/build/x3/bootloader.bin"
 X3_APP="$ROOT/dist/XType-x3.bin"
@@ -43,11 +43,16 @@ X4_BOOT="$ROOT/.pio/build/x4/bootloader.bin"
 X4_APP="$ROOT/dist/XType.bin"
 X4_CP="$ROOT/dist/CrossPoint-XType.bin"
 
+X4C_BOOT="$ROOT/.pio/build/x4c/bootloader.bin"
+X4C_APP="$ROOT/dist/XType-x4c.bin"
+X4C_CP="$ROOT/dist/CrossPoint-XType-x4c.bin"
+
 PRO_BOOT="$ROOT/.pio/build/x4pro/bootloader.bin"
 PRO_APP="$ROOT/dist/XType-x4pro.bin"
 PRO_CP="$ROOT/dist/CrossPoint-XType-x4pro.bin"
 
 for f in "$GEN" "$X3_BOOT" "$X3_APP" "$X4_BOOT" "$X4_APP" "$X4_CP" \
+         "$X4C_BOOT" "$X4C_APP" "$X4C_CP" \
          "$ROOT/partitions_standalone.csv" "$ROOT/partitions_dual.csv"; do
   [ -f "$f" ] || { echo "Missing required build artifact: $f" >&2; exit 1; }
 done
@@ -61,6 +66,10 @@ cp "$X3_APP"  "$OUT/x3/XType.bin"
 cp "$X4_BOOT" "$OUT/x4/bootloader.bin"
 cp "$X4_APP"  "$OUT/x4/XType.bin"
 cp "$X4_CP"   "$OUT/x4/CrossPoint-XType.bin"
+
+cp "$X4C_BOOT" "$OUT/x4c/bootloader.bin"
+cp "$X4C_APP"  "$OUT/x4c/XType-x4c.bin"
+cp "$X4C_CP"   "$OUT/x4c/CrossPoint-XType-x4c.bin"
 
 if [ "$UPDATE_X4PRO" -eq 1 ] || [ ! -f "$OUT/x4pro/bootloader.bin" ] || [ ! -f "$OUT/x4pro/XType-x4pro.bin" ] || [ ! -f "$OUT/x4pro/CrossPoint-XType-x4pro.bin" ]; then
   for f in "$PRO_BOOT" "$PRO_APP" "$PRO_CP"; do
@@ -114,6 +123,8 @@ for app, limit in (
     ("x3/XType.bin", 0x640000),
     ("x4/XType.bin", 0x640000),
     ("x4/CrossPoint-XType.bin", 0x640000),
+    ("x4c/XType-x4c.bin", 0x640000),
+    ("x4c/CrossPoint-XType-x4c.bin", 0x640000),
     ("x4pro/XType-x4pro.bin", 0x640000),
     ("x4pro/CrossPoint-XType-x4pro.bin", 0x640000),
 ):
@@ -137,7 +148,7 @@ manifest = {
             },
         },
         "x4": {
-            "name": "Xteink X4",
+            "name": "Xteink X4 v1 (USB-C)",
             "chip": "ESP32-C3",
             "flashSize": "16MB",
             "files": {
@@ -146,6 +157,19 @@ manifest = {
                 "partitions_dual": entry("partitions_dual.bin"),
                 "xtype": entry("x4/XType.bin"),
                 "crosspoint": entry("x4/CrossPoint-XType.bin"),
+            },
+        },
+        "x4c": {
+            "name": 'Xteink X4 v2 ("Classic")',
+            "chip": "ESP32-S3",
+            "flashSize": "16MB",
+            "beta": True,
+            "files": {
+                "bootloader": entry("x4c/bootloader.bin"),
+                "partitions_standalone": entry("partitions_standalone.bin"),
+                "partitions_dual": entry("partitions_dual.bin"),
+                "xtype": entry("x4c/XType-x4c.bin"),
+                "crosspoint": entry("x4c/CrossPoint-XType-x4c.bin"),
             },
         },
         "x4pro": {

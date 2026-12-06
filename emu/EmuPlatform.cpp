@@ -373,13 +373,13 @@ void seedDefaults() {
     appendRich(s, "Quick tips\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Press OK or Ctrl/Cmd+, (X3 / X4) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
+    appendRich(s, "Press OK or Ctrl/Cmd+, (X3 / X4 v1 / X4 v2 (\"Classic\")) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
     appendRich(s, "Format with Cmd/Ctrl + B/I/U & Shift+1/2/3/7/8, or type Markdown live (# , **bold**, *italic*, > , `code`, - , 1. , ---).\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Arrow keys move through menus cleanly; use Up from Row 1 on X3 / X4 inner menus to focus Back.\n");
+    appendRich(s, "Arrow keys move through menus cleanly; use Up from Row 1 on X3 / X4 v1 / X4 v2 (\"Classic\") inner menus to focus Back.\n");
 
     StoredNote n;
     n.name = "Welcome to XType";
@@ -471,7 +471,8 @@ void ensureLoaded() {
     const std::string v = line.substr(eq + 1);
 
     if (k == "fontSize") {
-      g_store.settings.fontSize = std::atoi(v.c_str());
+      const int fs = std::atoi(v.c_str());
+      if (fs >= 0 && fs < xcore::kNumBodySizes) g_store.settings.fontSize = fs;
     } else if (k == "fontFamily") {
       g_store.settings.fontFamily = std::atoi(v.c_str());
     } else if (k == "orientation") {
@@ -1138,6 +1139,32 @@ std::string formatWhen(uint32_t when, bool compact) {
   } else {
     snprintf(buf, sizeof(buf), "%s %d, %d:%02d %s", kMonths[tm.tm_mon], tm.tm_mday, hour12, tm.tm_min, ampm);
   }
+  return buf;
+}
+
+std::string formatDate(uint32_t when) {
+  if (when == 0) return {};
+  ensureLoaded();
+  const time_t t = static_cast<time_t>(when);
+  struct tm tm {};
+  localtime_r(&t, &tm);
+  static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%s %02d, %04d", kMonths[tm.tm_mon], tm.tm_mday, tm.tm_year + 1900);
+  return buf;
+}
+
+std::string formatTime12(uint32_t when) {
+  if (when == 0) return {};
+  ensureLoaded();
+  const time_t t = static_cast<time_t>(when);
+  struct tm tm {};
+  localtime_r(&t, &tm);
+  const int hour12 = tm.tm_hour % 12 == 0 ? 12 : tm.tm_hour % 12;
+  const char* ampm = tm.tm_hour < 12 ? "AM" : "PM";
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%02d:%02d %s", hour12, tm.tm_min, ampm);
   return buf;
 }
 

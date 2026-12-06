@@ -368,14 +368,14 @@ enum class SettingsAction : uint8_t {
   None,
   Back,
   FontFamily,    // value: 0 = Serif, 1 = Sans
-  FontSize,      // value: 0..4 (XS..XL)
+  FontSize,      // value: 0..5 (XS..XXL)
   Orientation,   // value: 0..3 (Portrait, Landscape, PortraitFlipped, LandscapeFlipped)
   Timezone,
 };
 
 struct SettingsState {
   int fontFamily = 0;         // 0 = Serif, 1 = Sans
-  int fontSize = 2;           // 0..4
+  int fontSize = 2;           // 0..5
   int orientation = 1;        // 0..3 (default: Landscape)
   std::string timezoneShort;  // e.g. "Pacific"
   int focusedRow = 0;         // 0..4 (Font, Size, Orient, TZ, Back)

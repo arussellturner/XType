@@ -38,7 +38,8 @@ constexpr uint32_t kWifiSwitchTimeoutMs = 10000;
 constexpr uint32_t kPairTimeoutMs = 45000;
 constexpr uint32_t kSwitchTimeoutMs = 15000;
 
-const char* const kSizeNames[] = {"XS", "S", "M", "L", "XL"};
+const char* const kSizeNames[] = {"XS", "S", "M", "L", "XL", "XXL"};
+static_assert(sizeof(kSizeNames) / sizeof(kSizeNames[0]) == xcore::kNumBodySizes, "kSizeNames size mismatch");
 
 bool swapFrontUpDown() {
   const auto o = hw::canvas().orientation();
@@ -63,6 +64,11 @@ bool isSelect(const KeyEvent& e) {
 }
 bool isBack(const KeyEvent& e) {
   return e.key == Key::Escape || e.key == Key::BtnBack || e.key == Key::BtnBackLong;
+}
+bool isCmdChar(const KeyEvent& e, char lower) {
+  if (e.key != Key::Char || !(e.ctrl || e.alt)) return false;
+  const char c = (e.ch >= 'A' && e.ch <= 'Z') ? static_cast<char>(e.ch - 'A' + 'a') : e.ch;
+  return c == lower;
 }
 
 void logHeap(const char* tag) {
@@ -122,9 +128,13 @@ void App::begin() {
   // the X4 Pro). `!hw::hasTouch()` instead gives the X4 Pro its rounded "Bubble
   // UI" back; the X4 is the list UI either way.
   ui::setPlainUi(true);
-  // Undo history: generous where there is memory for it (the X4 Pro's PSRAM),
-  // modest on the X4, whose whole heap is a few tens of kilobytes.
+  // Undo history: generous where there is memory for it (PSRAM on X4 Pro and
+  // X4 v2 ("Classic")), modest on X3 and X4 v1 (USB-C).
+#if defined(BOARD_HAS_PSRAM)
+  editor_.setUndoLimit(256 * 1024);
+#else
   editor_.setUndoLimit(hw::hasTouch() ? 256 * 1024 : 12 * 1024);
+#endif
   lastInputMs_ = millis();
   logHeap("after hw::begin");
 
@@ -146,6 +156,11 @@ void App::begin() {
   hw::setFastFrames(hw::defaultFastFrames());
   xcore::setFontFamily(settings_.fontFamily);
   hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
+  editor_.setClockProvider([](bool wantTime, void*) -> std::string {
+    const uint32_t now = storage::now();
+    if (now == 0) return {};
+    return wantTime ? storage::formatTime12(now) : storage::formatDate(now);
+  });
 
   if (storage::hasMarkdownNotes()) {
     // Notes written by earlier versions: made into Rich Text once.
@@ -192,6 +207,10 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     if (keyboard::pop(ev)) {
       hw::setPowerSaving(false);
       lastInputMs_ = millis();
+      if (isCmdChar(ev, 'r')) {
+        if (!ev.repeat) hw::show(hw::Refresh::Clean);
+        continue;
+      }
       return true;
     }
     hw::TouchEvent tev;
@@ -230,10 +249,10 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
         backlightOverlay();
         continue;
       }
-      if (ev.key == Key::BtnPower) {
-        // Short press, on any screen: redraw what is showing with a clean-up
-        // refresh. The canvas still holds the current screen.
-        hw::show(hw::Refresh::Clean);
+      if (ev.key == Key::BtnPower || isCmdChar(ev, 'r')) {
+        // Short press or Cmd/Ctrl+R, on any screen: redraw what is showing with a
+        // clean-up refresh. The canvas still holds the current screen.
+        if (!ev.repeat) hw::show(hw::Refresh::Clean);
         continue;
       }
       if (ev.key == Key::BtnPowerLong) {
@@ -705,6 +724,13 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
       } else if ((isBack(ev) || ev.key == Key::Left) && !ev.repeat) {
         if (longBackOut) *longBackOut = (ev.key == Key::BtnBackLong);
         return -1;
+      } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+        rotateOrientation();
+        for (auto& item : menu.items) {
+          if (item.label == "Orientation") item.value = xcore::orientationName(settings_.orientation);
+        }
+        mode = hw::Refresh::Page;
+        dirty = true;
       }
     }
     if (onIdle && millis() - lastIdle >= 1000) {
@@ -803,6 +829,10 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
         return true;
       } else if (isBack(ev) && !ev.repeat) {
         return false;
+      } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+        rotateOrientation();
+        mode = hw::Refresh::Page;
+        dirty = true;
       }
     }
   }
@@ -843,6 +873,13 @@ void App::applyLayout(bool viewOnly) {
     return;
   }
   editor_.setLiveLayout(settings_.fontSize, area.width, area.height);
+}
+
+void App::rotateOrientation() {
+  settings_.orientation =
+      static_cast<xcore::Orientation>((static_cast<int>(settings_.orientation) + 1) % xcore::kOrientationCount);
+  hw::canvas().setOrientation(settings_.orientation);
+  storage::saveSettings(settings_);
 }
 
 bool App::openNote(const std::string& name, uint32_t cursor) {
@@ -1374,6 +1411,10 @@ void App::editNote() {
               saveNow();
             } else if (cmd == 'l') {
               forceClean = true;  // redraw cleanly, clearing ghosting
+            } else if (cmd == 'o' && !ev.repeat) {
+              rotateOrientation();
+              applyLayout();
+              forcePage = true;
             } else if (cmd == 'f' && !ev.repeat) {
               barHidden_ = !barHidden_;
               applyLayout(true);
@@ -1942,6 +1983,10 @@ void App::mainMenu() {
           chosen = state.selected;
         } else if (isBack(ev) && !ev.repeat && (!noteName_.empty() || !recent.empty())) {
           leaveHome = true;
+        } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+          rotateOrientation();
+          mode = hw::Refresh::Page;
+          dirty = true;
         }
       }
       if (chosen < 0 && !leaveHome && millis() - lastIdle >= 1000) {
@@ -2273,6 +2318,11 @@ void App::fontSettingsMenu() {
           } else {
             leave = true;
           }
+        } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+          rotateOrientation();
+          state.orientation = static_cast<int>(settings_.orientation);
+          mode = hw::Refresh::Page;
+          dirty = true;
         }
       }
     }
@@ -2453,6 +2503,10 @@ bool App::noteSettings() {
           chosen = layout.targets[static_cast<size_t>(selected)].action;
         } else if (isBack(ev) && !ev.repeat) {
           return ev.key == Key::BtnBackLong;
+        } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+          rotateOrientation();
+          mode = hw::Refresh::Page;
+          dirty = true;
         }
       }
     }
