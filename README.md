@@ -563,6 +563,8 @@ PlatformIO's packages in `~/.platformio`.
 
 ## Credits and licences
 
+XType is licensed under the [MIT License](LICENSE).
+
 - [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) for the X3 / X4 v1 (USB-C) / X4 v2 ("Classic") / X4 Pro
   display, input, storage and Bluetooth host drivers, and
   [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
