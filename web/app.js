@@ -60,20 +60,70 @@ function formatDlSize(bytes) {
   return formatMB(bytes);
 }
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatDate(dateStr) {
+  if (!dateStr) return "";
+  const parts = String(dateStr).split("-");
+  if (parts.length !== 3) return String(dateStr);
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (!year || month < 1 || month > 12 || !day) return String(dateStr);
+  return `${MONTH_NAMES[month - 1]} ${day}, ${year}`;
+}
+
+function updateDeviceVersions() {
+  for (const devId of Object.keys(DEVICES)) {
+    const dev = state.manifest?.devices?.[devId];
+    const ver = dev?.version;
+    const dateStr = dev?.updatedDate ? formatDate(dev.updatedDate) : "";
+    const text = ver
+      ? `XType ${ver}${dateStr ? ` · Updated ${dateStr}` : ""}`
+      : "Version unavailable until manifest loads";
+    for (const prefix of ["tab-ver-", "emu-ver-"]) {
+      const el = $(`${prefix}${devId}`);
+      if (el) el.textContent = text;
+    }
+  }
+}
+
 function updateDirectDownloads() {
   for (const card of document.querySelectorAll("[data-dl-device][data-dl-key]")) {
     const devId = card.dataset.dlDevice;
     const key = card.dataset.dlKey;
     const meta = card.querySelector(".dl-meta");
+    const badges = card.querySelector(".dl-badges");
     if (!meta) continue;
     const info = state.manifest?.devices?.[devId]?.files?.[key];
+    if (badges) {
+      let verBadge = badges.querySelector(".badge-ver");
+      if (info?.version) {
+        if (!verBadge) {
+          verBadge = document.createElement("span");
+          verBadge.className = "badge badge-ver";
+          badges.prepend(verBadge);
+        }
+        verBadge.textContent = info.version;
+      } else if (verBadge) {
+        verBadge.remove();
+      }
+    }
     if (!info) {
-      meta.textContent = "Size & SHA-256 unavailable until manifest loads";
+      meta.textContent = "Version, size & SHA-256 unavailable until manifest loads";
       meta.removeAttribute("title");
       continue;
     }
-    meta.textContent = `${formatDlSize(info.size)} (${info.size.toLocaleString()} bytes) · sha256: ${info.sha256.slice(0, 12)}…`;
-    meta.title = `SHA-256: ${info.sha256}`;
+    const verPart = info.version ? `${info.version} · ` : "";
+    const datePart = info.updatedDate ? `Updated ${formatDate(info.updatedDate)} · ` : "";
+    meta.textContent = `${verPart}${datePart}${formatDlSize(info.size)} (${info.size.toLocaleString()} bytes) · sha256: ${info.sha256.slice(0, 12)}…`;
+    meta.title = [
+      info.version ? `Version: ${info.version}` : "",
+      info.updatedAt ? `Updated: ${info.updatedAt}` : "",
+      `SHA-256: ${info.sha256}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 }
 
@@ -122,11 +172,30 @@ function setProgress(active, label = "", pct = 0, detail = "") {
 function updateSizes() {
   const devManifest = state.manifest?.devices?.[state.device];
   if (!devManifest?.files) {
+    $("dual-versions").textContent = "Versions unavailable until manifest loads";
+    $("standalone-versions").textContent = "Version unavailable until manifest loads";
     $("dual-size").textContent = "Sizes unavailable until manifest loads";
     $("standalone-size").textContent = "Sizes unavailable until manifest loads";
     return;
   }
   const f = devManifest.files;
+  const xtypeVer = f.xtype.version || devManifest.version || "";
+  const xtypeDate = f.xtype.updatedDate ? formatDate(f.xtype.updatedDate) : "";
+  const cpVer = f.crosspoint.version || devManifest.crosspointVersion || "";
+  const cpDate = f.crosspoint.updatedDate ? formatDate(f.crosspoint.updatedDate) : "";
+
+  $("standalone-versions").textContent = state.localXtype
+    ? `Local XType: ${state.localXtype.name}`
+    : `XType ${xtypeVer}${xtypeDate ? ` · Updated ${xtypeDate}` : ""}`;
+
+  const xtypeDualLabel = state.localXtype
+    ? `Local XType (${state.localXtype.name})`
+    : `XType ${xtypeVer}${xtypeDate ? ` (${xtypeDate})` : ""}`;
+  const cpDualLabel = state.localCrosspoint
+    ? `Local CrossPoint (${state.localCrosspoint.name})`
+    : `CrossPoint ${cpVer}${cpDate ? ` (${cpDate})` : ""}`;
+  $("dual-versions").textContent = `${xtypeDualLabel} · ${cpDualLabel}`;
+
   const xtypeSize = state.localXtype ? state.localXtype.bytes.length : f.xtype.size;
   const standaloneTotal = f.bootloader.size + f.partitions_standalone.size + xtypeSize;
   $("standalone-size").textContent = `${DEVICES[state.device].label} download: ${formatMB(standaloneTotal)}`;
@@ -211,6 +280,7 @@ function updateUI() {
     el.disabled = state.busy;
   }
 
+  updateDeviceVersions();
   updateSizes();
   updateDirectDownloads();
 
@@ -605,7 +675,15 @@ async function loadManifest() {
     const res = await fetch("./firmware/manifest.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.manifest = await res.json();
-    $("build-badge").textContent = `Build ${state.manifest.commit || state.manifest.version || "ready"}`;
+    const verLabel = state.manifest.version || (state.manifest.commit ? `Build ${state.manifest.commit}` : "Ready");
+    const dateLabel = state.manifest.updatedDate ? ` · Updated ${formatDate(state.manifest.updatedDate)}` : "";
+    $("build-badge").textContent = `${verLabel}${dateLabel}`;
+    $("build-badge").title = [
+      state.manifest.commit ? `Commit ${state.manifest.commit}` : "",
+      state.manifest.builtAt ? `Built ${state.manifest.builtAt}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     setBanner("manifest-error", "");
   } catch (err) {
     $("build-badge").textContent = "Manifest unavailable";

@@ -56,6 +56,7 @@
               <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-C3 · 16 MB · 792×528 · Buttons + BLE</div>
+            <div class="tab-version" id="tab-ver-x3">Loading version…</div>
           </button>
           <button type="button" class="device-tab selected" id="tab-x4" data-device="x4" role="tab" aria-selected="true">
             <div class="tab-title-row">
@@ -63,6 +64,7 @@
               <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-C3 · 16 MB Flash · Buttons + BLE Keyboard</div>
+            <div class="tab-version" id="tab-ver-x4">Loading version…</div>
           </button>
           <button type="button" class="device-tab" id="tab-x4c" data-device="x4c" role="tab" aria-selected="false">
             <div class="tab-title-row">
@@ -70,6 +72,7 @@
               <span class="badge badge-warn">Beta. Not device tested.</span>
             </div>
             <div class="tab-sub">ESP32-S3 · 16 MB Flash · Buttons + BLE · No Touch</div>
+            <div class="tab-version" id="tab-ver-x4c">Loading version…</div>
           </button>
           <button type="button" class="device-tab" id="tab-x4pro" data-device="x4pro" role="tab" aria-selected="false">
             <div class="tab-title-row">
@@ -77,6 +80,7 @@
               <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-S3 · 16 MB Flash · Touch + BLE Keyboard</div>
+            <div class="tab-version" id="tab-ver-x4pro">Loading version…</div>
           </button>
         </div>
 
@@ -129,6 +133,7 @@
               <li>CrossPoint in-app OTA/SD updates are disabled so they cannot overwrite XType.</li>
               <li><strong>Switch to XType</strong> works in all CrossPoint UI themes (list home menus, Cover Grid's <code>XT</code> tab, and Settings).</li>
             </ul>
+            <div class="mode-versions" id="dual-versions">Loading versions…</div>
             <div class="mode-size" id="dual-size">Loading sizes…</div>
           </button>
 
@@ -146,6 +151,7 @@
               <li>Replaces Launcher-X4 or CrossPoint Reader if installed.</li>
               <li>You can switch to Dual Boot later by re-flashing here.</li>
             </ul>
+            <div class="mode-versions" id="standalone-versions">Loading version…</div>
             <div class="mode-size" id="standalone-size">Loading sizes…</div>
           </button>
         </div>
@@ -612,6 +618,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
               <span class="badge badge-ok">Buttons + BLE</span>
             </div>
             <div class="tab-sub">792×528 e-paper · Plain list UI · Physical front &amp; side keys</div>
+            <div class="tab-version" id="emu-ver-x3">Loading version…</div>
           </button>
           <button type="button" class="emu-device-tab selected" id="emu-tab-x4" data-emu-device="x4" role="tab" aria-selected="true">
             <div class="tab-title-row">
@@ -619,6 +626,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
               <span class="badge badge-ok">Buttons + BLE</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Plain list UI · Physical front &amp; side keys</div>
+            <div class="tab-version" id="emu-ver-x4">Loading version…</div>
           </button>
           <button type="button" class="emu-device-tab" id="emu-tab-x4c" data-emu-device="x4c" role="tab" aria-selected="false">
             <div class="tab-title-row">
@@ -626,6 +634,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
               <span class="badge badge-warn">Beta. Not device tested.</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Plain list UI · Physical front &amp; side keys</div>
+            <div class="tab-version" id="emu-ver-x4c">Loading version…</div>
           </button>
           <button type="button" class="emu-device-tab" id="emu-tab-x4pro" data-emu-device="x4pro" role="tab" aria-selected="false">
             <div class="tab-title-row">
@@ -633,6 +642,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
               <span class="badge badge-ok">Touch + Frontlight</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Capacitive touch · On-screen keyboard · Backlight</div>
+            <div class="tab-version" id="emu-ver-x4pro">Loading version…</div>
           </button>
         </div>
 

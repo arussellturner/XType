@@ -60,28 +60,28 @@ done
 "$PY" "$GEN" --flash-size 16MB "$ROOT/partitions_standalone.csv" "$OUT/partitions_standalone.bin" >/dev/null
 "$PY" "$GEN" --flash-size 16MB "$ROOT/partitions_dual.csv" "$OUT/partitions_dual.bin" >/dev/null
 
-cp "$X3_BOOT" "$OUT/x3/bootloader.bin"
-cp "$X3_APP"  "$OUT/x3/XType.bin"
+cp -p "$X3_BOOT" "$OUT/x3/bootloader.bin"
+cp -p "$X3_APP"  "$OUT/x3/XType.bin"
 
-cp "$X4_BOOT" "$OUT/x4/bootloader.bin"
-cp "$X4_APP"  "$OUT/x4/XType.bin"
-cp "$X4_CP"   "$OUT/x4/CrossPoint-XType.bin"
+cp -p "$X4_BOOT" "$OUT/x4/bootloader.bin"
+cp -p "$X4_APP"  "$OUT/x4/XType.bin"
+cp -p "$X4_CP"   "$OUT/x4/CrossPoint-XType.bin"
 
-cp "$X4C_BOOT" "$OUT/x4c/bootloader.bin"
-cp "$X4C_APP"  "$OUT/x4c/XType-x4c.bin"
-cp "$X4C_CP"   "$OUT/x4c/CrossPoint-XType-x4c.bin"
+cp -p "$X4C_BOOT" "$OUT/x4c/bootloader.bin"
+cp -p "$X4C_APP"  "$OUT/x4c/XType-x4c.bin"
+cp -p "$X4C_CP"   "$OUT/x4c/CrossPoint-XType-x4c.bin"
 
 if [ "$UPDATE_X4PRO" -eq 1 ] || [ ! -f "$OUT/x4pro/bootloader.bin" ] || [ ! -f "$OUT/x4pro/XType-x4pro.bin" ] || [ ! -f "$OUT/x4pro/CrossPoint-XType-x4pro.bin" ]; then
   for f in "$PRO_BOOT" "$PRO_APP" "$PRO_CP"; do
     [ -f "$f" ] || { echo "Missing required X4 Pro build artifact: $f" >&2; exit 1; }
   done
-  cp "$PRO_BOOT" "$OUT/x4pro/bootloader.bin"
-  cp "$PRO_APP"  "$OUT/x4pro/XType-x4pro.bin"
-  cp "$PRO_CP"   "$OUT/x4pro/CrossPoint-XType-x4pro.bin"
+  cp -p "$PRO_BOOT" "$OUT/x4pro/bootloader.bin"
+  cp -p "$PRO_APP"  "$OUT/x4pro/XType-x4pro.bin"
+  cp -p "$PRO_CP"   "$OUT/x4pro/CrossPoint-XType-x4pro.bin"
 fi
 
 if [ -f "$ROOT/docs/XType-Guide.pdf" ]; then
-  cp "$ROOT/docs/XType-Guide.pdf" "$OUT/XType-Guide.pdf"
+  cp -p "$ROOT/docs/XType-Guide.pdf" "$OUT/XType-Guide.pdf"
 fi
 
 if command -v em++ >/dev/null 2>&1 || [ -x /opt/homebrew/bin/em++ ]; then
@@ -95,20 +95,55 @@ elif [ ! -f "$ROOT/web/emu/xtype_emu.wasm" ] || [ ! -f "$ROOT/web/emu/xtype_emu_
 fi
 
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
+CP_RAW="$(git -C "$ROOT/.cache/crosspoint-reader" describe --tags --abbrev=0 2>/dev/null || echo "2.1.0rc")"
+CP_VERSION="v${CP_RAW#v}"
+PART_STANDALONE_ISO="$(git -C "$ROOT" log -1 --format=%cI -- partitions_standalone.csv 2>/dev/null || true)"
+PART_DUAL_ISO="$(git -C "$ROOT" log -1 --format=%cI -- partitions_dual.csv 2>/dev/null || true)"
 
-"$PY" - "$OUT" "$COMMIT" <<'PYEOF'
+"$PY" - "$OUT" "$COMMIT" "$CP_VERSION" "$PART_STANDALONE_ISO" "$PART_DUAL_ISO" <<'PYEOF'
 import hashlib, json, os, struct, sys
-from datetime import datetime, timezone
+from datetime import datetime
 
-out_dir, commit = sys.argv[1], sys.argv[2]
+out_dir, commit, cp_version, part_standalone_iso, part_dual_iso = sys.argv[1:6]
+manifest_path = os.path.join(out_dir, "manifest.json")
 
-def entry(rel_path):
+prev_by_path = {}
+if os.path.exists(manifest_path):
+    try:
+        prev = json.load(open(manifest_path))
+        for dev in prev.get("devices", {}).values():
+            for info in dev.get("files", {}).values():
+                if isinstance(info, dict) and info.get("path"):
+                    prev_by_path[info["path"]] = info
+    except Exception:
+        pass
+
+def entry(rel_path, version=None, fallback_iso=None, beta=False):
     full = os.path.join(out_dir, rel_path)
     data = open(full, "rb").read()
+    sha = hashlib.sha256(data).hexdigest()
+    manifest_rel = f"firmware/{rel_path}"
+    prev_info = prev_by_path.get(manifest_rel)
+    if prev_info and prev_info.get("sha256") == sha and prev_info.get("updatedDate") and prev_info.get("updatedAt"):
+        updated_at = prev_info["updatedAt"]
+        updated_date = prev_info["updatedDate"]
+    elif fallback_iso:
+        dt = datetime.fromisoformat(fallback_iso).astimezone()
+        updated_at = dt.isoformat(timespec="seconds")
+        updated_date = dt.strftime("%Y-%m-%d")
+    else:
+        dt = datetime.fromtimestamp(os.path.getmtime(full)).astimezone()
+        updated_at = dt.isoformat(timespec="seconds")
+        updated_date = dt.strftime("%Y-%m-%d")
+    if version is None:
+        version = f"v{updated_date.replace('-', '.')}{'-beta' if beta else ''}"
     return {
-        "path": f"firmware/{rel_path}",
+        "path": manifest_rel,
         "size": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(),
+        "sha256": sha,
+        "version": version,
+        "updatedDate": updated_date,
+        "updatedAt": updated_at,
     }
 
 def check_app(rel_path, max_bytes=0x640000):
@@ -130,67 +165,93 @@ for app, limit in (
 ):
     check_app(app, limit)
 
+x3_files = {
+    "bootloader": entry("x3/bootloader.bin", version="IDF 5.5.5"),
+    "partitions_standalone": entry("partitions_standalone.bin", version="Layout v1", fallback_iso=part_standalone_iso),
+    "partitions_dual": entry("partitions_dual.bin", version="Layout v1", fallback_iso=part_dual_iso),
+    "xtype": entry("x3/XType.bin"),
+    "crosspoint": entry("x4/CrossPoint-XType.bin", version=cp_version),
+}
+x4_files = {
+    "bootloader": entry("x4/bootloader.bin", version="IDF 5.5.5"),
+    "partitions_standalone": entry("partitions_standalone.bin", version="Layout v1", fallback_iso=part_standalone_iso),
+    "partitions_dual": entry("partitions_dual.bin", version="Layout v1", fallback_iso=part_dual_iso),
+    "xtype": entry("x4/XType.bin"),
+    "crosspoint": entry("x4/CrossPoint-XType.bin", version=cp_version),
+}
+x4c_files = {
+    "bootloader": entry("x4c/bootloader.bin", version="IDF 5.5.5"),
+    "partitions_standalone": entry("partitions_standalone.bin", version="Layout v1", fallback_iso=part_standalone_iso),
+    "partitions_dual": entry("partitions_dual.bin", version="Layout v1", fallback_iso=part_dual_iso),
+    "xtype": entry("x4c/XType-x4c.bin", beta=True),
+    "crosspoint": entry("x4c/CrossPoint-XType-x4c.bin", version=cp_version),
+}
+x4pro_files = {
+    "bootloader": entry("x4pro/bootloader.bin", version="IDF 5.5.5"),
+    "partitions_standalone": entry("partitions_standalone.bin", version="Layout v1", fallback_iso=part_standalone_iso),
+    "partitions_dual": entry("partitions_dual.bin", version="Layout v1", fallback_iso=part_dual_iso),
+    "xtype": entry("x4pro/XType-x4pro.bin"),
+    "crosspoint": entry("x4pro/CrossPoint-XType-x4pro.bin", version=cp_version),
+}
+
+latest_xtype_date = max(
+    f["xtype"]["updatedDate"] for f in (x3_files, x4_files, x4c_files, x4pro_files)
+)
+
 manifest = {
-    "version": commit,
+    "version": f"v{latest_xtype_date.replace('-', '.')}",
+    "updatedDate": latest_xtype_date,
+    "crosspointVersion": cp_version,
     "commit": commit,
-    "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "builtAt": datetime.now().astimezone().isoformat(timespec="seconds"),
     "devices": {
         "x3": {
             "name": "Xteink X3",
             "chip": "ESP32-C3",
             "flashSize": "16MB",
-            "files": {
-                "bootloader": entry("x3/bootloader.bin"),
-                "partitions_standalone": entry("partitions_standalone.bin"),
-                "partitions_dual": entry("partitions_dual.bin"),
-                "xtype": entry("x3/XType.bin"),
-                "crosspoint": entry("x4/CrossPoint-XType.bin"),
-            },
+            "version": x3_files["xtype"]["version"],
+            "updatedDate": x3_files["xtype"]["updatedDate"],
+            "crosspointVersion": x3_files["crosspoint"]["version"],
+            "crosspointUpdatedDate": x3_files["crosspoint"]["updatedDate"],
+            "files": x3_files,
         },
         "x4": {
             "name": "Xteink X4 v1 (USB-C)",
             "chip": "ESP32-C3",
             "flashSize": "16MB",
-            "files": {
-                "bootloader": entry("x4/bootloader.bin"),
-                "partitions_standalone": entry("partitions_standalone.bin"),
-                "partitions_dual": entry("partitions_dual.bin"),
-                "xtype": entry("x4/XType.bin"),
-                "crosspoint": entry("x4/CrossPoint-XType.bin"),
-            },
+            "version": x4_files["xtype"]["version"],
+            "updatedDate": x4_files["xtype"]["updatedDate"],
+            "crosspointVersion": x4_files["crosspoint"]["version"],
+            "crosspointUpdatedDate": x4_files["crosspoint"]["updatedDate"],
+            "files": x4_files,
         },
         "x4c": {
             "name": 'Xteink X4 v2 ("Classic")',
             "chip": "ESP32-S3",
             "flashSize": "16MB",
             "beta": True,
-            "files": {
-                "bootloader": entry("x4c/bootloader.bin"),
-                "partitions_standalone": entry("partitions_standalone.bin"),
-                "partitions_dual": entry("partitions_dual.bin"),
-                "xtype": entry("x4c/XType-x4c.bin"),
-                "crosspoint": entry("x4c/CrossPoint-XType-x4c.bin"),
-            },
+            "version": x4c_files["xtype"]["version"],
+            "updatedDate": x4c_files["xtype"]["updatedDate"],
+            "crosspointVersion": x4c_files["crosspoint"]["version"],
+            "crosspointUpdatedDate": x4c_files["crosspoint"]["updatedDate"],
+            "files": x4c_files,
         },
         "x4pro": {
             "name": "Xteink X4 Pro",
             "chip": "ESP32-S3",
             "flashSize": "16MB",
-            "files": {
-                "bootloader": entry("x4pro/bootloader.bin"),
-                "partitions_standalone": entry("partitions_standalone.bin"),
-                "partitions_dual": entry("partitions_dual.bin"),
-                "xtype": entry("x4pro/XType-x4pro.bin"),
-                "crosspoint": entry("x4pro/CrossPoint-XType-x4pro.bin"),
-            },
+            "version": x4pro_files["xtype"]["version"],
+            "updatedDate": x4pro_files["xtype"]["updatedDate"],
+            "crosspointVersion": x4pro_files["crosspoint"]["version"],
+            "crosspointUpdatedDate": x4pro_files["crosspoint"]["updatedDate"],
+            "files": x4pro_files,
         },
     },
 }
 
-manifest_path = os.path.join(out_dir, "manifest.json")
 with open(manifest_path, "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 
-print(f"Built {manifest_path} (commit {commit})")
+print(f"Built {manifest_path} ({manifest['version']}, commit {commit})")
 PYEOF
