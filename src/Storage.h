@@ -100,6 +100,8 @@ struct SyncRecord {
 bool recordSynced(const std::vector<SyncRecord>& records);
 // Renames the note's file and its index entry. False if the file could not be renamed.
 bool renameNote(const std::string& from, const std::string& to);
+// Deletes the note's file and removes its index entry. False if deleting the file failed.
+bool deleteNote(const std::string& name);
 
 // --- config.json ---------------------------------------------------------------------
 // Sets the Google client values, keeping any other keys in the file.

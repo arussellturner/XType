@@ -336,8 +336,9 @@ long-pressing exits straight to the Home menu). The screen shows the note's
 name and a table of **Last saved** and **Last synced** (each with its word
 count and time), then **Save / Sync** (starts a Google Drive sync directly from
 the open note, with up to 3 handshake retries), **Rename** (the next sync
-renames the Drive file instead of uploading a copy), **Backlight** on the X4
-Pro, and **Go home**.
+renames the Drive file instead of uploading a copy), **Delete note** (removes
+the note from the device while keeping any copy already synced to Google
+Drive), **Backlight** on the X4 Pro, and **Go home**.
 
 The X3 and X4 v1 (USB-C) have no battery-backed clock (X4 Pro and X4 v2
 ("Classic") include a BM8563 RTC). XType sets its clock from the network at

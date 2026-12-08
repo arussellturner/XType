@@ -3588,6 +3588,59 @@ static void testSyncCardMenu() {
   ui::setPlainUi(false);
 }
 
+static void testMenuBodyConfirm() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+
+  const bool wasPlain = ui::plainUi();
+  const int prevFamily = xcore::fontFamily();
+  ui::setPlainUi(true);
+
+  const Orientation orientations[] = {
+      Orientation::Portrait,
+      Orientation::Landscape,
+      Orientation::PortraitFlipped,
+      Orientation::LandscapeFlipped,
+  };
+
+  for (int fam = 0; fam < xcore::fontFamilyCount(); ++fam) {
+    xcore::setFontFamily(fam);
+    for (Orientation ori : orientations) {
+      c.setOrientation(ori);
+      for (int mode = 0; mode < 2; ++mode) {
+        const bool reserveBar = (mode == 0);
+        const bool showBack = (mode == 1);
+        ui::Menu confirm;
+        confirm.title = "Are you sure?";
+        confirm.body =
+            "Delete \"A very long note name up to forty chars\"?\n\n"
+            "If you've already synced / saved the note to Google Drive, deleting it here only deletes it from "
+            "the device, not in Google Drive.";
+        confirm.add("Cancel");
+        confirm.add("Yes, delete it");
+
+        c.clear();
+        const ui::MenuLayout ml = confirm.draw(c, reserveBar, showBack);
+        CHECK(ml.pages == 1);
+        CHECK(ml.rows.size() == 2u);
+        if (ml.rows.size() == 2u) {
+          CHECK(ml.rows[0].y >= ml.titleY + ml.titleH);
+          CHECK(ml.rows[0].y + ml.rows[0].h <= ml.rows[1].y);
+          CHECK(ml.rows[1].y + ml.rows[1].h <= ml.area.y + ml.area.height);
+          CHECK(ml.hitTestRow(ml.area.x + ml.area.width / 2, ml.rows[0].y + ml.rows[0].h / 2) == 0);
+          CHECK(ml.hitTestRow(ml.area.x + ml.area.width / 2, ml.rows[1].y + ml.rows[1].h / 2) == 1);
+        }
+
+        confirm.clear();
+        CHECK(confirm.body.empty());
+      }
+    }
+  }
+
+  xcore::setFontFamily(prevFamily);
+  ui::setPlainUi(wasPlain);
+}
+
 int main() {
   testUtf8();
   testFonts();
@@ -3614,6 +3667,7 @@ int main() {
   for (uint32_t seed = 101; seed <= 104; ++seed) testLiveEditorFuzz(false, seed);
   testCanvasAndUi();
   testSyncCardMenu();
+  testMenuBodyConfirm();
   testDrawGlyphEquivalence();
   testTouchKeyboard();
   testHidKeyboard();

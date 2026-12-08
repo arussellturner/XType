@@ -913,6 +913,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kSyncTopGap = 4;
   constexpr int kSyncBottomGap = 12;
   constexpr int kStippleRuleGap = 10;   // vertical gap below ruleAbove before stipple row
+  constexpr int kBodyGap = 14;          // vertical gap below Menu::body before items
   const int cardW = area.width - kCardShadow;
   const int labelIndent = bubble ? 0 : kLabelIndent;
   auto labelXOf = [&](const MenuItem& it) {
@@ -992,13 +993,14 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       }
     }
   };
+  const int bodyBlockH = body.empty() ? 0 : (wrapText(nullptr, df, area.x, 0, area.width, body.c_str()) + kBodyGap);
   const bool noteCards = bubble && !items.empty() && items[0].note;
-  int avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
+  int avail = area.height - titleH - cardBlockH - bodyBlockH - (noteCards ? 4 : 0);
   computePages(avail);
   if (!showBackChevron && !textTitle && pageStarts.size() > 1) {
     titleH = bubble ? 40 : (df.lineHeight + 8);
     layout.titleH = titleH;
-    avail = area.height - titleH - cardBlockH - (noteCards ? 4 : 0);
+    avail = area.height - titleH - cardBlockH - bodyBlockH - (noteCards ? 4 : 0);
     computePages(avail);
   }
   const int pages = pageStarts.empty() ? 1 : static_cast<int>(pageStarts.size());
@@ -1100,6 +1102,9 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       }
     }
     y += cardBlockH;
+  }
+  if (!body.empty()) {
+    y = drawWrapped(c, df, area.x, y, area.width, body.c_str()) + kBodyGap;
   }
   // The selected row is marked only by a bar at its left. Moving the selection
   // then changes two small rectangles and no text, which is what a quick

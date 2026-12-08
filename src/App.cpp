@@ -579,9 +579,11 @@ void App::backlightOverlay() {
   }
 }
 
-bool App::confirmAction(const std::string& title, const char* actionLabel, const char* note) {
+bool App::confirmAction(const std::string& title, const char* actionLabel, const char* note,
+                        const std::string& body) {
   ui::Menu confirm;
   confirm.title = title;
+  confirm.body = body;
   confirm.add("Cancel");
   confirm.add(actionLabel);
   return runMenu(confirm, "Select", note) == 1;
@@ -2352,7 +2354,7 @@ void App::timezoneMenu() {
 // Note settings as a plain list. True if the home screen was asked for.
 bool App::noteSettingsText() {
   const bool touch = hw::hasTouch();
-  enum Action { Sync, Rename, Backlight, Home };
+  enum Action { Sync, Rename, Backlight, Home, Delete };
   int selected = 0;
   bool focusBack = false;
   for (;;) {
@@ -2377,6 +2379,8 @@ bool App::noteSettingsText() {
     actions.push_back(Sync);
     menu.add("Rename");
     actions.push_back(Rename);
+    menu.add("Delete note");
+    actions.push_back(Delete);
     if (hw::hasFrontlight()) {
       menu.add("Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
       actions.push_back(Backlight);
@@ -2402,6 +2406,9 @@ bool App::noteSettingsText() {
         break;
       case Home:
         return true;
+      case Delete:
+        if (deleteNote()) return true;
+        break;
     }
   }
 }
@@ -2564,6 +2571,32 @@ void App::renameNote() {
     storage::saveSettings(settings_);
     return;
   }
+}
+
+bool App::deleteNote() {
+  const std::string name = noteName_;
+  if (name.empty()) return false;
+  const std::string body =
+      "Delete \"" + name +
+      "\"?\n\nIf you've already synced / saved the note to Google Drive, deleting it here only deletes it from "
+      "the device, not in Google Drive.";
+  if (!confirmAction("Are you sure?", "Yes, delete it", nullptr, body)) return false;
+  if (!storage::deleteNote(name)) {
+    message("Could not delete", "The note could not be removed from the SD card.");
+    return false;
+  }
+  drive::noteDeleted(name);
+  settings_.recent.erase(std::remove(settings_.recent.begin(), settings_.recent.end(), name),
+                         settings_.recent.end());
+  if (settings_.lastNote == name) {
+    settings_.lastNote.clear();
+    settings_.cursor = 0;
+  }
+  storage::saveSettings(settings_);
+  infoPending_ = false;
+  saveFailed_ = false;
+  closeNote();
+  return true;
 }
 
 void App::newNote() {

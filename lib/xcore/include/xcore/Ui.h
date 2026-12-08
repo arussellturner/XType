@@ -159,6 +159,7 @@ struct MenuStat {
 class Menu {
  public:
   std::string title;
+  std::string body;         // optional multi-line paragraph rendered above the items
   std::string badge;        // optional right-aligned status in the title row
   bool badgeCheck = false;  // draw a checkmark before `badge`
   std::vector<MenuStat> stats;
@@ -170,6 +171,7 @@ class Menu {
   bool allowBack = true;
 
   void clear() {
+    body.clear();
     badge.clear();
     badgeCheck = false;
     stats.clear();

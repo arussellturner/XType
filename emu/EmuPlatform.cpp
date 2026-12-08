@@ -1213,6 +1213,26 @@ bool renameNote(const std::string& from, const std::string& to) {
   return true;
 }
 
+bool deleteNote(const std::string& name) {
+  ensureLoaded();
+  const size_t before = g_store.notes.size();
+  g_store.notes.erase(
+      std::remove_if(g_store.notes.begin(), g_store.notes.end(),
+                     [&](const StoredNote& n) { return n.name == name; }),
+      g_store.notes.end());
+  if (g_store.notes.size() == before) return false;
+  if (g_store.settings.lastNote == name) {
+    g_store.settings.lastNote.clear();
+    g_store.settings.cursor = 0;
+  }
+  g_store.settings.recent.erase(
+      std::remove(g_store.settings.recent.begin(), g_store.settings.recent.end(), name),
+      g_store.settings.recent.end());
+  saveStore();
+  pushStateToJs();
+  return true;
+}
+
 Settings loadSettings() {
   ensureLoaded();
   return g_store.settings;
@@ -1324,6 +1344,7 @@ uint32_t lastSyncedAt() {
 }
 
 void noteRenamed(const std::string&, const std::string&) {}
+void noteDeleted(const std::string&) {}
 
 Result sync(Ui& ui, const char*) {
   ensureLoaded();

@@ -510,6 +510,17 @@ bool renameNote(const std::string& from, const std::string& to) {
   return true;
 }
 
+bool deleteNote(const std::string& name) {
+  const std::string path = notePath(name);
+  if (SdMan.exists(path.c_str()) && !SdMan.remove(path.c_str())) return false;
+  updateIndex([&](JsonObject notes) {
+    if (notes[name.c_str()].isNull()) return false;
+    notes.remove(name.c_str());
+    return true;
+  });
+  return true;
+}
+
 bool setGoogleClient(const std::string& id, const std::string& secret) {
   JsonDocument doc;
   readJson(kConfigPath, doc);
