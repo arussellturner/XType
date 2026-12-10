@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — XType</title>
+    <link rel="icon" href="./logo.png" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo-mark" aria-hidden="true">XT</div>
+          <div class="title-block">
+            <h1>XType Privacy Policy</h1>
+            <p class="subtitle">Distraction-free writing firmware for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic") &amp; X4 Pro</p>
+          </div>
+        </div>
+        <div class="topbar-meta">
+          <a href="./">Web Flasher</a>
+          <a href="./terms.html">Terms of Service</a>
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </header>
+
+      <section class="section panel">
+        <h2>1. Overview</h2>
+        <p>
+          <strong>XType</strong> is open-source writing firmware for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic"), and X4 Pro e-paper devices
+          (<a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">github.com/arussellturner/XType</a>).
+          Your notes are stored locally on your device's microSD card, and you may optionally enable one-way backup to
+          your personal Google Drive account.
+        </p>
+
+        <h2>2. Google User Data Accessed</h2>
+        <p>
+          When you choose to connect Google Drive via <strong>Sync / Save</strong>, XType signs in using Google's OAuth
+          2.0 Device Authorization flow and requests only the restricted
+          <code>https://www.googleapis.com/auth/drive.file</code> scope:
+        </p>
+        <ul>
+          <li>XType can create a folder named <code>XType</code> in your Google Drive and create, update, or rename the note files that XType itself created inside that folder.</li>
+          <li>XType <strong>cannot</strong> see, read, list, modify, or delete any other files, folders, emails, contacts, or account data in your Google Drive or Google account.</li>
+          <li>Sync is strictly one-way from your device to your Google Drive.</li>
+        </ul>
+
+        <h2>3. How Data Is Transmitted and Stored</h2>
+        <ul>
+          <li><strong>No developer servers or telemetry:</strong> XType communicates directly over HTTPS between your X3 / X4 v1 (USB-C) / X4 v2 ("Classic") / X4 Pro device and Google's APIs (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>). The developer never operates a backend server and never collects, views, logs, sells, or receives your notes, Google credentials, or analytics.</li>
+          <li><strong>On-device storage:</strong> Your Google OAuth refresh token and Wi-Fi credentials are stored locally in your device's internal flash NVS partition solely so you can upload subsequent note edits without signing in every time. Note contents reside on your microSD card.</li>
+          <li><strong>Web Flasher:</strong> The static Web Flasher runs entirely in your browser over Web Serial and stores nothing remotely.</li>
+        </ul>
+
+        <h2>4. Google API Services User Data Policy</h2>
+        <p>
+          XType's use and transfer of information received from Google APIs adheres to the
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>,
+          including the Limited Use requirements. Google user data is used exclusively to provide user-initiated note
+          backup to your own Google Drive and is never used for advertising, profiling, or transfer to third parties.
+        </p>
+
+        <h2>5. Revoking Access &amp; Deleting Data</h2>
+        <ul>
+          <li>You may revoke XType's access to your Google account at any time from <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">Google Account Third-Party Connections</a>.</li>
+          <li>Backed-up note files (<code>.rtf</code>, or <code>.md</code> from earlier versions) remain in the <code>XType</code> folder of your Google Drive until you delete them directly in Google Drive.</li>
+          <li>On the device, you can delete local notes from your microSD card or clear internal NVS flash over USB.</li>
+        </ul>
+
+        <h2>6. Contact</h2>
+        <p>
+          Questions or privacy inquiries may be submitted via GitHub Issues at
+          <a href="https://github.com/arussellturner/XType/issues" target="_blank" rel="noopener">github.com/arussellturner/XType/issues</a>.
+        </p>
+        <p class="subtitle">Last updated: November 29, 2026</p>
+      </section>
+
+      <footer class="footer">
+        <span><a href="./">&larr; Back to XType Web Flasher</a></span>
+        <span>
+          <a href="./privacy.html">Privacy Policy</a>
+          &nbsp;·&nbsp;
+          <a href="./terms.html">Terms of Service</a>
+          &nbsp;·&nbsp;
+          <a href="https://github.com/arussellturner/XType" target="_blank" rel="noopener">Source on GitHub</a>
+        </span>
+      </footer>
+    </main>
+  </body>
+</html>
