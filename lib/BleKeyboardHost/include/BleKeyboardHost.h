@@ -159,6 +159,7 @@ class BleKeyboardHost {
   bool isScanning() const { return scanning_; }
   uint8_t deviceCount() const { return deviceCount_; }
   const DiscoveredDevice& device(uint8_t i) const;
+  uint8_t copyDevices(DiscoveredDevice* out, uint8_t maxOut) const;
   // Free scan bookkeeping after connecting, to reclaim RAM while writing.
   void releaseScanResults();
 
@@ -238,6 +239,8 @@ class BleKeyboardHost {
   uint32_t lastAnswerMs() const;
   uint32_t lastAnswerLatencyMs() const;
   void setAnswerTap(ReportTap tap);
+  using ScanTap = void (*)();
+  void setScanTap(ScanTap tap);
   // Pop the next raw button edge (see RawButtonEvent). Filled from the same
   // reports as popKey(), in a ring of its own, so an app that never calls it sees
   // no change. A press only goes in with room left for its release; when the

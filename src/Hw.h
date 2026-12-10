@@ -22,10 +22,20 @@ bool hasFrontlight();
 bool hasFrontlightWarmth();
 void setFrontlight(bool on, int brightness, int warmth);
 
+// Two kinds of update make up the whole experience:
+//   Fast  - typing, moving along a menu, typing a name: only what changed is
+//           driven, at once, with no flash.
+//   Clean - a new screen: a note opened or created, a menu or submenu opened,
+//           the text moved on by half a page, another page of a long list. The
+//           whole screen is refreshed (it flashes), and quick updates follow.
+// Page and ForcePage are whole-screen updates without the flash, for panels
+// that come up over the current screen (the backlight panel, the touch
+// keyboard, the selection bar) and for the notices shown before long work.
 enum class Refresh {
-  Fast,   // quick black/white update; leaves faint ghosting that accumulates
-  Page,   // whole-screen change: the same, but cleans up if enough updates have piled up
-  Clean,  // always a flashing clean-up refresh
+  Fast,       // quick black/white update; leaves faint ghosting that accumulates
+  Page,       // whole-screen change without a flash; cleans up if enough updates have piled up
+  Clean,      // always a flashing clean-up refresh
+  ForcePage,  // always use crisp full-panel partial waveform even when only one row changed
 };
 // Pushes the canvas to the panel. Blocks until the panel has finished.
 void show(Refresh mode = Refresh::Fast);

@@ -46,8 +46,11 @@ bool g_answersCurrent = false;
 RepeatGuard g_guard;
 
 // Reports cross from the NimBLE host task to the main loop through this queue.
-// 32 reports is over a second of fast typing, longer than any screen refresh.
-constexpr int kQueueLen = 32;
+// A full refresh holds the main loop for about two seconds, and what is typed
+// meanwhile (the name of a new note, the next words as the text moves on by
+// half a page) waits here: 80 reports is 40 keys, more than anyone types in
+// that time, and no more than the decoder's own queue of 48 events takes.
+constexpr int kQueueLen = 80;
 QueueHandle_t g_reports = nullptr;
 xcore::HidKeyboard g_decoder;
 bool g_wasConnected = false;
@@ -131,6 +134,8 @@ void onAnswer(uint8_t reportId, const uint8_t* data, size_t len) {
   xQueueSend(g_reports, &r, 0);
 }
 
+void onScanResult() { hw::notifyInput(); }
+
 }  // namespace
 
 bool begin() {
@@ -138,6 +143,7 @@ bool begin() {
   if (!g_reports) return false;
   BleHid.setReportTap(onReport);
   BleHid.setAnswerTap(onAnswer);
+  BleHid.setScanTap(onScanResult);
   const bool ok = BleHid.begin("XType");
   hw::setBleActive(ok);
   return ok;

@@ -61,7 +61,8 @@ class App : private drive::Ui {
   // instruction shown above the button labels. onIdle, if given, is called about
   // once a second and returns true when it changed the menu.
   int runMenu(xcore::ui::Menu& menu, const char* okLabel, const char* note = nullptr,
-              const std::function<bool(xcore::ui::Menu&)>& onIdle = {}, bool* longBackOut = nullptr);
+              const std::function<bool(xcore::ui::Menu&)>& onIdle = {}, bool* longBackOut = nullptr,
+              hw::Refresh initialMode = hw::Refresh::Clean);
   // Text entry; true on Enter/OK, false on Esc/Back.
   bool textEntry(const char* title, const char* prompt, xcore::ui::TextField& field, const char* okLabel);
   // Button icons along the edge nearest the physical front buttons in all four
@@ -75,7 +76,7 @@ class App : private drive::Ui {
   // Shows a message without waiting (progress during blocking work). Uses a
   // fast non-flashing page refresh by default so status transitions appear
   // immediately, then parks the panel rails while blocking work runs.
-  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::Page);
+  void progress(const char* title, const char* body, hw::Refresh mode = hw::Refresh::ForcePage);
   void drawStatus(const char* left, const char* page = nullptr, bool kbButton = false, bool kbActive = false,
                   bool backArrow = false, uint8_t styleMask = 0);
 

@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         char page[24];
         pageLabel(ed, touch != 0, page, sizeof(page));
         if (touch) {
-          ui::drawNoteTopBar(c, "Morning pages", page, false, nullptr, family == 1);
+          ui::drawNoteTopBar(c, "Morning pages", page, false, nullptr, family == 1, 0, ed.halfPage() > 0);
         } else {
           ui::drawStatusBar(c, "Morning pages", "87%", nullptr, page);
         }
@@ -348,7 +348,7 @@ int main(int argc, char** argv) {
     c.clear();
     ed.draw(c, ta.x, ta.y);
     kb.draw(c);
-    ui::drawNoteTopBar(c, "Notes", "1", true, nullptr, true);
+    ui::drawNoteTopBar(c, "Notes", "1", true, nullptr, true, 0, /*canPageUp=*/false);
     save(c, out + "/osk_editor_" + oc.tag + ".pbm");
   }
   {
@@ -365,13 +365,13 @@ int main(int argc, char** argv) {
 
     kb.setLayer(ui::TouchKeyboard::Layer::Symbols);
     c.clear();
-    ui::drawNoteTopBar(c, "Note", "1", true);
+    ui::drawNoteTopBar(c, "Note", "1", true, nullptr, false, 0, /*canPageUp=*/false);
     kb.draw(c);
     save(c, out + "/osk_symbols_portrait.pbm");
 
     c.setOrientation(Orientation::Landscape);
     c.clear();
-    ui::drawNoteTopBar(c, "Note", "1", true);
+    ui::drawNoteTopBar(c, "Note", "1", true, nullptr, false, 0, /*canPageUp=*/false);
     kb.draw(c);
     save(c, out + "/osk_symbols_landscape.pbm");
   }

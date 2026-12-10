@@ -32,11 +32,13 @@ class BleKeyboardHost {
   uint8_t pairedCount() const;
   const PairedDevice& paired(uint8_t index) const;
   bool forget(const char* addr);
+  static constexpr uint8_t kMaxDiscovered = 24;
   bool startScan(uint32_t durationMs = 10000);
   void stopScan();
   bool isScanning() const;
   uint8_t deviceCount() const;
   const DiscoveredDevice& device(uint8_t index) const;
+  uint8_t copyDevices(DiscoveredDevice* out, uint8_t maxOut) const;
   void releaseScanResults();
   bool connect(const char* addr);
   bool takePairingPasskey(uint32_t& passkeyOut);

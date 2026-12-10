@@ -2271,6 +2271,52 @@ static void testNoteTopBarAndPageNav() {
   CHECK(ml.pageNav.hitTest(ml.pageNav.nextX + ml.pageNav.nextW / 2, ml.pageNav.nextY + ml.pageNav.nextH / 2) == 1);
   CHECK(ml.pageNav.hitTest(ml.pageNav.prevX + ml.pageNav.prevW / 2, ml.pageNav.prevY + ml.pageNav.prevH / 2) == -1);
 
+  // The Back button is on the first page only. On a later page there is none to
+  // tap, the page holds the same rows as it would with one, and when Back has the
+  // focus (reached by Down from the last row) the first page is the one shown.
+  CHECK(ml.page == 0);
+  CHECK(ml.backW > 0);
+  for (bool touchUi : {true, false}) {
+    ui::Menu paged = menu;
+    c.clear();
+    const ui::MenuLayout p0 = paged.draw(c, /*reserveButtonBar=*/!touchUi, /*showBackChevron=*/true);
+    CHECK(p0.pages > 1);
+    CHECK(p0.backW > 0);
+    paged.selected = p0.nextPageIndex;
+    c.clear();
+    const ui::MenuLayout p1 = paged.draw(c, /*reserveButtonBar=*/!touchUi, /*showBackChevron=*/true);
+    CHECK(p1.page == 1);
+    CHECK(p1.pages == p0.pages);
+    CHECK(p1.backW == 0);
+    CHECK(p1.titleH == p0.titleH);
+    CHECK(!p1.rows.empty() && p1.rows.front().index == p0.nextPageIndex);
+    CHECK(p1.rows.front().y == p0.rows.front().y);
+    paged.selected = static_cast<int>(paged.items.size()) - 1;
+    paged.backFocused = true;
+    c.clear();
+    const ui::MenuLayout pb = paged.draw(c, /*reserveButtonBar=*/!touchUi, /*showBackChevron=*/true);
+    CHECK(pb.page == 0);
+    CHECK(pb.backW > 0);
+    CHECK(!pb.rows.empty() && pb.rows.front().index == 0);
+  }
+
+  // On the first page of a note there is nothing to page back to: no PageUp.
+  {
+    c.clear();
+    const ui::NoteBarLayout firstPage =
+        ui::drawNoteTopBar(c, "Note", "1", false, nullptr, false, 0, /*canPageUp=*/false);
+    CHECK(firstPage.targets.size() == 2u);
+    CHECK(firstPage.targets[0].action == ui::NoteBarAction::PageDown);
+    CHECK(firstPage.targets[1].action == ui::NoteBarAction::Keyboard);
+    for (const auto& t : firstPage.targets) CHECK(t.action != ui::NoteBarAction::PageUp);
+    c.clear();
+    const ui::NoteBarLayout laterPage = ui::drawNoteTopBar(c, "Note", "1.5", false, nullptr, false, 0, true);
+    CHECK(laterPage.targets.size() == 3u);
+    CHECK(laterPage.targets[1].action == ui::NoteBarAction::PageUp);
+    // The keyboard button closes up into the room PageUp leaves.
+    CHECK(firstPage.targets[1].x > laterPage.targets[2].x);
+  }
+
   auto isWhitePortrait = [&](int lx, int ly) {
     const int px = ly;
     const int py = Canvas::kPanelH - 1 - lx;

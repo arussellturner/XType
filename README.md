@@ -170,7 +170,7 @@ needed to get that far.
 
 In every orientation on the X3, X4 v1 (USB-C), and X4 v2 ("Classic"), each screen draws icon boxes (`↩` Back, `✓` OK, `▲` Up, `▼` Down) directly along the edge closest to the four front buttons, and both the front and side rocker buttons follow the active screen orientation automatically. The touch-enabled X4 Pro shows the same plain lists without the button boxes: tap a row to choose it, tap the square Back button beside the title to go back, and tap the square `<` / `>` buttons to turn the page of a long list. An on-screen touch keyboard with letters (`Shift` / `Caps`), numbers (`123`), and full special characters (`#+=`) is available inside every note and text prompt; the keyboard button in the top bar opens and closes it, in all four orientations.
 
-Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On inner screens, Up from the first row (or Down from the last) reaches the Back arrow/button, and Enter goes back.
+Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On inner screens, Up from the first row (or Down from the last) reaches the Back arrow/button, and Enter goes back. In a list that runs to several pages the Back arrow is on the first page only, which is where Up from the first row finds it.
 
 The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, Sync / Save and, on the X4 Pro, Backlight.
 
@@ -222,7 +222,7 @@ landscape and their flipped versions.
 | Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z | Undo / redo (see below) |
 | Cmd/Ctrl+F | Toggle full-screen mode (hide or show the top bar; the text moves up into its room). A touch on the screen, or leaving and re-entering the note, also brings it back |
 | Cmd/Ctrl+H | Hide or show the text cursor (caret). While hidden, arrow/navigation keys or tapping temporarily reveal it until you resume typing |
-| Cmd/Ctrl+, or the OK button | Note settings (see below) |
+| Cmd/Ctrl+M or the OK button | Note settings (see below) |
 | Tap / swipe note (X4 Pro) | Tap to move the cursor, double-tap to highlight a word, triple-tap a paragraph, press and hold then drag to highlight a stretch; swipe up/down or left/right to scroll half a page |
 | Cmd/Ctrl+S | Save now (saving is otherwise automatic) |
 | Cmd/Ctrl+= / Cmd/Ctrl+- | Larger / smaller text |
@@ -263,7 +263,8 @@ oldest steps dropped first. An edit larger than the limit clears it.
 
 The bar at the top of a note shows the note's name, the page, and on button
 models the battery level. On the X4 Pro it also has the on-screen keyboard
-button, `<` and `>` to turn half a page, and, when no Bluetooth keyboard is
+button, `<` and `>` to turn half a page (`<` is left out on page 1, where
+there is nothing to go back to), and, when no Bluetooth keyboard is
 connected, a **Keyboard not connected** button that opens the Keyboard screen
 for pairing.
 
@@ -330,7 +331,7 @@ read back to check it, and only then is the old file removed.
 
 ### Note settings and times
 
-In a note, press the OK button or `Cmd/Ctrl+,` or on X4 Pro short-press the
+In a note, press the OK button or `Cmd/Ctrl+M` or on X4 Pro short-press the
 bottom capacitive Home button (short-pressing again returns to the note;
 long-pressing exits straight to the Home menu). The screen shows the note's
 name and a table of **Last saved** and **Last synced** (each with its word
@@ -371,11 +372,12 @@ changes stay crisp:
   `SSD1677` and `UC8179` panel batches use these same fast quick waveforms,
   while `UC8279` batches safely use FreeInk SDK partial refreshes until tuned
   on physical hardware.
-- **Whole-screen page and menu transitions** (changes over 8 KB, such as
-  switching menus, flipping menu pages, or half-page flips in a note): uses each
-  panel's built-in factory partial waveform (`FAST_REFRESH`, the same method
-  CrossPoint uses) with power rails kept up between updates (`0xFC`/`0x3C` on
-  X4 v1 (USB-C) so internal temperature reloads cleanly, ~499 ms warm; ~636–640 ms warm on
+- **Page flips** (the text moving on by half a page or a page in a note,
+  another page of a long list or menu, a change of type size): the whole screen
+  is redrawn with each panel's built-in factory partial waveform
+  (`FAST_REFRESH`, the same method CrossPoint uses), with no black-and-white
+  flash and with power rails kept up between updates (`0xFC`/`0x3C` on
+  X4 v1 (USB-C) so internal temperature reloads cleanly, ~499 ms warm; ~660 ms warm on
   X4 Pro).
 - **When you pause** after a quick update (about 0.6 s), a short settle pass
   darkens the new text. It does not flash the screen. The pause is long enough
@@ -383,11 +385,18 @@ changes stay crisp:
 - **Small changes far apart** (the cursor leaving one line for another) are
   sent on the X4 Pro as separate small windows rather than one large one.
 - **A clean refresh**, the one that flashes the whole screen black and white
-  and removes all ghosting, happens only: when you ask for it (a quick press
-  of the power button, `Cmd/Ctrl+R` on any screen, or `Cmd/Ctrl+L` in a note),
-  on message, sleep and hand-over
-  screens, on the first screen after start-up, and at a change of the whole
-  screen once 250 quick updates have gone by since the last one.
+  and removes all ghosting (about 2 s on the X4 Pro), happens when you arrive
+  on a new screen: a note opened or created, a menu or submenu opened, a
+  message, going back Home, a rotation, the sleep and hand-over screens, the
+  first screen after start-up. It also happens when you ask for it (a quick
+  press of the power button, `Cmd/Ctrl+R` on any screen, or `Cmd/Ctrl+L` in a
+  note). It is never slipped in on a count of updates: typing and moving along
+  a menu do not flash.
+- **On the X4 Pro (`UC8179`)** the panel's rails are never powered up within
+  300 ms of being powered down, and they stay up after a clean refresh. Powered
+  up within a few milliseconds of a power-down, the controller reports its
+  usual timings but does not drive the panel, which is what keys typed during
+  a refresh used to run into.
 
 Button presses and keys made while the screen is updating are queued, so you
 can type ahead of the display.
@@ -488,9 +497,14 @@ note at the cursor.
   as a `.rtf` file).
 - The touch Copy and Cut buttons, and the "No keyboard" pill in portrait: drawn
   and covered by host tests, not pressed on the device by the author.
-- How often the screen wants a clean refresh in long sessions. Quick updates
-  are used for everything now; the waveforms were written from the
-  controllers' documentation and timed on the device.
+- How much ghosting builds up in a long stretch of typing on one half page:
+  a clean refresh now runs on every new screen and never on a count of
+  updates. The waveforms were written from the controllers' documentation and
+  timed on the device.
+- The rules for which update a screen change gets (quick, page flip, clean
+  refresh), the Back arrow on the first page only, and `Cmd/Ctrl+M`: used on
+  the X4 Pro. On the X3, X4 v1 (USB-C) and X4 v2 ("Classic") they are the same
+  code, built and covered by host tests, not yet watched on those screens.
 
 On its first ever start on the test device, creating the `/XType` folder failed
 partway and left an empty file of that name. The cause was not found: it has

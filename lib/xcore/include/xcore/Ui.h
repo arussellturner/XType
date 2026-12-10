@@ -64,9 +64,11 @@ struct NoteBarLayout {
 // upper right from right to left: PageDown (>), page number, PageUp (<) and
 // the Keyboard circle toggle. With `kbMissing`, a "Keyboard not connected"
 // pill ("No keyboard" where that would not fit) sits to the left of those;
-// tapping it is NoteBarAction::KeyboardSetup.
+// tapping it is NoteBarAction::KeyboardSetup. `canPageUp` is false on the first
+// page: PageUp is then left out.
 NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, bool kbActive,
-                             const char* notices = nullptr, bool kbMissing = false, uint8_t styleMask = 0);
+                             const char* notices = nullptr, bool kbMissing = false, uint8_t styleMask = 0,
+                             bool canPageUp = true);
 
 // Bottom bar with a one-line key hint.
 void drawHintBar(Canvas& c, const char* text);

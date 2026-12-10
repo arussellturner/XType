@@ -99,6 +99,7 @@ uint32_t g_selectedStartedMs = 0;
 constexpr uint32_t kPriorityWaitMs = 3000;
 constexpr uint32_t kBondedScanMs = 5000;
 bool g_bondedArmed = false;
+bool g_pairingScan = false;
 uint32_t g_bondedStartedMs = 0;
 PickPolicy g_pickPolicy = PickPolicy::First;
 char g_priorityAddr[18] = {0};
@@ -182,6 +183,7 @@ uint8_t g_notifyReportId = 0;  // report id of the characteristic that just noti
 std::atomic<BleKeyboardHost::ReportTap> g_reportTap{nullptr};  // XType addition, see setReportTap()
 // XType addition, see requestInputReport().
 std::atomic<BleKeyboardHost::ReportTap> g_answerTap{nullptr};
+std::atomic<BleKeyboardHost::ScanTap> g_scanTap{nullptr};
 std::atomic<uint16_t> g_keyReportHandle{0};  // attribute the key reports arrive on; 0 = not seen yet
 std::atomic<uint8_t> g_keyReportId{0};
 std::atomic<bool> g_answerPending{false};
@@ -635,6 +637,7 @@ int onInputReportRead(uint16_t, const struct ble_gatt_error* error, struct ble_g
 }  // namespace
 
 void BleKeyboardHost::setAnswerTap(ReportTap tap) { g_answerTap.store(tap); }
+void BleKeyboardHost::setScanTap(ScanTap tap) { g_scanTap.store(tap); }
 uint32_t BleKeyboardHost::lastAnswerMs() const { return g_lastAnswerMs.load(); }
 uint32_t BleKeyboardHost::lastAnswerLatencyMs() const { return g_lastAnswerLatencyMs.load(); }
 
@@ -658,6 +661,7 @@ bool BleKeyboardHost::begin(const char* hostName) {
   if (g_teardownPending.load()) return false;
   g_autoReconnect = true;
   portENTER_CRITICAL(&g_mux);
+  g_pairingScan = false;
   clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
 
@@ -772,6 +776,7 @@ bool BleKeyboardHost::end(uint32_t timeoutMs) {
   const uint32_t budgetMs = timeoutMs > kMaxTeardownTimeoutMs ? kMaxTeardownTimeoutMs : timeoutMs;
   const uint32_t startMs = millis();
   portENTER_CRITICAL(&g_mux);
+  g_pairingScan = false;
   clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
   if (begun_) {
@@ -917,8 +922,8 @@ void BleKeyboardHost::poll() {
 
   if (selected[0]) {
     connectInternal(selected, /*explicitRequest=*/false);
-  } else if (!planArmed && !bondedArmed && g_autoReconnect && !connected_ && !g_connecting && !scanning_ &&
-             bondCount_ > 0) {
+  } else if (!planArmed && !bondedArmed && !g_pairingScan && g_autoReconnect && !connected_ && !g_connecting &&
+             !scanning_ && bondCount_ > 0) {
     const uint32_t now = millis();
     if (now - g_lastReconnectMs > kReconnectBackoffMs) {
       g_lastReconnectMs = now;
@@ -949,9 +954,11 @@ void BleKeyboardHost::startScan(uint32_t ms) {
   }
   portENTER_CRITICAL(&g_mux);
   cancelBondedLocked();  // a scan the app starts is a pairing scan
+  g_pairingScan = true;
   deviceCount_ = 0;
   portEXIT_CRITICAL(&g_mux);
   NimBLEScan* scan = NimBLEDevice::getScan();
+  if (scan->isScanning()) scan->stop();
   scan->clearResults();
   scan->setActiveScan(true);    // names ride in scan responses
   scan->setDuplicateFilter(0);  // and in later reports of the same advertiser
@@ -960,7 +967,7 @@ void BleKeyboardHost::startScan(uint32_t ms) {
                 scan->isScanning() ? 1 : 0);
 #endif
   const bool started = scan->start(ms, false, true);
-  scanning_ = scan->isScanning();
+  scanning_ = started || scan->isScanning();
 #if FREEINK_BLE_HID_SCAN_DEBUG
   Serial.printf("[BleHid] scan start result: started=%d scanning=%d\n", started ? 1 : 0, scanning_ ? 1 : 0);
 #endif
@@ -972,6 +979,9 @@ void BleKeyboardHost::stopScan() {
   Serial.printf("[BleHid] scan stop: wasScanning=%d devices=%u\n", NimBLEDevice::getScan()->isScanning() ? 1 : 0,
                 deviceCount_);
 #endif
+  portENTER_CRITICAL(&g_mux);
+  g_pairingScan = false;
+  portEXIT_CRITICAL(&g_mux);
   NimBLEDevice::getScan()->stop();
   scanning_ = false;
 }
@@ -979,6 +989,15 @@ void BleKeyboardHost::stopScan() {
 const DiscoveredDevice& BleKeyboardHost::device(uint8_t i) const {
   static const DiscoveredDevice kEmpty{};
   return i < deviceCount_ ? devices_[i] : kEmpty;
+}
+
+uint8_t BleKeyboardHost::copyDevices(DiscoveredDevice* out, uint8_t maxOut) const {
+  if (!out || maxOut == 0) return 0;
+  portENTER_CRITICAL(&g_mux);
+  const uint8_t n = deviceCount_ < maxOut ? deviceCount_ : maxOut;
+  for (uint8_t i = 0; i < n; ++i) out[i] = devices_[i];
+  portEXIT_CRITICAL(&g_mux);
+  return n;
 }
 
 void BleKeyboardHost::releaseScanResults() {
@@ -1047,6 +1066,7 @@ bool BleKeyboardHost::connectInternal(const char* addr, const bool explicitReque
   if (!begun_ || !g_connTask || g_connecting) return false;  // end() may have run during the wait
   if (explicitRequest) {
     portENTER_CRITICAL(&g_mux);
+    g_pairingScan = false;
     clearReconnectPlansLocked();
     g_autoReconnect = true;
     g_lastReconnectMs = millis();
@@ -1101,6 +1121,7 @@ void BleKeyboardHost::disconnect() {
   g_autoReconnect = false;
   portENTER_CRITICAL(&g_mux);
   const bool bondedScan = g_bondedArmed;
+  g_pairingScan = false;
   clearReconnectPlansLocked();
   portEXIT_CRITICAL(&g_mux);
   if (bondedScan) stopScan();
@@ -1530,15 +1551,28 @@ void BleKeyboardHost::onScanResultIngest(const char* addr, const char* name, int
     // Known device: refresh RSSI; upgrade to a real name / HID flag if we just
     // learned one (these can arrive in a later advertisement or scan response).
     DiscoveredDevice& d = devices_[idx];
+    bool notify = false;
     d.rssi = rssi;
-    if (hid) d.hid = true;
-    if (connectable) d.connectable = true;
+    if (hid && !d.hid) {
+      d.hid = true;
+      notify = true;
+    }
+    if (connectable && !d.connectable) {
+      d.connectable = true;
+      notify = true;
+    }
     if (realName) {
+      char prev[sizeof(d.name)];
+      memcpy(prev, d.name, sizeof(prev));
       strncpy(d.name, name, sizeof(d.name) - 1);
       d.name[sizeof(d.name) - 1] = '\0';
+      if (strcmp(prev, d.name) != 0) notify = true;
       d.hasName = true;
     }
     portEXIT_CRITICAL(&g_mux);
+    if (notify) {
+      if (const ScanTap tap = g_scanTap.load()) tap();
+    }
     return;
   }
 
@@ -1574,6 +1608,7 @@ void BleKeyboardHost::onScanResultIngest(const char* addr, const char* name, int
                 deviceCount_, d.addr, d.name, d.rssi, d.hid ? 1 : 0, d.connectable ? 1 : 0, d.addrType);
 #endif
   portEXIT_CRITICAL(&g_mux);
+  if (const ScanTap tap = g_scanTap.load()) tap();
 }
 
 void BleKeyboardHost::onLinkUp(const char* addr, const char* name, uint8_t type) {
@@ -1786,6 +1821,7 @@ namespace freeink {
 bool BleKeyboardHost::begin(const char*) { return false; }
 void BleKeyboardHost::setReportTap(ReportTap) {}
 void BleKeyboardHost::setAnswerTap(ReportTap) {}
+void BleKeyboardHost::setScanTap(ScanTap) {}
 int BleKeyboardHost::requestInputReport() { return -1; }
 uint32_t BleKeyboardHost::lastAnswerMs() const { return 0; }
 uint32_t BleKeyboardHost::lastAnswerLatencyMs() const { return 0; }
@@ -1798,6 +1834,7 @@ const DiscoveredDevice& BleKeyboardHost::device(uint8_t) const {
   static const DiscoveredDevice kEmpty{};
   return kEmpty;
 }
+uint8_t BleKeyboardHost::copyDevices(DiscoveredDevice*, uint8_t) const { return 0; }
 void BleKeyboardHost::releaseScanResults() {}
 bool BleKeyboardHost::connect(const char*) { return false; }
 bool BleKeyboardHost::armSelectedPeerReconnect(const char*) { return false; }

@@ -884,7 +884,7 @@ function onKeyDown(e) {
       return;
     }
     const allowedCtrl = [
-      "b", "i", "u", "f", "h", "l", "o", "r", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
+      "b", "i", "u", "f", "h", "l", "m", "o", "r", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
     ];
     if (allowedCtrl.includes(c)) {
       e.preventDefault();

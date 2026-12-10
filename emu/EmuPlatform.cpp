@@ -373,7 +373,7 @@ void seedDefaults() {
     appendRich(s, "Quick tips\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
-    appendRich(s, "Press OK or Ctrl/Cmd+, (X3 / X4 v1 / X4 v2 (\"Classic\")) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
+    appendRich(s, "Press OK or Ctrl/Cmd+M (X3 / X4 v1 / X4 v2 (\"Classic\")) or tap the top bar / bottom button (X4 Pro) to open this note's menu; Esc goes Home.\n");
 
     appendKind(s, xcore::rt::Kind::Bullet);
     appendRich(s, "Format with Cmd/Ctrl + B/I/U & Shift+1/2/3/7/8, or type Markdown live (# , **bold**, *italic*, > , `code`, - , 1. , ---).\n");
@@ -784,6 +784,13 @@ const DiscoveredDevice& BleKeyboardHost::device(uint8_t index) const {
   return index < g_ble.discovered.size() ? g_ble.discovered[index] : kEmpty;
 }
 
+uint8_t BleKeyboardHost::copyDevices(DiscoveredDevice* out, uint8_t maxOut) const {
+  if (!out || maxOut == 0) return 0;
+  const uint8_t n = static_cast<uint8_t>(std::min<size_t>(g_ble.discovered.size(), maxOut));
+  for (uint8_t i = 0; i < n; ++i) out[i] = g_ble.discovered[i];
+  return n;
+}
+
 void BleKeyboardHost::releaseScanResults() { g_ble.discovered.clear(); }
 
 bool BleKeyboardHost::connect(const char* addr) {
@@ -942,7 +949,8 @@ void show(Refresh mode) {
       dst[x] = isWhite ? kPaper : kInk;
     }
   }
-  js_on_frame(reinterpret_cast<const uint8_t*>(g_rgba), w, h, static_cast<int>(orient), static_cast<int>(mode),
+  const Refresh emuMode = (mode == Refresh::ForcePage) ? Refresh::Page : mode;
+  js_on_frame(reinterpret_cast<const uint8_t*>(g_rgba), w, h, static_cast<int>(orient), static_cast<int>(emuMode),
               g_flOn ? 1 : 0, g_flBright, g_flWarmth);
   pushStateToJs();
 }

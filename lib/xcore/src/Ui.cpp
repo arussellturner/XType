@@ -436,7 +436,7 @@ NoteBarAction NoteBarLayout::hitTest(int x, int y) const {
 }
 
 NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, bool kbActive, const char* notices,
-                             bool kbMissing, uint8_t styleMask) {
+                             bool kbMissing, uint8_t styleMask, bool canPageUp) {
   NoteBarLayout layout;
   layout.barH = kNoteBarH;
   const Font& sf = smallFont();
@@ -449,7 +449,8 @@ NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, boo
   int x = c.width() - kMargin - kShadow;
 
   // Far right -> left: PageDown (>), page number (without "Page "), PageUp (<),
-  // Keyboard circle button.
+  // Keyboard circle button. On the first page there is nothing to go back to,
+  // so PageUp is left out and the rest closes up.
   x -= kBtnD;
   drawTinyPill(c, x, btnY, kBtnD, kBtnD, false);
   drawSmallChevron(c, x + kBtnD / 2, btnCenterY, true, true);
@@ -461,11 +462,13 @@ NoteBarLayout drawNoteTopBar(Canvas& c, const char* title, const char* page, boo
     c.drawText(sf, x, base, page);
   }
 
-  x -= 7;
-  x -= kBtnD;
-  drawTinyPill(c, x, btnY, kBtnD, kBtnD, false);
-  drawSmallChevron(c, x + kBtnD / 2, btnCenterY, false, true);
-  layout.targets.push_back({NoteBarAction::PageUp, x, btnY, kBtnD, kBtnD});
+  if (canPageUp) {
+    x -= 7;
+    x -= kBtnD;
+    drawTinyPill(c, x, btnY, kBtnD, kBtnD, false);
+    drawSmallChevron(c, x + kBtnD / 2, btnCenterY, false, true);
+    layout.targets.push_back({NoteBarAction::PageUp, x, btnY, kBtnD, kBtnD});
+  }
 
   x -= 10;
   x -= kBtnD;
@@ -1003,6 +1006,14 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     avail = area.height - titleH - cardBlockH - bodyBlockH - (noteCards ? 4 : 0);
     computePages(avail);
   }
+  // The Back button is on the first page only: it is reached by going up from
+  // the first row, which no other page has. So when it has the focus, the first
+  // page is the one shown.
+  if (showBackChevron && backFocused) {
+    page = 0;
+    first = 0;
+  }
+  const bool drawBack = showBackChevron && page == 0;
   const int pages = pageStarts.empty() ? 1 : static_cast<int>(pageStarts.size());
   layout.page = page;
   layout.pages = pages;
@@ -1011,7 +1022,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     layout.nextPageIndex = pageStarts[static_cast<size_t>((page + 1) % pages)];
   }
 
-  if (showBackChevron) {
+  if (drawBack) {
     drawBackButton(c, area.x, y, backFocused);
     layout.backX = area.x;
     layout.backY = y;
@@ -1019,8 +1030,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     layout.backH = kBackBtnD;
   }
   // By bubble, the title sits beside the Back button, level with the page buttons.
+  // On later pages, where there is no Back button, it starts at the left edge;
+  // the height of the heading is the same on every page.
   const int headCy = showBackChevron ? (y + kBackBtnD / 2) : (y + titleH / 2 - (textTitle ? 5 : 0));
-  const int headX = area.x + (showBackChevron ? kBackBtnD + 12 : 0);
+  const int headX = area.x + (drawBack ? kBackBtnD + 12 : 0);
   const int headBase = headCy - tf.lineHeight / 2 + tf.ascent;
   int rightX = area.x + area.width;
   if (pages > 1) {

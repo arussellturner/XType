@@ -69,10 +69,6 @@ bool supportsQuickX3() { return supportsQuickUc8253X3() || supportsQuickUc8279X3
 
 bool supportsQuick() { return supportsQuickSsd1677() || supportsQuickUc8179() || supportsQuickX3(); }
 
-// Fast updates before a whole-screen change is promoted to a clean-up refresh.
-constexpr int kFastBeforeClean = 30;
-// The same for quick updates, which are far more frequent (one per keystroke).
-constexpr int kQuickBeforeClean = 250;
 constexpr uint32_t kBatteryCacheMs = 60000;
 constexpr uint32_t kBatteryRetryMs = 2000;
 
@@ -82,9 +78,6 @@ EInkDisplay g_display(-1, -1, -1, -1, -1, -1);  // begin() uses BoardConfig::ACT
 InputManager g_input;
 xcore::Canvas g_canvas(nullptr);
 bool g_sdReady = false;
-// Starts at the threshold so the first screen after boot is drawn with a
-// clean-up refresh: the panel still shows whatever Launcher left on it.
-int g_fastCount = kFastBeforeClean;
 
 // --- Quick updates: talking to the SSD1677 directly ------------------------------
 //
@@ -509,17 +502,21 @@ constexpr uint8_t kUcCmdPsr = 0x00;
 constexpr uint8_t kUcCmdPof = 0x02;
 constexpr uint8_t kUcCmdPfs = 0x03;
 constexpr uint8_t kUcCmdPon = 0x04;
+constexpr uint8_t kUcCmdBtst = 0x06;
 constexpr uint8_t kUcCmdDtm1 = 0x10;
 constexpr uint8_t kUcCmdDsp = 0x11;
 constexpr uint8_t kUcCmdDrf = 0x12;
 constexpr uint8_t kUcCmdDtm2 = 0x13;
 constexpr uint8_t kUcCmdLutVcom = 0x20;
 constexpr uint8_t kUcCmdCdi = 0x50;
+constexpr uint8_t kUcCmdTres = 0x61;
+constexpr uint8_t kUcCmdGsst = 0x65;
 constexpr uint8_t kUcCmdPtl = 0x90;
 constexpr uint8_t kUcCmdPtin = 0x91;
 constexpr uint8_t kUcCmdPtout = 0x92;
 constexpr uint8_t kUcCmdCcset = 0xE0;
 constexpr uint8_t kUcCmdGateScan = 0xE1;
+constexpr uint8_t kUcCmdPws = 0xE3;
 constexpr uint8_t kUcCmdTsset = 0xE5;
 
 constexpr uint8_t kUcPsrCustom[2] = {0x3F, 0x0A};  // REG=1 (custom LUT) + KW + SHL
@@ -529,8 +526,13 @@ constexpr uint8_t kUcCdiIdle[2] = {0xA9, 0x07};
 constexpr uint8_t kUcPfs = 0x20;
 constexpr uint8_t kUcCcset = 0x02;
 constexpr uint8_t kUcGateScan = 0x02;
+constexpr uint8_t kUcTssetFull = 0x1E;
 constexpr uint8_t kUcTssetFast = 0x5A;
 constexpr size_t kUcLutLen = 42;
+constexpr int kUcTresH = 600;
+constexpr uint32_t kUcPofBeforeResetMs = 100;
+constexpr uint32_t kUcPofBeforePonMs = 300;
+uint32_t g_ucLastPofMs = 0;
 constexpr uint8_t kUcCmdPll = 0x30;
 constexpr uint8_t kUcPllDefault = 0x06;  // 50 Hz frames: what the panel's own waveforms are written for
 // Frame-rate setting for the quick updates; negative leaves the controller's own.
@@ -542,19 +544,31 @@ int g_ucPll = 0x0F;
 // How many of the quick updates' frames make one frame at the default rate.
 int ucFrameScale() { return g_ucPll >= 0x0F ? 4 : (g_ucPll >= 0x0C ? 2 : 1); }
 
-bool uc8179WaitIdle(bool waitForStart) {
+bool uc8179WaitIdle(bool waitForStart, bool requireBusy = false) {
   const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
   if (waitForStart) {
-    const uint32_t t0 = millis();
-    while (digitalRead(busyPin) == HIGH && millis() - t0 < 50) delay(1);
-  } else {
-    delay(1);
+    const uint32_t us0 = micros();
+    while (digitalRead(busyPin) == HIGH && (micros() - us0) < 2000u) delayMicroseconds(20);
+    if (digitalRead(busyPin) == HIGH) {
+      const uint32_t t0 = millis();
+      while (digitalRead(busyPin) == HIGH && millis() - t0 < 200) delay(1);
+    }
+    if (digitalRead(busyPin) != LOW) {
+      if (requireBusy) {
+        Serial.println("[epd] uc8179 busy did not assert");
+        return false;
+      }
+      return true;
+    }
+  } else if (digitalRead(busyPin) == HIGH) {
+    return true;
   }
   if (waitForStart) beginBusyPowerSave();
   const uint32_t start = millis();
   while (digitalRead(busyPin) == LOW) {
     if (millis() - start > kBusyTimeoutMs) {
       if (waitForStart) endBusyPowerSave();
+      Serial.println("[epd] uc8179 busy timed out");
       return false;
     }
     vTaskDelay(pdMS_TO_TICKS((millis() - start) >= 10 ? 2 : 1));
@@ -564,7 +578,6 @@ bool uc8179WaitIdle(bool waitForStart) {
 }
 
 void uc8179LoadLut(Lut which) {
-  if (g_lutLoaded == which) return;
   const int rawFrames = g_fastFrames < 1 ? 1 : (g_fastFrames > 60 ? 60 : g_fastFrames);
   const uint8_t frames = static_cast<uint8_t>(rawFrames);
   uint8_t sel[5] = {};  // VCOM(0x20), WW(0x21), KW(0x22), WK(0x23), KK(0x24)
@@ -628,11 +641,10 @@ void uc8179ResetPartialWindow() {
 
 void uc8179SendWindow(uint8_t ramCmd, const uint8_t* fb, int col0, int row0, int cols, int rows) {
   const auto& d = BoardConfig::ACTIVE.display;
+  epdWrite(ramCmd);
   SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
-  digitalWrite(d.dc, LOW);
-  digitalWrite(d.cs, LOW);
-  SPI.transfer(ramCmd);
   digitalWrite(d.dc, HIGH);
+  digitalWrite(d.cs, LOW);
   for (int y = row0 + rows - 1; y >= row0; --y) {
     SPI.writeBytes(fb + y * xcore::Canvas::kPanelStride + col0, static_cast<uint32_t>(cols));
   }
@@ -640,53 +652,116 @@ void uc8179SendWindow(uint8_t ramCmd, const uint8_t* fb, int col0, int row0, int
   SPI.endTransaction();
 }
 
-void uc8179PrepareWaveform(Lut lut) {
+void uc8179StreamFullPlane(uint8_t ramCmd, const uint8_t* fb, bool invert = false) {
+  const auto& d = BoardConfig::ACTIVE.display;
+  uint8_t row[xcore::Canvas::kPanelStride];
+  epdWrite(ramCmd);
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, HIGH);
+  digitalWrite(d.cs, LOW);
+  for (int y = xcore::Canvas::kPanelH - 1; y >= 0; --y) {
+    const uint8_t* src = fb + y * xcore::Canvas::kPanelStride;
+    if (invert) {
+      for (int x = 0; x < xcore::Canvas::kPanelStride; ++x) row[x] = static_cast<uint8_t>(~src[x]);
+      SPI.writeBytes(row, xcore::Canvas::kPanelStride);
+    } else {
+      SPI.writeBytes(src, xcore::Canvas::kPanelStride);
+    }
+  }
+  memset(row, 0xFF, sizeof(row));
+  for (int y = xcore::Canvas::kPanelH; y < kUcTresH; ++y) {
+    SPI.writeBytes(row, xcore::Canvas::kPanelStride);
+  }
+  digitalWrite(d.cs, HIGH);
+  SPI.endTransaction();
+}
+
+void uc8179RecordPof() {
+  const uint32_t now = millis();
+  g_ucLastPofMs = now ? now : 1;
+}
+
+void uc8179WaitPofCooldown(uint32_t minMs) {
+  if (g_ucLastPofMs == 0) return;
+  const uint32_t elapsed = millis() - g_ucLastPofMs;
+  if (elapsed < minMs) delay(minMs - elapsed);
+}
+
+void uc8179RailsOff() {
+  if (!g_railsOn) return;
+  uc8179WaitIdle(false);
+  epdWrite(kUcCmdPof);
+  uc8179WaitIdle(true, false);
+  delay(5);
+  g_railsOn = false;
+  uc8179RecordPof();
+}
+
+// Powers the rails up, never sooner than kUcPofBeforePonMs after they were
+// powered down. Powered up within a few milliseconds of a power-down, the
+// controller answers as usual (BUSY for 127 ms, then every update for its
+// normal time) but the panel is not driven: nothing shows until the rails have
+// been down and up again. That is what a key typed during a clean-up refresh
+// used to run into, and a key typed just as the idle timer dropped the rails.
+bool uc8179PowerOn() {
+  uc8179WaitPofCooldown(kUcPofBeforePonMs);
+  epdWrite(kUcCmdPon);
+  if (!uc8179WaitIdle(true, true)) return false;
+  g_railsOn = true;
+  return true;
+}
+
+bool uc8179PrepareWaveform(Lut lut) {
   epdWrite(kUcCmdPsr, kUcPsrCustom, sizeof(kUcPsrCustom));
   epdWrite1(kUcCmdPfs, kUcPfs);
   epdWrite1(kUcCmdGateScan, kUcGateScan);
   epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
   epdWrite1(kUcCmdCcset, kUcCcset);
   epdWrite1(kUcCmdTsset, kUcTssetFast);
-  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
   uc8179LoadLut(lut);
-  if (!g_railsOn) {
-    epdWrite(kUcCmdPon);
-    uc8179WaitIdle(true);
-    g_railsOn = true;
-  }
+  if (!g_railsOn && !uc8179PowerOn()) return false;
+  return true;
 }
 
 bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int rows) {
   const uint32_t t0 = micros();
   if (!uc8179WaitIdle(false)) return false;
+  if (!uc8179PrepareWaveform(lut)) return false;
+  const uint32_t t1 = micros();
   epdWrite(kUcCmdPtin);
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm2, fb, col0, row0, cols, rows);
-  const uint32_t t1 = micros();
-  uc8179PrepareWaveform(lut);
+  if (lut == Lut::TypeHold) uc8179ResetPartialWindow();
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
   const uint32_t t2 = micros();
   epdWrite(kUcCmdDrf);
-  const bool ok = uc8179WaitIdle(true);
+  const bool ok = uc8179WaitIdle(true, true);
   const uint32_t t3 = micros();
-  g_stage[0] += t1 - t0;  // sending the new contents
-  g_stage[1] += t2 - t1;  // registers, waveform, power-up
+  g_stage[0] += t2 - t1;  // sending the new contents
+  g_stage[1] += t1 - t0;  // registers, waveform, power-up
   g_stage[2] += t3 - t2;  // the panel driving
   if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);  // the SDK's refreshes expect it
-  uc8179SetPartialWindow(col0, row0, cols, rows);
-  uc8179SendWindow(kUcCmdDtm1, fb, col0, row0, cols, rows);
+  if (ok) {
+    uc8179SetPartialWindow(col0, row0, cols, rows);
+    uc8179SendWindow(kUcCmdDtm1, fb, col0, row0, cols, rows);
+  }
   uc8179ResetPartialWindow();
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (!ok) {
+    uc8179RailsOff();
+    g_lutLoaded = Lut::None;
+  }
   return ok;
 }
 
 // Whole-screen transition using the UC8179's built-in factory partial waveform
-// (same as CrossPoint's FAST_REFRESH), keeping rails up between updates.
+// (same as CrossPoint's FAST_REFRESH). The rails are powered up if they are
+// down and left up afterwards, as with the quick updates.
 bool uc8179FactoryPartial(const uint8_t* fb) {
   if (!uc8179WaitIdle(false)) return false;
-  epdWrite(kUcCmdPtin);
-  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
-  uc8179SendWindow(kUcCmdDtm2, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  uc8179StreamFullPlane(kUcCmdDtm2, fb);
   epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
   epdWrite1(kUcCmdCcset, kUcCcset);
   epdWrite1(kUcCmdTsset, kUcTssetFast);
@@ -694,17 +769,18 @@ bool uc8179FactoryPartial(const uint8_t* fb) {
   epdWrite1(kUcCmdPfs, kUcPfs);
   epdWrite1(kUcCmdGateScan, kUcGateScan);
   if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
-  if (!g_railsOn) {
-    epdWrite(kUcCmdPon);
-    uc8179WaitIdle(true);
-    g_railsOn = true;
+  if (!g_railsOn && !uc8179PowerOn()) {
+    g_lutLoaded = Lut::None;
+    return false;
   }
+  epdWrite(kUcCmdPtin);
+  uc8179ResetPartialWindow();
   epdWrite(kUcCmdDrf);
-  const bool ok = uc8179WaitIdle(true);
-  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
-  uc8179SendWindow(kUcCmdDtm1, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  const bool ok = uc8179WaitIdle(true, true);
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (ok) uc8179StreamFullPlane(kUcCmdDtm1, fb);
+  if (!ok) uc8179RailsOff();
   g_lutLoaded = Lut::None;
   return ok;
 }
@@ -713,24 +789,106 @@ bool uc8179Settle() {
   if (!uc8179WaitIdle(false)) return false;
   g_settlePending = false;
   g_quickSinceHold = 0;
+  if (!uc8179PrepareWaveform(Lut::Settle)) {
+    uc8179RailsOff();
+    g_lutLoaded = Lut::None;
+    return false;
+  }
   epdWrite(kUcCmdPtin);
-  uc8179SetPartialWindow(0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
-  uc8179PrepareWaveform(Lut::Settle);
-  epdWrite(kUcCmdDrf);
-  const bool ok = uc8179WaitIdle(true);
-  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
   uc8179ResetPartialWindow();
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
+  epdWrite(kUcCmdDrf);
+  const bool ok = uc8179WaitIdle(true, true);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
   epdWrite(kUcCmdPtout);
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (!ok) {
+    uc8179RailsOff();
+    g_lutLoaded = Lut::None;
+  }
   return ok;
 }
 
-void uc8179RailsOff() {
-  if (!g_railsOn) return;
-  epdWrite(kUcCmdPof);
-  uc8179WaitIdle(true);
-  delay(5);
+void uc8179HardwareReset() {
+  const auto& d = BoardConfig::ACTIVE.display;
+  if (d.rst >= 0) {
+    digitalWrite(d.rst, HIGH);
+    delay(10);
+    digitalWrite(d.rst, LOW);
+    delay(10);
+    digitalWrite(d.rst, HIGH);
+    delay(10);
+    delay(50);
+  }
+  uc8179WaitIdle(false);
+  epdWrite(kUcCmdPsr, kUcPsrCustom, sizeof(kUcPsrCustom));
+  constexpr uint8_t kUcTres[4] = {
+      static_cast<uint8_t>((xcore::Canvas::kPanelW >> 8) & 0xFF),
+      static_cast<uint8_t>(xcore::Canvas::kPanelW & 0xFF),
+      static_cast<uint8_t>((kUcTresH >> 8) & 0xFF),
+      static_cast<uint8_t>(kUcTresH & 0xFF),
+  };
+  epdWrite(kUcCmdTres, kUcTres, sizeof(kUcTres));
+  constexpr uint8_t kUcGsst[4] = {0x00, 0x00, 0x00, 0x00};
+  epdWrite(kUcCmdGsst, kUcGsst, sizeof(kUcGsst));
+  epdWrite1(kUcCmdPfs, kUcPfs);
+  constexpr uint8_t kUcBtst[4] = {0x25, 0x25, 0x3C, 0x25};
+  epdWrite(kUcCmdBtst, kUcBtst, sizeof(kUcBtst));
+  epdWrite1(kUcCmdGateScan, kUcGateScan);
+  epdWrite1(kUcCmdPws, 0x22);
+  epdWrite1(kUcCmdPll, kUcPllDefault);
   g_railsOn = false;
+  g_lutLoaded = Lut::None;
+}
+
+bool uc8179CleanRefreshOnce(const uint8_t* fb) {
+  uc8179RailsOff();
+  uc8179WaitIdle(false);
+  uc8179WaitPofCooldown(kUcPofBeforeResetMs);
+  uc8179HardwareReset();
+  uc8179StreamFullPlane(kUcCmdDtm2, fb, false);
+  uc8179StreamFullPlane(kUcCmdDtm1, fb, true);
+  epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+  epdWrite1(kUcCmdCcset, kUcCcset);
+  epdWrite1(kUcCmdTsset, kUcTssetFull);
+  epdWrite(kUcCmdPsr, kUcPsrOtp, sizeof(kUcPsrOtp));
+  epdWrite1(kUcCmdPll, kUcPllDefault);
+  uc8179WaitPofCooldown(kUcPofBeforePonMs);
+  const uint32_t ponT0 = millis();
+  epdWrite(kUcCmdPon);
+  const bool ponOk = uc8179WaitIdle(true, true);
+  const uint32_t ponMs = millis() - ponT0;
+  if (!ponOk) {
+    Serial.printf("[epd] uc8179 clean PON failed (%u ms)\n", static_cast<unsigned>(ponMs));
+    epdWrite(kUcCmdPof);
+    uc8179WaitIdle(true, false);
+    delay(5);
+    g_railsOn = false;
+    uc8179RecordPof();
+    return false;
+  }
+  g_railsOn = true;
+  const uint32_t drfT0 = millis();
+  epdWrite(kUcCmdDrf);
+  const bool drfOk = uc8179WaitIdle(true, true);
+  const uint32_t drfMs = millis() - drfT0;
+  epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (drfOk) uc8179StreamFullPlane(kUcCmdDtm1, fb, false);
+  Serial.printf("[epd] uc8179 clean pon=%u drf=%u ms\n", static_cast<unsigned>(ponMs),
+                static_cast<unsigned>(drfMs));
+  const bool ok = drfOk && drfMs >= 800;
+  // The rails stay up, as they do after a quick update: what is typed next
+  // (often while this refresh was still running) then shows at once, with no
+  // power-down and power-up in between. idle() and parkPanel() drop them.
+  if (!ok) uc8179RailsOff();
+  return ok;
+}
+
+void uc8179CleanRefresh(const uint8_t* fb) {
+  if (uc8179CleanRefreshOnce(fb)) return;
+  Serial.println("[epd] uc8179 clean retry after reset");
+  delay(200);
+  uc8179CleanRefreshOnce(fb);
 }
 
 // --- Quick updates: talking to the X3 (UC8253 / UC8279d) directly ----------------
@@ -1673,14 +1831,23 @@ void setBleActive(bool active) {
 static void cleanRefresh() {
   const bool uc = supportsQuickUc8179();
   const bool x3 = supportsQuickX3();
+  if (uc) {
+    uc8179CleanRefresh(g_display.getFrameBuffer());
+    g_lutLoaded = Lut::None;
+    g_settlePending = false;
+    g_quickSinceHold = 0;
+    g_lastDisplayMs = millis();
+    g_lastQuickMs = millis();  // the rails are up: idle() drops them kRailsOffAfterMs from now
+    syncShadow(g_display.getFrameBuffer());
+    g_cleanDone = true;
+    return;
+  }
   railsOff();
   if (supportsQuickSsd1677() && g_epdDeepSleep) epdWakeHardware();
-  if (uc) uc8179WaitIdle(false);
-  else if (x3) x3WaitBusy(false);
+  if (x3) x3WaitBusy(false);
   g_display.displayBuffer(x3 ? EInkDisplay::FULL_REFRESH : EInkDisplay::HALF_REFRESH, true);
   epdAfterSdkRefresh();
   syncShadow(g_display.getFrameBuffer());
-  g_fastCount = 0;
   g_cleanDone = true;
 }
 
@@ -1694,11 +1861,12 @@ void show(Refresh mode) {
   }
   // Every update that is not a clean-up refresh is a quick one: typing, moving
   // about and whole-screen changes alike. The flashing clean-up refresh runs
-  // when asked for by name, and on a whole-screen change once enough quick
-  // updates have piled up.
+  // only when asked for by name (every new screen asks for it), and for the
+  // first screen after power-up: the panel still shows whatever was left on it.
+  // It is never slipped in on its own account: a flash in the middle of typing
+  // or of moving along a menu is not what was asked for.
   const bool quick = g_fastFrames > 0 && supportsQuick();
-  bool clean = mode == Refresh::Clean || !g_cleanDone;
-  if (mode == Refresh::Page && g_fastCount >= (quick ? kQuickBeforeClean : kFastBeforeClean)) clean = true;
+  const bool clean = mode == Refresh::Clean || !g_cleanDone;
   const uint32_t start = millis();
   const uint8_t* fb = g_display.getFrameBuffer();
   const Dirty dirty = rehash(fb);
@@ -1736,8 +1904,7 @@ void show(Refresh mode) {
       large = true;
     }
   }
-  ++g_fastCount;
-  if (quick && mode == Refresh::Page && quickBytes > kFastPageMinBytes) {
+  if (quick && (mode == Refresh::ForcePage || (mode == Refresh::Page && quickBytes > kFastPageMinBytes))) {
     const bool ok = uc ? uc8179FactoryPartial(fb) : (x3 ? x3FactoryPartial(fb) : epdFactoryPartial(fb));
     if (!ok) {
       Serial.println("[epd] page partial timed out; cleaning");
@@ -1791,8 +1958,12 @@ void show(Refresh mode) {
   }
   if (uc || x3) {
     railsOff();
-    if (uc) uc8179WaitIdle(false);
-    else x3WaitBusy(false);
+    if (uc) {
+      uc8179WaitIdle(false);
+      uc8179WaitPofCooldown(kUcPofBeforePonMs);  // the SDK powers the rails up itself
+    } else {
+      x3WaitBusy(false);
+    }
   }
   const bool turnOff = uc || BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279;
   const bool window =
@@ -1804,6 +1975,7 @@ void show(Refresh mode) {
     g_display.displayBuffer(EInkDisplay::FAST_REFRESH, turnOff);
   }
   epdAfterSdkRefresh();
+  if (uc) uc8179RecordPof();  // turnOff: the SDK powered the rails down again
   syncShadow(fb);
   Serial.printf("[epd] fast %s %u ms (%u bytes)\n", window ? "window" : "frame",
                 static_cast<unsigned>(millis() - start), static_cast<unsigned>(window ? windowBytes : kRows * kCols));
@@ -2078,6 +2250,7 @@ void restart() {
   setPowerSaving(false);
   endBusyPowerSave();
   parkFrontlight(false);
+  railsOff();
   SdMan.shutdown();
   ESP.restart();
   for (;;) {

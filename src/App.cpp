@@ -98,7 +98,10 @@ bool backPressed() {
   KeyEvent ev;
   while (hw::pollButton(ev) || console::poll(ev)) {
     if (ev.key == Key::BtnBack || ev.key == Key::BtnBackLong) return true;
-    if (ev.key == Key::BtnPower) hw::show(hw::Refresh::Clean);  // refresh works here too
+    if (ev.key == Key::BtnPower) {  // refresh works here too
+      hw::show(hw::Refresh::Clean);
+      hw::parkPanel();
+    }
   }
   return false;
 }
@@ -393,7 +396,8 @@ void App::backlightOverlay() {
       lastDrawnBri = settings_.backlightOn ? settings_.backlightBrightness : 0;
       lastDrawnWarm = settings_.backlightWarmth;
       if (!initialOpen && ++adjustCount >= 4) wantClean = true;
-      const hw::Refresh refreshMode = wantClean ? hw::Refresh::Page : hw::Refresh::Fast;
+      const hw::Refresh refreshMode =
+          initialOpen ? hw::Refresh::ForcePage : (wantClean ? hw::Refresh::Page : hw::Refresh::Fast);
       hw::show(refreshMode);
       if (wantClean) {
         adjustCount = 0;
@@ -575,7 +579,7 @@ void App::backlightOverlay() {
   Serial.println("[light] close");
   if (!saved.empty()) {
     hw::restoreFrameBuffer(saved.data());
-    hw::show(hw::Refresh::Page);
+    hw::show(hw::Refresh::ForcePage);
   }
 }
 
@@ -595,7 +599,8 @@ void App::progress(const char* title, const char* body, hw::Refresh mode) {
   drawStatus("XType");
   ui::drawMessage(c, title, body);
   hw::show(mode);
-  if (mode != hw::Refresh::Clean) hw::parkPanel();
+  // Long work follows, in which idle() does not run: leave the panel powered down.
+  hw::parkPanel();
 }
 
 void App::message(const char* title, const char* body) {
@@ -638,21 +643,21 @@ void App::drawControls(const char* back, const char* ok, bool upDown, const char
 }
 
 int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const std::function<bool(ui::Menu&)>& onIdle,
-                 bool* longBackOut) {
+                 bool* longBackOut, hw::Refresh initialMode) {
   if (longBackOut) *longBackOut = false;
   xcore::Canvas& c = hw::canvas();
   const bool touch = hw::hasTouch();
   const bool showBack = menu.allowBack && menu.title != "XType";
   bool dirty = true;
-  hw::Refresh mode = hw::Refresh::Page;
+  hw::Refresh mode = initialMode;
   bool wasConnected = keyboard::connected();
   uint32_t lastIdle = millis();
   ui::MenuLayout layout;
+  int shownPage = -1;  // the page of a long list last put on the screen
   for (;;) {
     if (keyboard::connected() != wasConnected) {
       wasConnected = keyboard::connected();
-      mode = hw::Refresh::Page;
-      dirty = true;
+      dirty = true;  // the notice in the bar: a change in place, so a quick update
     }
     if (dirty) {
       c.clear();
@@ -660,6 +665,11 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
       drawStatus(ui::plainUi() || menu.title.empty() ? "XType" : menu.title.c_str());
       layout = menu.draw(c, !touch, showBack);
       drawControls("Back", okLabel, true, note);
+      // Moving along the rows is a quick update. Arriving on another page of a
+      // long list changes the whole screen: that gets the whole-screen update
+      // without the flash, as a page turn in a note does.
+      if (shownPage >= 0 && layout.page != shownPage && mode != hw::Refresh::Clean) mode = hw::Refresh::ForcePage;
+      shownPage = layout.page;
       hw::show(mode);
       mode = hw::Refresh::Fast;
       dirty = false;
@@ -674,7 +684,8 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
         if (tev.swipe) {
           if (layout.pages > 1) {
             menu.selected = swipeDir(c, tev) > 0 ? layout.nextPageIndex : layout.prevPageIndex;
-            mode = hw::Refresh::Page;
+            menu.backFocused = false;
+            mode = hw::Refresh::ForcePage;
             dirty = true;
           }
           continue;
@@ -693,7 +704,8 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
         const int pageDir = layout.pageNav.hitTest(tx, ty);
         if (pageDir != 0 && layout.pages > 1) {
           menu.selected = pageDir > 0 ? layout.nextPageIndex : layout.prevPageIndex;
-          mode = hw::Refresh::Page;
+          menu.backFocused = false;
+          mode = hw::Refresh::ForcePage;
           dirty = true;
           continue;
         }
@@ -715,7 +727,6 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
         } else {
           menu.moveDown();
         }
-        mode = hw::Refresh::Page;
         dirty = true;
       } else if ((isSelect(ev) || ev.key == Key::Right) && !ev.repeat) {
         if (menu.backFocused) {
@@ -731,16 +742,14 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
         for (auto& item : menu.items) {
           if (item.label == "Orientation") item.value = xcore::orientationName(settings_.orientation);
         }
-        mode = hw::Refresh::Page;
+        mode = hw::Refresh::Clean;
         dirty = true;
       }
     }
-    if (onIdle && millis() - lastIdle >= 1000) {
+    constexpr uint32_t kIdlePollMs = 400;
+    if (onIdle && millis() - lastIdle >= kIdlePollMs) {
       lastIdle = millis();
-      if (onIdle(menu)) {
-        mode = hw::Refresh::Page;
-        dirty = true;
-      }
+      if (onIdle(menu)) dirty = true;  // rows or values changed in place: a quick update
     }
   }
 }
@@ -751,7 +760,7 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
   bool oskOpen = touch && !keyboard::connected();
   ui::TouchKeyboard osk;
   bool dirty = true;
-  hw::Refresh mode = hw::Refresh::Page;
+  hw::Refresh mode = hw::Refresh::Clean;
   bool wasConnected = keyboard::connected();
   ui::TextEntryLayout layout;
   ui::TextEntryActionsLayout actions;
@@ -759,7 +768,6 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
   for (;;) {
     if (keyboard::connected() != wasConnected) {
       wasConnected = keyboard::connected();
-      mode = hw::Refresh::Page;
       dirty = true;
     }
     if (dirty) {
@@ -833,7 +841,7 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
         return false;
       } else if (isCmdChar(ev, 'o') && !ev.repeat) {
         rotateOrientation();
-        mode = hw::Refresh::Page;
+        mode = hw::Refresh::Clean;
         dirty = true;
       }
     }
@@ -1008,12 +1016,13 @@ void App::editNote() {
   applyLayout();
   bool dirty = true;
   bool firstDraw = true;
-  bool forcePage = true;
+  bool forcePage = false;
   bool wasConnected = keyboard::connected();
   bool wasCaps = keyboard::capsLock();
   bool wasFailed = saveFailed_;
   bool fullWarned = false;
-  bool forceClean = false;
+  bool forceClean = true;
+  bool relaid = false;  // the page was laid out again in place (type size, the bar hidden or shown)
   const bool touch = hw::hasTouch();
   const int topBarH = touch ? ui::kNoteBarH : ui::statusBarHeight();
   int tapCount = 0;
@@ -1056,7 +1065,7 @@ void App::editNote() {
              "Start a new note to keep writing.",
              static_cast<unsigned>(buf_.size() / 1024));
     message("Note is full", body);
-    forcePage = true;
+    forceClean = true;
   };
   for (;;) {
     bool leave = false;
@@ -1162,7 +1171,7 @@ void App::editNote() {
           if (!tev.holdMove) {
             barHidden_ = false;
             applyLayout(true);
-            forcePage = true;
+            relaid = true;
             dirty = true;
           }
           tapCount = 0;
@@ -1412,15 +1421,16 @@ void App::editNote() {
             if (cmd == 's') {
               saveNow();
             } else if (cmd == 'l') {
+              Serial.println("[edit] clean refresh asked for (Ctrl+L)");
               forceClean = true;  // redraw cleanly, clearing ghosting
             } else if (cmd == 'o' && !ev.repeat) {
               rotateOrientation();
               applyLayout();
-              forcePage = true;
+              forceClean = true;
             } else if (cmd == 'f' && !ev.repeat) {
               barHidden_ = !barHidden_;
               applyLayout(true);
-              forcePage = true;
+              relaid = true;  // the whole text moves up or down
             } else if (cmd == 'h' && !ev.repeat) {
               const bool showing = !caretHidden_ || caretPeek_;
               caretHidden_ = showing;
@@ -1457,15 +1467,15 @@ void App::editNote() {
                 edited = editor_.paste(clipboard_.data(), clipboard_.size());
                 full = !edited;
               }
-            } else if (cmd == ',' && !ev.repeat) {
-              settings = true;
+            } else if ((cmd == 'm' || cmd == ',') && !ev.repeat) {
+              settings = true;  // M for menu; the comma is the older key for it
             } else if ((cmd == '=' || cmd == '+' || cmd == '-') && !ev.repeat) {
               const int next = settings_.fontSize + (cmd == '-' ? -1 : 1);
               if (next >= 0 && next < xcore::kNumBodySizes) {
                 settings_.fontSize = next;
                 storage::saveSettings(settings_);
                 applyLayout();
-                forcePage = true;
+                relaid = true;  // the whole page is laid out again
               }
             }
           } else {
@@ -1587,7 +1597,7 @@ void App::editNote() {
       barHidden_ = false;
       applyLayout();
       dirty = true;
-      forcePage = true;
+      forceClean = true;
     }
 
     if (kbSetup) {
@@ -1598,7 +1608,7 @@ void App::editNote() {
       if (noteName_.empty()) return;  // pairing set the note aside and it could not be reopened
       applyLayout();
       dirty = true;
-      forcePage = true;
+      forceClean = true;
     }
 
     // Status-bar changes that happen without a keystroke.
@@ -1686,14 +1696,23 @@ void App::editNote() {
           const size_t nl = strlen(notices);
           if (nl > 0) notices[nl - 1] = '\0';  // the trailing space
           noteBar = ui::drawNoteTopBar(c, noteName_.c_str(), page, oskVisible_, notices, !keyboard::connected(),
-                                       styleMask);
+                                       styleMask, halfPage > 0);
         } else {
           noteBar = {};
           drawStatus(noteName_.c_str(), page, false, false, false, styleMask);
         }
       }
-      if (forceClean) Serial.println("[edit] clean refresh asked for (Ctrl+L)");
-      hw::show(forceClean ? hw::Refresh::Clean : forcePage || scrolled ? hw::Refresh::Page : hw::Refresh::Fast);
+      // Three kinds of update. Arriving in the note (it was just opened, or a
+      // menu over it closed) is a new screen and gets the full refresh, with
+      // its flash. The text moving on by half a page or a page, or being laid
+      // out again, changes the whole screen but is the same place: that gets
+      // the whole-screen update without the flash. Everything else, typing
+      // above all, is a quick update of what changed.
+      hw::show(forceClean            ? hw::Refresh::Clean
+               : scrolled || relaid ? hw::Refresh::ForcePage
+               : forcePage          ? hw::Refresh::Page
+                                    : hw::Refresh::Fast);
+      relaid = false;
       forcePage = false;
       forceClean = false;
       dirty = false;
@@ -1933,7 +1952,7 @@ void App::mainMenu() {
     bool leaveHome = false;
     bool dirty = true;
     bool firstShow = true;
-    hw::Refresh mode = hw::Refresh::Page;
+    hw::Refresh mode = hw::Refresh::Clean;
     uint32_t lastIdle = millis();
     ui::HomeLayout layout;
 
@@ -1973,13 +1992,11 @@ void App::mainMenu() {
           state.selected = (state.selected + total - 1) % total;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if ((isDown(ev) || ev.key == Key::Right) && total > 0) {
           state.selected = (state.selected + 1) % total;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if (isSelect(ev) && !ev.repeat && total > 0) {
           chosen = state.selected;
@@ -1987,7 +2004,7 @@ void App::mainMenu() {
           leaveHome = true;
         } else if (isCmdChar(ev, 'o') && !ev.repeat) {
           rotateOrientation();
-          mode = hw::Refresh::Page;
+          mode = hw::Refresh::Clean;
           dirty = true;
         }
       }
@@ -1999,7 +2016,6 @@ void App::mainMenu() {
           state.keyboard = kb;
           state.backlightOn = bl;
           dirty = true;
-          mode = hw::Refresh::Page;
         }
       }
     }
@@ -2124,6 +2140,7 @@ std::string timezoneShortName(const std::string& posix) {
 void App::settingsMenuText() {
   enum Item { Typeface, Size, Orient, Zone };
   int selected = Typeface;
+  hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
     ui::Menu menu;
     menu.title = "Settings";
@@ -2133,24 +2150,28 @@ void App::settingsMenuText() {
     menu.add("Time zone", timezoneShortName(storage::timezone()));
     menu.selected = selected;
 
-    const int i = runMenu(menu, "Select");
+    const int i = runMenu(menu, "Select", nullptr, {}, nullptr, nextMode);
     if (i < 0) return;
     selected = i;
     switch (i) {
       case Typeface:
         settings_.fontFamily = (settings_.fontFamily + 1) % xcore::fontFamilyCount();
         xcore::setFontFamily(settings_.fontFamily);
+        nextMode = hw::Refresh::Fast;
         break;
       case Size:
         settings_.fontSize = (settings_.fontSize + 1) % xcore::kNumBodySizes;
+        nextMode = hw::Refresh::Fast;
         break;
       case Orient:
         settings_.orientation =
             static_cast<xcore::Orientation>((static_cast<int>(settings_.orientation) + 1) % xcore::kOrientationCount);
         hw::canvas().setOrientation(settings_.orientation);
+        nextMode = hw::Refresh::Clean;
         break;
       case Zone:
         timezoneMenu();
+        nextMode = hw::Refresh::Clean;
         continue;
     }
     storage::saveSettings(settings_);
@@ -2179,7 +2200,7 @@ void App::fontSettingsMenu() {
     bool leave = false;
     bool openTz = false;
     bool dirty = true;
-    hw::Refresh mode = hw::Refresh::Page;
+    hw::Refresh mode = hw::Refresh::Clean;
     ui::SettingsLayout layout;
 
     auto applySetting = [&](ui::SettingsAction act, int val) {
@@ -2215,7 +2236,6 @@ void App::fontSettingsMenu() {
       }
       if (changed) {
         storage::saveSettings(settings_);
-        mode = hw::Refresh::Page;
         dirty = true;
       }
     };
@@ -2244,7 +2264,6 @@ void App::fontSettingsMenu() {
     while (!leave && !openTz) {
       if (keyboard::connected() != wasConnected) {
         wasConnected = keyboard::connected();
-        mode = hw::Refresh::Page;
         dirty = true;
       }
       if (dirty) {
@@ -2296,14 +2315,12 @@ void App::fontSettingsMenu() {
           state.focusedRow = focusedRow;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if (isDown(ev)) {
           focusedRow = (focusedRow + 1) % 5;
           state.focusedRow = focusedRow;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if (ev.key == Key::Left || ev.key == Key::Right) {
           const int dir = (ev.key == Key::Right) ? 1 : -1;
@@ -2323,7 +2340,7 @@ void App::fontSettingsMenu() {
         } else if (isCmdChar(ev, 'o') && !ev.repeat) {
           rotateOrientation();
           state.orientation = static_cast<int>(settings_.orientation);
-          mode = hw::Refresh::Page;
+          mode = hw::Refresh::Clean;
           dirty = true;
         }
       }
@@ -2453,14 +2470,13 @@ bool App::noteSettings() {
 
     ui::NoteSettingsAction chosen = ui::NoteSettingsAction::None;
     bool dirty = true;
-    hw::Refresh mode = hw::Refresh::Page;
+    hw::Refresh mode = hw::Refresh::Clean;
     bool wasConnected = keyboard::connected();
     ui::NoteSettingsLayout layout;
 
     while (chosen == ui::NoteSettingsAction::None) {
       if (keyboard::connected() != wasConnected) {
         wasConnected = keyboard::connected();
-        mode = hw::Refresh::Page;
         dirty = true;
       }
       if (dirty) {
@@ -2496,14 +2512,12 @@ bool App::noteSettings() {
           state.selected = selected;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if ((isDown(ev) || ev.key == Key::Right) && total > 0) {
           selected = (selected + 1) % total;
           state.selected = selected;
           showFocus = true;
           state.showFocus = true;
-          mode = hw::Refresh::Page;
           dirty = true;
         } else if (isSelect(ev) && !ev.repeat && total > 0) {
           if (selected >= total) selected = 0;
@@ -2512,7 +2526,7 @@ bool App::noteSettings() {
           return ev.key == Key::BtnBackLong;
         } else if (isCmdChar(ev, 'o') && !ev.repeat) {
           rotateOrientation();
-          mode = hw::Refresh::Page;
+          mode = hw::Refresh::Clean;
           dirty = true;
         }
       }
@@ -2821,10 +2835,12 @@ void App::bluetoothSwitch(const std::string& addr, const std::string& name) {
 }
 
 void App::bluetoothPair() {
-  progress("Pair a keyboard", "Scanning for keyboards...");
-  if (!BleHid.isRunning() && !keyboard::begin()) {
-    message("Bluetooth is off", "Bluetooth could not be started. Restart the device and try again.");
-    return;
+  if (!BleHid.isRunning()) {
+    progress("Pair a keyboard", "Starting Bluetooth...");
+    if (!keyboard::begin()) {
+      message("Bluetooth is off", "Bluetooth could not be started. Restart the device and try again.");
+      return;
+    }
   }
   // Scanning and pairing allocate from the same heap the open note occupies;
   // give it back for the duration.
@@ -2835,31 +2851,74 @@ void App::bluetoothPair() {
   } resume{this};
   constexpr uint32_t kScanMs = 15000;
   BleHid.startScan(kScanMs);
+  struct SeenDev {
+    std::string addr;
+    std::string name;
+    bool hid = false;
+  };
+  std::vector<SeenDev> seen;
+  std::vector<std::string> addrs;
   ui::Menu menu;
   menu.title = "Pair a keyboard";
-  std::vector<std::string> addrs;
+  menu.badge = "Scanning...";
+  menu.body = "Scanning for nearby Bluetooth keyboards...";
   auto rebuild = [&](ui::Menu& m) {
     if (!BleHid.isScanning()) BleHid.startScan(kScanMs);  // keep looking while this screen is open
+    freeink::DiscoveredDevice snap[freeink::BleKeyboardHost::kMaxDiscovered];
+    const uint8_t n = BleHid.copyDevices(snap, freeink::BleKeyboardHost::kMaxDiscovered);
     bool changed = false;
-    const uint8_t n = BleHid.deviceCount();
     for (uint8_t k = 0; k < n; ++k) {
-      const freeink::DiscoveredDevice& d = BleHid.device(k);
+      const freeink::DiscoveredDevice& d = snap[k];
       if (!d.connectable) continue;
       size_t at = 0;
-      while (at < addrs.size() && addrs[at] != d.addr) ++at;
-      const char* tag = d.hid ? "keyboard" : "";
-      if (at == addrs.size()) {
-        addrs.emplace_back(d.addr);
-        m.add(d.name, tag);
+      while (at < seen.size() && seen[at].addr != d.addr) ++at;
+      if (at == seen.size()) {
+        seen.push_back({d.addr, d.name, d.hid});
         changed = true;
-      } else if (m.items[at].label != d.name || m.items[at].value != tag) {
-        m.items[at].label = d.name;  // the name can arrive after the address
-        m.items[at].value = tag;
-        changed = true;
+      } else {
+        if ((d.hasName || seen[at].name == seen[at].addr) && d.name[0] && seen[at].name != d.name) {
+          seen[at].name = d.name;  // the name can arrive after the address
+          changed = true;
+        }
+        if (d.hid && !seen[at].hid) {
+          seen[at].hid = true;
+          changed = true;
+        }
       }
     }
-    return changed;
+    if (!changed) return false;
+
+    std::string prevAddr;
+    bool keepSelection = false;
+    if (m.selected >= 0 && static_cast<size_t>(m.selected) < addrs.size()) {
+      prevAddr = addrs[static_cast<size_t>(m.selected)];
+      keepSelection = (m.selected > 0) || m.items[static_cast<size_t>(m.selected)].value == "keyboard";
+    }
+
+    addrs.clear();
+    m.items.clear();
+    for (int pass = 0; pass < 2; ++pass) {
+      const bool wantHid = (pass == 0);
+      for (const SeenDev& d : seen) {
+        if (d.hid != wantHid) continue;
+        addrs.push_back(d.addr);
+        m.add(d.name, d.hid ? "keyboard" : "");
+      }
+    }
+    m.badge = "Scanning...";
+    m.body = m.items.empty() ? "Scanning for nearby Bluetooth keyboards..." : "";
+    m.selected = 0;
+    if (keepSelection) {
+      for (size_t idx = 0; idx < addrs.size(); ++idx) {
+        if (addrs[idx] == prevAddr) {
+          m.selected = static_cast<int>(idx);
+          break;
+        }
+      }
+    }
+    return true;
   };
+  rebuild(menu);
   const int i = runMenu(menu, "Pair", "Put the keyboard in pairing mode.", rebuild);
   if (i < 0 || static_cast<size_t>(i) >= addrs.size()) {
     BleHid.stopScan();
@@ -3111,6 +3170,7 @@ void App::showSignIn(const char* url, const char* userCode) {
   }
   ui::drawHintBar(c, "Waiting for approval...   Back: cancel");
   hw::show(hw::Refresh::Clean);
+  hw::parkPanel();  // the wait for approval that follows does not run idle()
 }
 
 // Sync / Save, from the home screen: sync now, or disconnect from Google Drive
@@ -3346,7 +3406,7 @@ void App::sleep(bool userRequested) {
     ui::drawMessage(mc, "Unsaved changes", "Your latest changes could not be written to the SD card. Sleeping now "
                                            "would lose them.\n\nPress the power button again to sleep anyway, or any "
                                            "other key to keep working.");
-    hw::show(hw::Refresh::Page);
+    hw::show(hw::Refresh::Clean);
     hw::parkPanel();
     for (;;) {
       KeyEvent ev;
