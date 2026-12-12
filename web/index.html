@@ -20,8 +20,8 @@
         <div class="topbar-meta">
           <span class="pill" id="build-badge">Loading build manifest…</span>
           <a href="#direct-downloads">Direct .bin files</a>
-          <a href="#whats-new">What&rsquo;s new</a>
           <a href="#compatible-keyboards">Compatible keyboards</a>
+          <a href="#whats-new">What&rsquo;s new</a>
           <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
           <a href="./privacy.html">Privacy Policy</a>
           <a href="./terms.html">Terms</a>
@@ -739,54 +739,9 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
         </div>
       </section>
 
-      <section class="section" id="whats-new" aria-labelledby="news-heading">
-        <div class="section-header">
-          <h2 id="news-heading">What&rsquo;s new</h2>
-        </div>
-        <div class="kb-panel">
-          <p class="kb-intro"><strong>Version v2026.12.12.2</strong> &middot; December 12, 2026 &middot; for every device</p>
-          <ul class="news-list">
-            <li>
-              <strong>Get your writing onto a computer without Google.</strong> Your device can now share its notes over
-              Wi-Fi. Open a web page on your computer or phone, and your notes are there.
-            </li>
-            <li>
-              <strong>Two ways to connect.</strong> The device can make its own small Wi-Fi network for you to join, or
-              it can join the Wi-Fi you already have at home. Both are under <strong>Sync / Save</strong>.
-            </li>
-            <li>
-              <strong>Read and change a note in your browser.</strong> Click a note to open it, fix a word or write
-              more, and press Save. The change is on your device.
-            </li>
-            <li>
-              <strong>Look after your books, too.</strong> From the same page you can add books to the device, copy them
-              off, rename them, move them into folders, or delete them.
-            </li>
-            <li>
-              <strong>Clearer Wi-Fi messages.</strong> If the Wi-Fi signal is too weak, the device now says so, and no
-              longer blames your password.
-            </li>
-            <li>
-              <strong>A list of keyboards that work.</strong> See <a href="#compatible-keyboards">Compatible
-              keyboards</a> below before you buy one.
-            </li>
-            <li>
-              <strong>X4 Pro only:</strong> letters appear on the screen sooner as you type (added earlier today).
-            </li>
-          </ul>
-          <p class="kb-foot">
-            Sharing over Wi-Fi was tested most on the X4 Pro. On the X3 and X4 v1 (USB-C) it starts and shows its
-            screens; on the X4 v2 (&ldquo;Classic&rdquo;) it has not been run on a real device yet. The
-            <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">guide</a> has the steps.
-          </p>
-        </div>
-      </section>
-
-      <section class="section" id="compatible-keyboards" aria-labelledby="keyboards-heading">
-        <div class="section-header">
-          <h2 id="keyboards-heading">Compatible keyboards</h2>
-        </div>
-        <div class="kb-panel">
+      <details class="accordion" id="compatible-keyboards">
+        <summary>Compatible keyboards — Bluetooth keyboards that work with Xteink devices</summary>
+        <div class="accordion-body">
           <p class="kb-intro">
             Xteink devices can only pair with <strong>Bluetooth Low Energy (BLE)</strong> keyboards. Their ESP32-C3 and
             ESP32-S3 chips have a BLE radio and no Bluetooth Classic, which is what many wireless keyboards still use. A
@@ -867,7 +822,100 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
             not been tested with XType.
           </p>
         </div>
-      </section>
+      </details>
+
+      <details class="accordion" id="whats-new">
+        <summary>What&rsquo;s new — what changed in each version</summary>
+        <div class="accordion-body">
+          <p class="kb-intro">Newest first. Updates from before December 10 are listed by their date.</p>
+          <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.12.2</strong> &middot; December 12, 2026</h3>
+            <ul class="news-list">
+              <li><strong>Get your writing onto a computer without Google.</strong> Your device can now share its notes over Wi-Fi. Open a web page on your computer or phone, and your notes are there.</li>
+              <li><strong>Two ways to connect.</strong> The device can make its own small Wi-Fi network for you to join, or it can join the Wi-Fi you already have at home. Both are under <strong>Sync / Save</strong>.</li>
+              <li><strong>Read and change a note in your browser.</strong> Click a note to open it, fix a word or write more, and press Save. The change is on your device.</li>
+              <li><strong>Look after your books, too.</strong> From the same page you can add books to the device, copy them off, rename them, move them into folders, or delete them.</li>
+              <li><strong>Clearer Wi-Fi messages.</strong> If the Wi-Fi signal is too weak, the device now says so, and no longer blames your password.</li>
+              <li><strong>A list of keyboards that work.</strong> See <a href="#compatible-keyboards">Compatible keyboards</a> above before you buy one.</li>
+            </ul>
+            <p class="kb-foot">Sharing over Wi-Fi was tested most on the X4 Pro. On the X3 and X4 v1 (USB-C) it starts and shows its screens; on the X4 v2 (&ldquo;Classic&rdquo;) it has not been run on a real device yet. The <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">guide</a> has the steps.</p>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.12</strong> &middot; December 12, 2026 &middot; X4 Pro only</h3>
+            <ul class="news-list">
+              <li><strong>Faster typing on the X4 Pro.</strong> Letters appear on the screen sooner as you type.</li>
+              <li><strong>You can switch it back.</strong> A new setting, <strong>Typing refresh</strong>, returns to the old way if you prefer it.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.10</strong> &middot; December 10, 2026</h3>
+            <ul class="news-list">
+              <li><strong>A cleaner screen.</strong> Opening a note or a menu now wipes the screen clean, and turning a page no longer flashes.</li>
+              <li><strong>Nothing you type gets lost.</strong> Keys pressed while the screen is busy are kept and shown as soon as it is ready.</li>
+              <li><strong>X4 Pro fix.</strong> Words sometimes did not show up until you stopped typing. They now appear as you type.</li>
+              <li><strong>Easier keyboard pairing.</strong> The list of keyboards fills in by itself as they are found.</li>
+              <li><strong>A new shortcut.</strong> Cmd or Ctrl with M opens the note&rsquo;s menu.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>December 7, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>Delete a note.</strong> Remove a note you no longer want from Note settings. It asks first, so nothing is deleted by accident.</li>
+              <li><strong>Version numbers.</strong> This website now shows each device&rsquo;s version and the date it was last updated.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>December 6, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>A new device.</strong> XType now runs on the Xteink X4 v2 (&ldquo;Classic&rdquo;). It is still being tried out.</li>
+              <li><strong>Bigger text.</strong> A new extra-large size, XXL.</li>
+              <li><strong>Today&rsquo;s date in one word.</strong> Type @today or @time and the date or the time is filled in for you.</li>
+              <li><strong>Two new shortcuts.</strong> Cmd or Ctrl with R cleans up the screen, and with O turns it sideways.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>December 4&ndash;5, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>Format as you type.</strong> Start a line with # to make a heading, or put two stars on each side of a word to make it bold.</li>
+              <li><strong>See what is switched on.</strong> Small B, I and U marks at the top of a note show when bold, italic or underline is on.</li>
+              <li><strong>Faster typing on the X3.</strong> Letters show up about twice as quickly.</li>
+              <li><strong>Cmd and Ctrl do the same things,</strong> whichever kind of keyboard you have.</li>
+              <li><strong>More on the Sync card.</strong> It shows when you last synced and which Wi-Fi it will use.</li>
+              <li><strong>Download the install files</strong> straight from this website, if you would rather install by hand.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>December 2&ndash;3, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>A new device.</strong> XType now runs on the Xteink X3.</li>
+              <li><strong>Try before you install.</strong> You can use XType right here in your web browser.</li>
+              <li><strong>Uses less battery.</strong></li>
+              <li><strong>A Back button</strong> in every menu on the X4.</li>
+              <li><strong>Keep your reading app.</strong> On the X3, CrossPoint Reader can stay installed next to XType.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>November 30, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>Formatting with the keyboard.</strong> Bold, italic, underline, headings and lists, each a key command away.</li>
+              <li><strong>Notes that open elsewhere.</strong> Notes are now saved as Rich Text files, the kind word processors open.</li>
+              <li><strong>Undo and redo.</strong></li>
+              <li><strong>New pages</strong> for choosing your Wi-Fi and for disconnecting Google Drive.</li>
+            </ul>
+          </div>
+          <div class="news-version">
+            <h3 class="news-title"><strong>November 28&ndash;29, 2026</strong></h3>
+            <ul class="news-list">
+              <li><strong>The first version.</strong> Write on the Xteink X4 with a Bluetooth keyboard, and back your notes up to Google Drive.</li>
+              <li><strong>Install from this website</strong> over a USB cable.</li>
+              <li><strong>X4 Pro.</strong> XType runs on it too, with a keyboard on the touch screen.</li>
+              <li><strong>Two apps on one device.</strong> Keep CrossPoint Reader next to XType and switch between them.</li>
+              <li><strong>A guide</strong> to read or print.</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+
 
       <section class="support-bar" aria-label="Support XType">
         <div class="support-copy">

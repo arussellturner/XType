@@ -549,7 +549,7 @@ test("index.html lists compatible keyboards with a source for each", () => {
   const start = html.indexOf('id="compatible-keyboards"');
   assert.ok(start >= 0, "missing #compatible-keyboards section in web/index.html");
   assert.ok(html.includes('href="#compatible-keyboards"'), "missing a link to #compatible-keyboards");
-  const section = html.slice(start, html.indexOf("</section>", start));
+  const section = html.slice(start, html.indexOf("</details>", start));
   assert.ok(/Bluetooth Low Energy \(BLE\)/.test(section), "the section must say that only BLE keyboards pair");
 
   const items = [...section.matchAll(/<li class="kb-item">[\s\S]*?<\/li>/g)].map((m) => m[0]);
@@ -566,29 +566,59 @@ test("index.html lists compatible keyboards with a source for each", () => {
   }
 });
 
-test("index.html says what is new, in a few plain points, for the version being published", () => {
+test("index.html says what is new in each version, in a few plain points, newest first", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const start = html.indexOf('id="whats-new"');
   assert.ok(start >= 0, "missing #whats-new section in web/index.html");
   assert.ok(html.includes('href="#whats-new"'), "missing a link to #whats-new");
-  const section = html.slice(start, html.indexOf("</section>", start));
-  const points = [...section.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
-  assert.ok(points.length >= 3 && points.length <= 8, `a handful of points, not ${points.length}`);
-  for (const point of points) {
-    assert.ok(point.length <= 260, `too long to be simple: ${point.slice(0, 60)}...`);
-    // Plain words: nothing a reader would have to look up.
-    assert.doesNotMatch(point, /\b(firmware|HTTP|RTF|API|BLE|SSID|dBm|endpoint|ESP32|OAuth)\b/, `jargon in: ${point.slice(0, 60)}...`);
+  const section = html.slice(start, html.indexOf("</details>", start));
+  const plain = (t) => t.replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, " ").replace(/\s+/g, " ").trim();
+  const versions = section.split('<div class="news-version">').slice(1);
+  assert.ok(versions.length >= 3, `the earlier versions are listed too, not just ${versions.length}`);
+  for (const block of versions) {
+    const title = plain(/<h3 class="news-title">([\s\S]*?)<\/h3>/.exec(block)?.[1] || "");
+    assert.ok(title.length > 0, "a version without a title");
+    const points = [...block.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => plain(m[0]));
+    assert.ok(points.length >= 1 && points.length <= 8, `${title}: a handful of points, not ${points.length}`);
+    for (const point of points) {
+      assert.ok(point.length <= 260, `${title}: too long to be simple: ${point.slice(0, 60)}...`);
+      // Plain words: nothing a reader would have to look up.
+      assert.doesNotMatch(point, /\b(firmware|HTTP|RTF|API|BLE|SSID|dBm|endpoint|ESP32|OAuth|Markdown|WASM|emulator|binary)\b/i, `${title}: jargon in: ${point.slice(0, 60)}...`);
+    }
   }
-  const named = /Version (v\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)/.exec(section);
-  assert.ok(named, "the section names its version");
-  // With a built bundle beside it, the version named is the one being published.
+  // Newest first: the dates in the titles never go up.
+  const months = { November: 11, December: 12 };
+  const dates = versions.map((block) => {
+    const m = /(November|December) (\d+)(?:[^,]*)?, (\d{4})/.exec(plain(block.slice(0, block.indexOf("</h3>"))));
+    assert.ok(m, "a version title without a date");
+    return Number(m[3]) * 10000 + months[m[1]] * 100 + Number(m[2]);
+  });
+  for (let i = 1; i < dates.length; i++) assert.ok(dates[i] <= dates[i - 1], "versions are not newest first");
+  // The first is the one being published.
+  const named = /Version (v\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)/.exec(versions[0]);
+  assert.ok(named, "the newest entry names its version");
   const manifestPath = path.join(__dirname, "firmware", "manifest.json");
   if (fs.existsSync(manifestPath)) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (manifest.updatedDate === named[1].slice(1, 11).replace(/\./g, "-")) {
-      assert.equal(named[1], manifest.version, "What's new names a version other than the one in the manifest");
-    }
+    assert.equal(named[1], manifest.version, "What's new starts with a version other than the one in the manifest");
   }
+});
+
+test("Compatible keyboards and What's new are closed accordions, What's new last, and their links open them", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const kb = html.indexOf('<details class="accordion" id="compatible-keyboards">');
+  const news = html.indexOf('<details class="accordion" id="whats-new">');
+  assert.ok(kb >= 0 && news >= 0, "both are accordions, and neither starts open");
+  assert.ok(kb < news, "What's new comes after Compatible keyboards");
+  const after = html.slice(html.indexOf("</details>", news));
+  assert.ok(!after.includes('<details class="accordion"'), "What's new is the last accordion on the page");
+  for (const id of ["compatible-keyboards", "whats-new"]) {
+    assert.match(html.slice(html.indexOf(`id="${id}"`)), /^[^>]*>\s*<summary>[^<]+<\/summary>/, `${id} has a summary to click`);
+  }
+  // A closed section cannot be jumped to: the script opens it when its link is used.
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(app, /pageAccordions = \["compatible-keyboards", "whats-new"\]/);
+  assert.match(app, /openPageAccordion\(location\.hash\.slice\(1\)\)/);
 });
 
 test("an image released in the latest release carries that release's version", () => {

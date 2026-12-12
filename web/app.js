@@ -815,9 +815,26 @@ function initEvents() {
     openDirectDownloads();
   });
 
+  // Sections below both views that start closed: a link to one opens it.
+  const pageAccordions = ["compatible-keyboards", "whats-new"];
+  function openPageAccordion(id) {
+    const el = $(id);
+    if (!el || !pageAccordions.includes(id)) return false;
+    el.open = true;
+    requestAnimationFrame(() => el.scrollIntoView());
+    return true;
+  }
+  for (const id of pageAccordions) {
+    for (const link of document.querySelectorAll(`a[href="#${id}"]`)) {
+      link.addEventListener("click", () => openPageAccordion(id));
+    }
+  }
+
   $("nav-flasher").addEventListener("click", () => setSiteView("flasher", true));
   $("nav-emulator").addEventListener("click", () => setSiteView("emulator", true));
   window.addEventListener("hashchange", () => {
+    // These sit below the flasher and the emulator alike: no change of view.
+    if (openPageAccordion(location.hash.slice(1))) return;
     const isEmu = location.hash === "#emulator";
     setSiteView(isEmu ? "emulator" : "flasher", false);
     if (!isEmu && location.hash === "#direct-downloads") {
@@ -829,6 +846,8 @@ function initEvents() {
     setSiteView("emulator", false);
   } else if (location.hash === "#direct-downloads") {
     openDirectDownloads();
+  } else {
+    openPageAccordion(location.hash.slice(1));
   }
 }
 

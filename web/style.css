@@ -2046,5 +2046,20 @@ a:hover {
 }
 
 .news-list li {
+  margin: 0 0 7px;
+}
+
+.news-version {
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.news-title {
   margin: 0 0 9px;
+  font-size: 14.5px;
+  font-weight: 400;
+}
+
+.news-version .kb-foot {
+  margin: 4px 0 8px;
 }
