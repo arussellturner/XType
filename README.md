@@ -183,7 +183,7 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), and **Time zone** (23 global zones saved to `/XType/config.json`) |
+| Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), **Time zone** (23 global zones saved to `/XType/config.json`) and, on the X4 Pro, **Typing refresh**: **Two-step** (what is typed shows sooner, lighter, then darkens) or **One-step** (a single, longer refresh, as before) |
 | Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, and **Forget** rows |
 | Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
 | Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel** |
@@ -359,8 +359,9 @@ changes stay crisp:
 
 - **Typing, cursor movement, highlighting, and moving within a menu**: uses
   XType's short custom waveform over only the region that changed. On the X4 Pro
-  (UC8179) a keystroke takes about 97 ms (measured); its panel is run at its
-  fastest frame rate for these updates (12 frames). On the X4 v1 (USB-C) (SSD1677), the
+  (UC8179) what changes is driven for 12 frames at the panel's fastest frame
+  rate: by default in two steps, the first on the screen in about 55 ms (see
+  below), or in one refresh of about 97 ms (measured). On the X4 v1 (USB-C) (SSD1677), the
   typing waveform runs 4 frames at 50 Hz (~86 ms measured) with zero white-hold
   blink per keystroke, alternating with a trailing 200 Hz `TypeHold` every 8th
   update (`~89 ms`) to keep menus and sustained typing crisp. On the X3
@@ -397,6 +398,24 @@ changes stay crisp:
   up within a few milliseconds of a power-down, the controller reports its
   usual timings but does not drive the panel, which is what keys typed during
   a refresh used to run into.
+- **On the X4 Pro, a quick update goes out as short scans** (covered by host
+  tests, its refreshes timed on an X4 Pro and used there for a short session,
+  not yet for long writing). After [InkBoy](https://github.com/kuslota/InkBoy), every pixel that
+  changes is given a budget of drive frames (the same 12), kept per pixel in
+  software, and the panel is refreshed in short scans that drive only the
+  pixels with budget left. The first scan is 4 frames and runs at once; the
+  scan that finishes the job runs while XType waits for the next key, and a key
+  typed before then joins it instead of waiting. The two refreshes take 47.5 ms
+  and 68.6 ms (measured), so a keystroke should be on the screen, lightly, in
+  about 55 ms instead of 97, and fully driven at about 125 ms instead of 97
+  (typing itself has not been timed). A pixel turned back before it arrived (the caret
+  moving on) is driven back only as far as it had come. **Settings → Typing
+  refresh** chooses between this (**Two-step**) and single refreshes
+  (**One-step**), and the choice is kept; `xt pipe 0|1` on the USB console
+  does the same for the session. Per update the panel spends 13 to 18% longer
+  refreshing in two steps than in one (measured); what that costs the battery
+  has not been measured. No other device has the scans. See
+  [docs/scan-pipeline.md](docs/scan-pipeline.md).
 
 Button presses and keys made while the screen is updating are queued, so you
 can type ahead of the display.
@@ -501,6 +520,12 @@ note at the cursor.
   a clean refresh now runs on every new screen and never on a count of
   updates. The waveforms were written from the controllers' documentation and
   timed on the device.
+- The X4 Pro's quick updates as short scans with per-pixel drive budgets: the
+  bookkeeping is covered by host tests against a model of the controller's two
+  image memories, and it runs on an X4 Pro, where its refreshes were timed and
+  it was used for a short session. Not yet known: how text, the caret's trail
+  and unchanged paper look after a long run of typing, and what it costs the
+  battery.
 - The rules for which update a screen change gets (quick, page flip, clean
   refresh), the Back arrow on the first page only, and `Cmd/Ctrl+M`: used on
   the X4 Pro. On the X3, X4 v1 (USB-C) and X4 v2 ("Classic") they are the same
@@ -542,7 +567,10 @@ testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 runs the card self-test, `xt info` reports memory, battery percentage/voltage (mV), and Bluetooth state, `xt tz`
 sets the time zone, `xt time` shows the clock, `xt lut N` tries a frame count
 for the quick screen updates, `xt pll N` tries a frame-rate setting for them on
-the X4 Pro, `xt keylog 1` logs every report the keyboard sends and the key it
+the X4 Pro, `xt pipe 0|1` switches the X4 Pro's quick updates between single
+refreshes and short scans (`xt pipe` alone reports scan timings, `xt scan N`
+sets the length of a change's first scan, `xt scanbench` times refreshes that
+drive nothing), `xt keylog 1` logs every report the keyboard sends and the key it
 becomes (off by default: it puts what is typed in the log), `xt epd` reads the display controller's status
 and factory settings, `xt replay` / `xt replaystat` measure how promptly keys reach the app, `xt kb`
 asks the keyboard whether it is there and dumps recent raw HID reports/decoder
@@ -580,6 +608,10 @@ PlatformIO's packages in `~/.platformio`.
 
 XType is licensed under the [MIT License](LICENSE).
 
+- [InkBoy](https://github.com/kuslota/InkBoy) (MIT), and
+  [PaperBoy](https://gitlab.com/zephray/paperboy) before it, for the idea
+  behind the X4 Pro's two-step typing refresh: a drive budget kept for every
+  pixel in software, spent over short scans. No code was taken from either.
 - [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) (MIT) for the X3 / X4 v1 (USB-C) / X4 v2 ("Classic") / X4 Pro
   display, input, storage and Bluetooth host drivers, and
   [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)

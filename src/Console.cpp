@@ -213,6 +213,25 @@ void run(char* line) {
   } else if (strncmp(cmd, "pll ", 4) == 0) {
     hw::setUcFrameRate(static_cast<int>(strtol(cmd + 4, nullptr, 0)));
     Serial.printf("OK frame-rate setting %ld for quick updates (not saved)\n", strtol(cmd + 4, nullptr, 0));
+  } else if (strcmp(cmd, "pipe") == 0 || strcmp(cmd, "scan") == 0) {
+    hw::printScanStatus();
+  } else if (strncmp(cmd, "pipe ", 5) == 0) {
+    hw::setScanMode(atoi(cmd + 5) != 0);
+    Serial.printf("OK quick updates as %s (not saved)\n",
+                  hw::scanMode() ? "short scans with per-pixel budgets" : "single refreshes");
+  } else if (strncmp(cmd, "scan ", 5) == 0) {
+    int first = -1, longest = -1, overdrive = -1, margin = -1;
+    if (sscanf(cmd + 5, "%d %d %d %d", &first, &longest, &overdrive, &margin) < 1) {
+      Serial.println("ERR usage: xt scan <first frames> [longest scan] [overdrive] [turn-back margin]");
+    } else {
+      hw::setScanTuning(first, longest, overdrive, margin);
+      hw::printScanStatus();
+    }
+  } else if (strncmp(cmd, "scansave ", 9) == 0) {
+    hw::setScanClockSave(atoi(cmd + 9) != 0);
+    Serial.printf("OK CPU clock %s during a scan's refresh (not saved)\n", atoi(cmd + 9) ? "lowered" : "left alone");
+  } else if (strcmp(cmd, "scanbench") == 0) {
+    hw::benchScans();
   } else if (strncmp(cmd, "txwait ", 7) == 0) {
     g_logWaitMs = static_cast<uint32_t>(strtoul(cmd + 7, nullptr, 0));
     Serial.printf("OK log lines wait up to %u ms for the port (not saved)\n", static_cast<unsigned>(g_logWaitMs));

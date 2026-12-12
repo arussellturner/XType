@@ -157,6 +157,7 @@ void App::begin() {
   settings_ = storage::loadSettings();
   hw::canvas().setOrientation(settings_.orientation);
   hw::setFastFrames(hw::defaultFastFrames());
+  if (settings_.typingRefresh >= 0) hw::setScanMode(settings_.typingRefresh == 1);
   xcore::setFontFamily(settings_.fontFamily);
   hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
   editor_.setClockProvider([](bool wantTime, void*) -> std::string {
@@ -2138,7 +2139,7 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Item { Typeface, Size, Orient, Zone };
+  enum Item { Typeface, Size, Orient, Zone, TypingRefresh };
   int selected = Typeface;
   hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
@@ -2148,6 +2149,10 @@ void App::settingsMenuText() {
     menu.add("Font size", kSizeNames[settings_.fontSize]);
     menu.add("Orientation", xcore::orientationName(settings_.orientation));
     menu.add("Time zone", timezoneShortName(storage::timezone()));
+    // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
+    // one (a single, longer refresh). The last row, and only on the X4 Pro, so
+    // the rows above keep their places.
+    if (hw::scanModeAvailable()) menu.add("Typing refresh", hw::scanMode() ? "Two-step" : "One-step");
     menu.selected = selected;
 
     const int i = runMenu(menu, "Select", nullptr, {}, nullptr, nextMode);
@@ -2173,6 +2178,11 @@ void App::settingsMenuText() {
         timezoneMenu();
         nextMode = hw::Refresh::Clean;
         continue;
+      case TypingRefresh:
+        hw::setScanMode(!hw::scanMode());
+        settings_.typingRefresh = hw::scanMode() ? 1 : 0;
+        nextMode = hw::Refresh::Fast;
+        break;
     }
     storage::saveSettings(settings_);
   }

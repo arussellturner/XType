@@ -743,6 +743,8 @@ Settings loadSettings() {
   s.backlightBrightness = bri < 0 ? 0 : (bri > 100 ? 100 : bri);
   const int warm = doc["backlightWarmth"] | s.backlightWarmth;
   s.backlightWarmth = warm < 0 ? 0 : (warm > 100 ? 100 : warm);
+  const int typing = doc["typingRefresh"] | -1;
+  if (typing == 0 || typing == 1) s.typingRefresh = typing;
   return s;
 }
 
@@ -758,6 +760,7 @@ bool saveSettings(const Settings& s) {
   doc["backlightOn"] = s.backlightOn;
   doc["backlightBrightness"] = s.backlightBrightness;
   doc["backlightWarmth"] = s.backlightWarmth;
+  if (s.typingRefresh >= 0) doc["typingRefresh"] = s.typingRefresh;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

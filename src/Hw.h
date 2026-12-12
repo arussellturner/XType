@@ -50,6 +50,30 @@ int defaultFastFrames();
 // updates; negative leaves the controller's own (50 Hz).
 void setUcFrameRate(int pll);
 int fastFrames();
+// X4 Pro (UC8179) only: how the quick updates are driven. On (the default), a
+// change is given a per-pixel budget of drive frames and goes out as a run of
+// short scans: the first within show(), so that it is on the screen sooner,
+// the rest from idle() between keystrokes, joined by whatever changes
+// meanwhile. Off, each quick update is a single refresh that drives all its
+// frames at once, as on every other device (where this does nothing).
+void setScanMode(bool on);
+bool scanMode();
+// Whether this device has the choice at all (an X4 Pro with the UC8179 panel,
+// after its first refresh): Settings offers it only then.
+bool scanModeAvailable();
+// Whether the CPU clock is lowered while a scan's refresh runs, as it is during
+// a single refresh.
+void setScanClockSave(bool on);
+// Frames in the first scan of a change (0: no short first scan), the longest
+// scan, how far past its budget a pixel may be driven so that a scan finishes
+// others, and the extra frames for a pixel turned back mid-way. Negative
+// leaves a value as it is.
+void setScanTuning(int firstFrames, int maxFrames, int overdrive, int reverseMargin);
+// Over the USB console: the scan settings and timings since last asked; and a
+// timing of refreshes of every shape that drive nothing, to see what a scan
+// costs beyond its frames.
+void printScanStatus();
+void benchScans();
 // Diagnostics over the USB console: prints the panel controller's status and
 // factory settings; sets the VCOM value the quick updates write (negative:
 // leave the controller's own).

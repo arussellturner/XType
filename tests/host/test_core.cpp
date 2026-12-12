@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "xcore/Canvas.h"
+#include "xcore/DrivePlan.h"
 #include "xcore/Editor.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
@@ -3687,6 +3688,425 @@ static void testMenuBodyConfirm() {
   ui::setPlainUi(wasPlain);
 }
 
+
+// --- Per-pixel drive budgets (DrivePlan) ---------------------------------------------
+
+namespace {
+
+// A panel and its controller, as the planner assumes them: two image memories,
+// and a refresh that drives a pixel of the window towards its value in the new
+// image for as long as the old image differs from it there. `level` is where a
+// pixel's pigment is: 0 white, `full` black.
+struct SimPanel {
+  int stride = 0, rows = 0, full = 12;
+  std::vector<uint8_t> target, planes, rowState;
+  std::vector<uint8_t> oldRam, newRam;
+  std::vector<int> level;
+  std::vector<int> wasted;  // frames a pixel was driven while already at the end
+  DrivePlanner plan;
+  int scans = 0;
+  int sentNew = 0;
+  std::vector<int> scanFrames;
+
+  SimPanel(int strideBytes, int rowCount, int fullFrames) : stride(strideBytes), rows(rowCount), full(fullFrames) {
+    const size_t bytes = static_cast<size_t>(stride) * rows;
+    target.assign(bytes, 0xFF);
+    planes.assign(DrivePlanner::planeBytes(stride, rows), 0xAA);  // begin() must clear these
+    rowState.assign(DrivePlanner::rowStateBytes(rows), 0xAA);
+    oldRam.assign(bytes, 0xFF);
+    newRam.assign(bytes, 0xFF);
+    level.assign(bytes * 8, 0);
+    wasted.assign(bytes * 8, 0);
+    plan.begin(target.data(), planes.data(), rowState.data(), stride, rows);
+  }
+
+  static bool bit(const std::vector<uint8_t>& v, int stride, int x, int y) {
+    return (v[static_cast<size_t>(y) * stride + x / 8] >> (7 - x % 8)) & 1;
+  }
+
+  // Runs one scan the way the driver does. False when nothing is left.
+  bool scan(const DriveConfig& cfg) {
+    DriveScan s;
+    if (!plan.plan(cfg, &s)) return false;
+    CHECK(s.frames >= 1 && s.frames <= cfg.maxFrames && s.frames <= DrivePlanner::kMaxFrames);
+    CHECK(s.r0 >= 0 && s.r1 < rows && s.c0 >= 0 && s.c1 < stride && s.r0 <= s.r1 && s.c0 <= s.c1);
+    std::vector<uint8_t> row(static_cast<size_t>(s.cols()));
+    uint32_t driven = 0;
+    for (int r = s.r0; r <= s.r1; ++r) {
+      const size_t off = static_cast<size_t>(r) * stride + s.c0;
+      if (s.sendNew) memcpy(&newRam[off], &target[off], row.size());
+      plan.oldRow(r, s.c0, s.cols(), row.data());
+      memcpy(&oldRam[off], row.data(), row.size());
+    }
+    if (s.sendNew) ++sentNew;
+    for (int r = s.r0; r <= s.r1; ++r) {
+      for (int x = s.c0 * 8; x < (s.c1 + 1) * 8; ++x) {
+        const bool was = bit(oldRam, stride, x, r);
+        const bool now = bit(newRam, stride, x, r);
+        const int left = plan.framesLeft(x, r);
+        // Exactly the pixels with budget left are driven, towards the target.
+        CHECK((was != now) == (left > 0));
+        if (was == now) continue;
+        CHECK(now == bit(target, stride, x, r));
+        ++driven;
+        int& l = level[static_cast<size_t>(r) * stride * 8 + x];
+        const int room = now ? l : full - l;  // bit 1 = white = level 0
+        const int moved = s.frames < room ? s.frames : room;
+        l += now ? -moved : moved;
+        wasted[static_cast<size_t>(r) * stride * 8 + x] += s.frames - moved;
+      }
+    }
+    CHECK(driven == s.pixels);
+    plan.complete(s);
+    ++scans;
+    scanFrames.push_back(s.frames);
+    return true;
+  }
+
+  // A scan that refreshes the whole panel (the driver's hold scans): the old
+  // image has to be right everywhere, not only in the scan's window.
+  bool scanWhole(const DriveConfig& cfg) {
+    DriveScan s;
+    if (!plan.plan(cfg, &s, true)) return false;
+    int r0 = s.r0, r1 = s.r1, c0 = s.c0, c1 = s.c1;
+    int sr0, sr1, sc0, sc1;
+    if (plan.oldStale(&sr0, &sr1, &sc0, &sc1)) {
+      r0 = std::min(r0, sr0);
+      r1 = std::max(r1, sr1);
+      c0 = std::min(c0, sc0);
+      c1 = std::max(c1, sc1);
+    }
+    std::vector<uint8_t> row(static_cast<size_t>(c1 - c0 + 1));
+    for (int r = r0; r <= r1; ++r) {
+      plan.oldRow(r, c0, c1 - c0 + 1, row.data());
+      memcpy(&oldRam[static_cast<size_t>(r) * stride + c0], row.data(), row.size());
+    }
+    plan.oldSynced();
+    if (s.sendNew) {
+      for (int r = s.r0; r <= s.r1; ++r) {
+        const size_t off = static_cast<size_t>(r) * stride + s.c0;
+        memcpy(&newRam[off], &target[off], static_cast<size_t>(s.cols()));
+      }
+    }
+    uint32_t driven = 0;
+    for (int r = 0; r < rows; ++r) {
+      for (int x = 0; x < stride * 8; ++x) {
+        const bool was = bit(oldRam, stride, x, r);
+        const bool now = bit(newRam, stride, x, r);
+        CHECK((was != now) == (plan.framesLeft(x, r) > 0));
+        if (was == now) continue;
+        CHECK(now == bit(target, stride, x, r));
+        ++driven;
+        int& l = level[static_cast<size_t>(r) * stride * 8 + x];
+        const int room = now ? l : full - l;
+        const int moved = s.frames < room ? s.frames : room;
+        l += now ? -moved : moved;
+      }
+    }
+    CHECK(driven == s.pixels && driven == plan.pendingPixels());
+    plan.complete(s);
+    ++scans;
+    return true;
+  }
+
+  // A page turn by the panel's own waveform, taking over whatever is on its
+  // way: it drives in full every pixel whose old and new images differ, and
+  // leaves the rest alone, so those had better be where the page wants them.
+  void pageTurn(const std::vector<uint8_t>& page) {
+    int r0, r1, c0, c1;
+    if (plan.oldStale(&r0, &r1, &c0, &c1)) {
+      std::vector<uint8_t> row(static_cast<size_t>(c1 - c0 + 1));
+      for (int r = r0; r <= r1; ++r) {
+        plan.takeoverOldRow(r, c0, c1 - c0 + 1, page.data(), row.data());
+        memcpy(&oldRam[static_cast<size_t>(r) * stride + c0], row.data(), row.size());
+      }
+    }
+    newRam = page;
+    int stranded = 0;
+    for (int y = 0; y < rows; ++y) {
+      for (int x = 0; x < stride * 8; ++x) {
+        const int want = bit(page, stride, x, y) ? 0 : full;
+        int& l = level[static_cast<size_t>(y) * stride * 8 + x];
+        if (bit(oldRam, stride, x, y) != bit(newRam, stride, x, y)) {
+          l = want;
+        } else if (l != want) {
+          ++stranded;
+        }
+      }
+    }
+    CHECK(stranded == 0);
+    oldRam = page;
+    plan.reset(page.data());
+  }
+
+  // What the driver does once nothing is pending.
+  void syncOld() {
+    int r0, r1, c0, c1;
+    if (!plan.oldStale(&r0, &r1, &c0, &c1)) return;
+    for (int r = r0; r <= r1; ++r) {
+      const size_t off = static_cast<size_t>(r) * stride + c0;
+      memcpy(&oldRam[off], &target[off], static_cast<size_t>(c1 - c0 + 1));
+    }
+    plan.oldSynced();
+  }
+
+  int drain(const DriveConfig& cfg) {
+    int n = 0;
+    while (scan(cfg)) {
+      ++n;
+      if (n > 10000) break;
+    }
+    CHECK(n <= 10000);
+    syncOld();
+    return n;
+  }
+
+  // Everything has arrived: both memories hold the frame, and so does the pigment.
+  void checkSettled(const std::vector<uint8_t>& fb) {
+    CHECK(!plan.pending());
+    CHECK(target == fb);
+    CHECK(oldRam == fb);
+    CHECK(newRam == fb);
+    int wrong = 0;
+    for (int y = 0; y < rows; ++y) {
+      for (int x = 0; x < stride * 8; ++x) {
+        const int want = bit(fb, stride, x, y) ? 0 : full;
+        if (level[static_cast<size_t>(y) * stride * 8 + x] != want) ++wrong;
+      }
+    }
+    CHECK(wrong == 0);
+  }
+};
+
+void setPixel(std::vector<uint8_t>& fb, int stride, int x, int y, bool black) {
+  uint8_t& b = fb[static_cast<size_t>(y) * stride + x / 8];
+  const uint8_t m = static_cast<uint8_t>(0x80u >> (x % 8));
+  b = black ? static_cast<uint8_t>(b & ~m) : static_cast<uint8_t>(b | m);
+}
+
+void fillRectFb(std::vector<uint8_t>& fb, int stride, int x, int y, int w, int h, bool black) {
+  for (int yy = y; yy < y + h; ++yy) {
+    for (int xx = x; xx < x + w; ++xx) setPixel(fb, stride, xx, yy, black);
+  }
+}
+
+}  // namespace
+
+static void testDrivePlanner() {
+  const int stride = Canvas::kPanelStride;
+  const int rows = Canvas::kPanelH;
+  DriveConfig cfg;  // 12 frames, first scan 4
+  // A keystroke on an idle panel: a short first scan, then one that finishes.
+  {
+    SimPanel sim(stride, rows, cfg.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    CHECK(!sim.plan.pending());
+    DriveScan none;
+    CHECK(!sim.plan.plan(cfg, &none));
+    fillRectFb(fb, stride, 101, 200, 14, 22, true);
+    CHECK(sim.plan.merge(fb.data(), cfg, 0, rows - 1) == 14u * 22u);
+    CHECK(sim.plan.pendingPixels() == 14u * 22u);
+    DriveScan s;
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.frames == 4 && s.sendNew && s.bands == 1 && s.pixels == 14u * 22u);
+    CHECK(s.r0 == 200 && s.r1 == 221 && s.c0 == 12 && s.c1 == 14);
+    CHECK(sim.scan(cfg));
+    CHECK(sim.plan.framesLeft(101, 200) == 8 && sim.plan.framesLeft(100, 200) == 0);
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.frames == 8 && !s.sendNew);  // the new image is already in the controller
+    CHECK(sim.drain(cfg) == 1);
+    CHECK(sim.scans == 2 && sim.sentNew == 1);
+    sim.checkSettled(fb);
+    // Nothing was driven past its budget, and nothing else was driven at all.
+    CHECK(std::all_of(sim.wasted.begin(), sim.wasted.end(), [](int w) { return w == 0; }));
+    // The same frame again changes nothing.
+    CHECK(sim.plan.merge(fb.data(), cfg, 0, rows - 1) == 0);
+    CHECK(!sim.plan.pending());
+  }
+  // A second key while the first is on its way joins the next scan, which stays
+  // short; the scan after that finishes both, the first key a little overdriven.
+  {
+    SimPanel sim(stride, rows, cfg.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    fillRectFb(fb, stride, 96, 100, 10, 20, true);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.scan(cfg));  // 4 frames: 8 left
+    fillRectFb(fb, stride, 110, 100, 10, 20, true);
+    sim.plan.merge(fb.data(), cfg, 100, 119);
+    DriveScan s;
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.frames == 4 && s.sendNew && s.pixels == 400u);
+    CHECK(sim.scan(cfg));  // first key 4 left, second 8 left
+    CHECK(sim.plan.framesLeft(96, 100) == 4 && sim.plan.framesLeft(110, 100) == 8);
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.frames == 8 && !s.sendNew);  // 4 + overdrive 4
+    CHECK(sim.drain(cfg) == 1);
+    sim.checkSettled(fb);
+    const int worst = *std::max_element(sim.wasted.begin(), sim.wasted.end());
+    CHECK(worst == 4);
+    // With no overdrive allowed the same takes one more scan and wastes nothing.
+    SimPanel strict(stride, rows, cfg.frames);
+    DriveConfig tight = cfg;
+    tight.overdrive = 0;
+    std::vector<uint8_t> fb2(strict.target.size(), 0xFF);
+    fillRectFb(fb2, stride, 96, 100, 10, 20, true);
+    strict.plan.merge(fb2.data(), tight, 0, rows - 1);
+    CHECK(strict.scan(tight));
+    fillRectFb(fb2, stride, 110, 100, 10, 20, true);
+    strict.plan.merge(fb2.data(), tight, 0, rows - 1);
+    CHECK(strict.drain(tight) == 3);
+    strict.checkSettled(fb2);
+    CHECK(*std::max_element(strict.wasted.begin(), strict.wasted.end()) == 0);
+  }
+  // firstFrames 0: one scan per change, as the single-shot update did.
+  {
+    DriveConfig one = cfg;
+    one.firstFrames = 0;
+    SimPanel sim(stride, rows, one.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    fillRectFb(fb, stride, 300, 40, 9, 9, true);
+    sim.plan.merge(fb.data(), one, 0, rows - 1);
+    CHECK(sim.drain(one) == 1);
+    CHECK(sim.scanFrames[0] == 12);
+    sim.checkSettled(fb);
+  }
+  // A pixel turned back on its way is driven back as far as it had come, and a
+  // margin: the caret that moves on before it was fully drawn.
+  {
+    SimPanel sim(stride, rows, cfg.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    fillRectFb(fb, stride, 400, 300, 2, 20, true);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.scan(cfg));  // 4 of 12 frames towards black
+    fillRectFb(fb, stride, 400, 300, 2, 20, false);
+    CHECK(sim.plan.merge(fb.data(), cfg, 0, rows - 1) == 40);
+    CHECK(sim.plan.framesLeft(400, 300) == 4 + cfg.reverseMargin);
+    DriveScan s;
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.sendNew && s.frames == 4);
+    sim.drain(cfg);
+    sim.checkSettled(fb);
+    CHECK(*std::max_element(sim.wasted.begin(), sim.wasted.end()) == cfg.reverseMargin);
+    // Turned back before any scan: it never moved, and is given only the margin.
+    fillRectFb(fb, stride, 8, 8, 8, 8, true);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    fillRectFb(fb, stride, 8, 8, 8, 8, false);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.plan.framesLeft(8, 8) == cfg.reverseMargin);
+    sim.drain(cfg);
+    sim.checkSettled(fb);
+  }
+  // Two changes far apart: one window if the box around both is small, else a
+  // band at a time, each finished in a single scan.
+  {
+    SimPanel sim(stride, rows, cfg.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    fillRectFb(fb, stride, 16, 10, 8, 10, true);
+    fillRectFb(fb, stride, 48, 60, 8, 10, true);  // box: 5 bytes x 60 rows
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    DriveScan s;
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.bands == 2 && s.r0 == 10 && s.r1 == 69 && s.c0 == 2 && s.c1 == 6 && s.frames == 4);
+    CHECK(sim.drain(cfg) == 2);
+    sim.checkSettled(fb);
+
+    fillRectFb(fb, stride, 0, 0, 800, 6, true);       // a bar across the top
+    fillRectFb(fb, stride, 0, 470, 800, 6, true);     // and one across the bottom
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.bands == 2 && s.r0 == 0 && s.r1 == 5 && s.frames == 12 && s.sendNew);
+    CHECK(sim.scan(cfg));
+    CHECK(sim.plan.plan(cfg, &s));
+    CHECK(s.bands == 1 && s.r0 == 470 && s.r1 == 475 && s.frames == 12 && s.sendNew);
+    CHECK(sim.drain(cfg) == 1);
+    sim.checkSettled(fb);
+
+    // Asked for as a whole (a refresh of the full panel), the same two bars go
+    // out together.
+    fillRectFb(fb, stride, 0, 0, 800, 6, false);
+    fillRectFb(fb, stride, 0, 470, 800, 6, false);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.plan.plan(cfg, &s, true));
+    CHECK(s.bands == 2 && s.r0 == 0 && s.r1 == 475 && s.c0 == 0 && s.c1 == stride - 1 && s.frames == 4);
+    CHECK(s.pixels == 2u * 800u * 6u);
+    sim.drain(cfg);
+    sim.checkSettled(fb);
+  }
+  // A refresh that takes over mid-flight: pixels on their way read as the
+  // opposite of the new frame, everything else as shown.
+  {
+    SimPanel sim(stride, rows, cfg.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    fillRectFb(fb, stride, 80, 50, 16, 4, true);
+    sim.plan.merge(fb.data(), cfg, 0, rows - 1);
+    CHECK(sim.scan(cfg));
+    int r0, r1, c0, c1;
+    CHECK(sim.plan.oldStale(&r0, &r1, &c0, &c1));
+    CHECK(r0 == 50 && r1 == 53 && c0 == 10 && c1 == 11);
+    std::vector<uint8_t> page(sim.target.size(), 0xFF);
+    fillRectFb(page, stride, 88, 50, 16, 4, true);  // half of them stay black, half go white
+    uint8_t out[4];
+    sim.plan.takeoverOldRow(50, 9, 4, page.data(), out);
+    CHECK(out[0] == 0xFF);  // untouched paper
+    CHECK(out[1] == 0x00);  // on its way to black, white in the page: reads black
+    CHECK(out[2] == 0xFF);  // on its way to black, black in the page: reads white
+    CHECK(out[3] == 0xFF);  // black in the page but never driven: still shows white
+    sim.plan.reset(page.data());
+    CHECK(!sim.plan.pending() && !sim.plan.oldStale(&r0, &r1, &c0, &c1));
+    CHECK(sim.target == page);
+    CHECK(sim.plan.framesLeft(80, 50) == 0);
+    DriveScan s;
+    CHECK(!sim.plan.plan(cfg, &s));
+  }
+  // Random frames, merged between scans, on panels whose rows are not a whole
+  // number of words; whatever happens, the pigment ends where the frame says
+  // and no pixel is driven much past its budget.
+  for (uint32_t seed = 1; seed <= 24; ++seed) {
+    std::mt19937 rng(seed);
+    const int st = 3 + static_cast<int>(rng() % 15);
+    const int rw = 20 + static_cast<int>(rng() % 60);
+    DriveConfig fc;
+    fc.frames = static_cast<uint8_t>(1 + rng() % 15);
+    fc.firstFrames = static_cast<uint8_t>(rng() % 6);
+    fc.maxFrames = static_cast<uint8_t>(1 + rng() % 15);
+    fc.overdrive = static_cast<uint8_t>(rng() % 6);
+    fc.reverseMargin = static_cast<uint8_t>(rng() % 4);
+    fc.bandGapRows = static_cast<uint16_t>(rng() % 12);
+    fc.unionBytes = 16 + rng() % 400;
+    SimPanel sim(st, rw, fc.frames);
+    std::vector<uint8_t> fb(sim.target.size(), 0xFF);
+    for (int step = 0; step < 300; ++step) {
+      const int kind = static_cast<int>(rng() % 10);
+      if (kind < 4) {
+        const int w = 1 + static_cast<int>(rng() % 24);
+        const int h = 1 + static_cast<int>(rng() % 12);
+        const int x = static_cast<int>(rng() % (st * 8 - w + 1 > 0 ? st * 8 - w + 1 : 1));
+        const int y = static_cast<int>(rng() % (rw - h + 1));
+        fillRectFb(fb, st, x, y, w < st * 8 - x ? w : st * 8 - x, h, rng() % 2 == 0);
+        sim.plan.merge(fb.data(), fc, 0, rw - 1);
+      } else if (kind < 8) {
+        sim.scan(fc);
+      } else if (kind < 9) {
+        if (rng() % 3 == 0) {
+          // The page turns under whatever is on its way (a change in between
+          // that was merged but never scanned is taken over too).
+          if (rng() % 2 == 0) fillRectFb(fb, st, 0, static_cast<int>(rng() % rw), st * 8, 1, rng() % 2 == 0);
+          sim.pageTurn(fb);
+          sim.checkSettled(fb);
+        } else {
+          sim.scanWhole(fc);
+        }
+      } else {
+        sim.drain(fc);
+        sim.checkSettled(fb);
+      }
+    }
+    sim.drain(fc);
+    sim.checkSettled(fb);
+    CHECK(sim.plan.pendingPixels() == 0);
+  }
+}
+
 int main() {
   testUtf8();
   testFonts();
@@ -3718,6 +4138,7 @@ int main() {
   testTouchKeyboard();
   testHidKeyboard();
   testUtil();
+  testDrivePlanner();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

@@ -11,6 +11,12 @@
 //   xt sdtest <cycles>                      SD card write/verify self-test
 //   xt lut <frames>                         quick-refresh length for this session (0 = panel default)
 //   xt epd                                  the display controller's status and factory settings
+//   xt pipe [0|1]                           X4 Pro only: quick updates as short scans with per-pixel budgets
+//                                           (1), or as single refreshes (0); alone, the settings and scan timings
+//   xt scan <first> [max] [over] [margin]   X4 Pro: frames in a change's first scan (0 = no short first scan),
+//                                           longest scan, overdrive allowed, turn-back margin
+//   xt scansave <0|1>                       X4 Pro: lower the CPU clock while a scan's refresh runs
+//   xt scanbench                            X4 Pro: time refreshes that drive nothing, of several shapes
 //   xt kb                                   ask the keyboard for its key report; dump counters & recent HID trace
 //   xt kbreconnect                          disconnect and reconnect the active BLE keyboard
 //   xt splash                               show the sleep screen without sleeping

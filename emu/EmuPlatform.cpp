@@ -327,6 +327,7 @@ void saveStore() {
   out += "blOn=" + std::to_string(g_store.settings.backlightOn ? 1 : 0) + "\n";
   out += "blBright=" + std::to_string(g_store.settings.backlightBrightness) + "\n";
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
+  out += "typingRefresh=" + std::to_string(g_store.settings.typingRefresh) + "\n";
   out += "tz=" + hexEncode(g_store.tz) + "\n";
   out += "driveSignedIn=" + std::to_string(g_store.driveSignedIn ? 1 : 0) + "\n";
   out += "driveLastSyncedAt=" + std::to_string(g_store.driveLastSyncedAt) + "\n";
@@ -490,6 +491,9 @@ void ensureLoaded() {
       g_store.settings.backlightBrightness = std::atoi(v.c_str());
     } else if (k == "blWarmth") {
       g_store.settings.backlightWarmth = std::atoi(v.c_str());
+    } else if (k == "typingRefresh") {
+      const int typing = std::atoi(v.c_str());
+      g_store.settings.typingRefresh = (typing == 0 || typing == 1) ? typing : -1;
     } else if (k == "tz") {
       const std::string decoded = hexDecode(v);
       if (!decoded.empty()) g_store.tz = decoded;
@@ -900,6 +904,12 @@ void setFrontlight(bool on, int brightness, int warmth) {
 }
 
 void setFastFrames(int) {}
+// X4 Pro: Settings -> Typing refresh. The emulator's screen shows a frame at
+// once either way; the row is there and keeps the choice, as on the device.
+static bool g_scanMode = true;
+void setScanMode(bool on) { g_scanMode = on; }
+bool scanMode() { return g_scanMode; }
+bool scanModeAvailable() { return g_isPro; }
 int defaultFastFrames() {
 #ifdef XTYPE_EMU_X3
   return 11;

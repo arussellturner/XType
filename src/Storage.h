@@ -131,6 +131,10 @@ struct Settings {
   bool backlightOn = false;
   int backlightBrightness = 50;  // 0..100
   int backlightWarmth = 50;      // 0..100 (0 = cool, 100 = warm)
+  // X4 Pro: how typing is put on the screen. 1 = in two steps (short scans: it
+  // shows sooner, lighter, then darkens), 0 = in one step (a single refresh),
+  // -1 = not chosen, the device's default (see hw::setScanMode).
+  int typingRefresh = -1;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

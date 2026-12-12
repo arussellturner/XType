@@ -27,6 +27,8 @@
 
 #include <atomic>
 
+#include "xcore/DrivePlan.h"
+
 namespace hw {
 
 namespace {
@@ -577,6 +579,19 @@ bool uc8179WaitIdle(bool waitForStart, bool requireBusy = false) {
   return true;
 }
 
+// Writes the five waveform tables (VCOM, WW, KW, WK, KK): one group of two
+// phases, p0 and p1 frames long, with each table's own voltage selection.
+void uc8179WriteLuts(const uint8_t sel[5], uint8_t p0, uint8_t p1) {
+  uint8_t lut[kUcLutLen] = {};
+  lut[5] = 1;  // repeat count = 1
+  for (int i = 0; i < 5; ++i) {
+    lut[0] = sel[i];
+    lut[1] = p0;
+    lut[2] = p1;
+    epdWrite(static_cast<uint8_t>(kUcCmdLutVcom + i), lut, kUcLutLen);
+  }
+}
+
 void uc8179LoadLut(Lut which) {
   const int rawFrames = g_fastFrames < 1 ? 1 : (g_fastFrames > 60 ? 60 : g_fastFrames);
   const uint8_t frames = static_cast<uint8_t>(rawFrames);
@@ -606,14 +621,7 @@ void uc8179LoadLut(Lut which) {
     sel[1] = 0x80;  // nudge white -> white
     sel[4] = 0x40;  // nudge black -> black
   }
-  uint8_t lut[kUcLutLen] = {};
-  lut[5] = 1;  // repeat count = 1
-  for (int i = 0; i < 5; ++i) {
-    lut[0] = sel[i];
-    lut[1] = p0;
-    lut[2] = p1;
-    epdWrite(static_cast<uint8_t>(kUcCmdLutVcom + i), lut, kUcLutLen);
-  }
+  uc8179WriteLuts(sel, p0, p1);
   g_lutLoaded = which;
 }
 
@@ -1218,8 +1226,11 @@ bool x3Settle() { return false; }
 void x3RailsOff() {}
 #endif
 
+void uc8179FinishScans();
+
 void railsOff() {
   if (supportsQuickUc8179()) {
+    uc8179FinishScans();  // whatever is still being driven arrives first
     uc8179RailsOff();
   } else if (supportsQuickX3()) {
     x3RailsOff();
@@ -1302,9 +1313,17 @@ constexpr int kMaxDirtyRects = 4;
 constexpr int kDirtyColGap = 3;   // unchanged byte columns that part two changes side by side
 constexpr int kDirtyBandGap = 8;  // unchanged rows that still join two changes into one window
 
+// X4 Pro: the per-pixel drive budgets behind the quick updates (see the scans
+// further down). The shadow is its target, so the two never disagree.
+xcore::DrivePlanner g_plan;
+
 void syncShadow(const uint8_t* fb) {
   if (!g_shadow) return;
-  memcpy(g_shadow, fb, static_cast<size_t>(kRows) * kCols);
+  if (g_plan.ready()) {
+    g_plan.reset(fb);  // the panel shows exactly this; nothing is on its way
+  } else {
+    memcpy(g_shadow, fb, static_cast<size_t>(kRows) * kCols);
+  }
   g_shadowValid = true;
 }
 
@@ -1422,6 +1441,397 @@ Dirty rehash(const uint8_t* fb) {
     }
   }
   return d;
+}
+
+// --- X4 Pro: quick updates as short scans, a drive budget for every pixel --------
+//
+// The single-shot quick update (uc8179QuickUpdate) drives what changed for all
+// of its frames in one refresh, about 97 ms during which nothing else can
+// start: a key typed 10 ms into it shows no sooner than one typed at the end.
+//
+// After InkBoy (github.com/kuslota/InkBoy, itself after PaperBoy), the drive is
+// instead accounted for pixel by pixel in software (xcore/DrivePlan.h). A pixel
+// that changes is given a budget of frames. The panel is then refreshed in
+// short scans: each drives the pixels that still have budget, for a few frames,
+// and whatever changed in the meantime joins the next one. show() runs the
+// first scan, so a change is on the screen (lighter, to begin with) in about
+// half the time; idle() runs the rest between keystrokes.
+//
+// The controller picks a pixel's waveform from its two memories: it drives
+// towards the new image where the old image differs, and leaves alone where
+// they agree (the Type waveform above). So a scan sends, as the old image, the
+// target with the pixels to drive inverted: only they are driven, however many
+// scans ago they changed. Once nothing is left to drive, the old image is put
+// right (it must equal what is shown for every other kind of refresh).
+//
+// What InkBoy's approach brings here:
+//   - a short first scan: a change shows after ~4 frames, not ~12;
+//   - changes merge into a transition already under way, no waiting for it;
+//   - a pixel turned back mid-way (the caret moving on) is driven back only as
+//     far as it had come, not for a whole budget: less overdrive, less ghost;
+//   - budget is spent only by scans the panel acknowledged;
+//   - the refresh wait is woken by BUSY's edge, not by polling every 1-2 ms,
+//     and the new image is sent only when it has changed.
+// Per-scan cost on this controller is about 5 frame times on top of the frames
+// driven (measure it: `xt scanbench`), which is what keeps this from being a
+// run of single-frame scans like InkBoy's.
+xcore::DriveConfig g_drive;
+uint8_t* g_planMem = nullptr;
+bool g_planTried = false;
+// X4 Pro only: no other build sets up the budgets (allocPlanner), so there the
+// quick updates are single-shot whatever this says. Off: single-shot here too.
+bool g_scanMode = FREEINK_DEVICE_X4PRO != 0;
+bool g_scanHoldNext = false;  // the next scan also holds the pixels that do not change
+// Lower the CPU clock while a scan's refresh runs, as the single refresh does.
+// Down to 80 MHz and back takes 0.23 ms (measured, `xt scanbench`), against
+// refreshes of 47 ms and more.
+bool g_scanClockSave = true;
+struct ScanTotals {
+  uint32_t scans = 0, frames = 0, holds = 0, newSends = 0;
+  uint64_t totalUs = 0, driveUs = 0;
+} g_scanTotals;
+
+void allocPlanner() {
+  if (!FREEINK_DEVICE_X4PRO) return;  // tuned and used on the X4 Pro's panel only
+  if (g_planTried || !g_shadow) return;
+  g_planTried = true;
+  const size_t planes = xcore::DrivePlanner::planeBytes(kCols, kRows);
+  g_planMem = static_cast<uint8_t*>(
+      heap_caps_malloc(planes + xcore::DrivePlanner::rowStateBytes(kRows), MALLOC_CAP_SPIRAM));
+  if (!g_planMem) {
+    Serial.println("[epd] no memory for scan budgets; single-shot quick updates");
+    return;
+  }
+  g_plan.begin(g_shadow, g_planMem, g_planMem + planes, kCols, kRows);
+  g_drive.unionBytes = kMaxUcQuickBytes;  // the same sizes as the single-shot update's windows
+  g_drive.bandGapRows = kDirtyBandGap;
+}
+
+bool scanModeActive() { return g_scanMode && supportsQuickUc8179() && g_plan.ready() && g_shadowValid; }
+
+// Waits out a refresh, woken by BUSY rising. With `lowerClock` the CPU clock
+// is lowered for the wait and restored after it (see applyCpuPowerState).
+bool uc8179WaitRefresh(bool lowerClock = false) {
+  const int8_t busyPin = BoardConfig::ACTIVE.display.busy;
+  const uint32_t us0 = micros();
+  while (digitalRead(busyPin) == HIGH && (micros() - us0) < 2000u) delayMicroseconds(20);
+  if (digitalRead(busyPin) == HIGH) {
+    const uint32_t t0 = millis();
+    while (digitalRead(busyPin) == HIGH && millis() - t0 < 200) delay(1);
+  }
+  if (digitalRead(busyPin) != LOW) {
+    Serial.println("[epd] uc8179 busy did not assert");
+    return false;
+  }
+  if (!g_epdBusySem) return uc8179WaitIdle(false);
+  if (lowerClock) beginBusyPowerSave();
+  xSemaphoreTake(g_epdBusySem, 0);
+  attachInterrupt(digitalPinToInterrupt(busyPin), epdBusyIsr, RISING);
+  const uint32_t start = millis();
+  while (digitalRead(busyPin) == LOW) {
+    const uint32_t elapsed = millis() - start;
+    if (elapsed >= kBusyTimeoutMs) break;
+    const TickType_t ticks = pdMS_TO_TICKS(kBusyTimeoutMs - elapsed);
+    xSemaphoreTake(g_epdBusySem, ticks > 0 ? ticks : 1);
+  }
+  detachInterrupt(digitalPinToInterrupt(busyPin));
+  if (lowerClock) endBusyPowerSave();
+  if (digitalRead(busyPin) != HIGH) {
+    Serial.println("[epd] uc8179 busy timed out");
+    return false;
+  }
+  return true;
+}
+
+// Sends rows of the old image for a window: the target with the pixels still
+// to drive inverted or, for a page turn taking over (`takeoverFb`), with them
+// set against the page so that its waveform drives them in full.
+void uc8179SendOldRows(int col0, int row0, int cols, int rows, const uint8_t* takeoverFb = nullptr) {
+  const auto& d = BoardConfig::ACTIVE.display;
+  uint8_t line[kCols];
+  epdWrite(kUcCmdDtm1);
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, HIGH);
+  digitalWrite(d.cs, LOW);
+  for (int y = row0 + rows - 1; y >= row0; --y) {
+    if (takeoverFb) {
+      g_plan.takeoverOldRow(y, col0, cols, takeoverFb, line);
+    } else {
+      g_plan.oldRow(y, col0, cols, line);
+    }
+    SPI.writeBytes(line, static_cast<uint32_t>(cols));
+  }
+  digitalWrite(d.cs, HIGH);
+  SPI.endTransaction();
+}
+
+// The waveform of a scan: pixels whose old and new images differ are driven to
+// the new one for `frames` frames. With `hold`, those that do not change are
+// also held at their colour for one ordinary frame's worth (see kHoldEvery).
+void uc8179LoadScanLut(int frames, bool hold) {
+  uint8_t sel[5] = {0x00, 0x00, 0x80, 0x40, 0x00};  // VCOM, WW, KW (to white), WK (to black), KK
+  uint8_t p0 = static_cast<uint8_t>(frames);
+  uint8_t p1 = 0;
+  if (hold) {
+    const int holdFrames = ucFrameScale();
+    sel[1] = 0x80;  // white holds white (phase 0)
+    sel[4] = 0x40;  // black holds black (phase 0)
+    if (frames > holdFrames) {
+      p0 = static_cast<uint8_t>(holdFrames);
+      p1 = static_cast<uint8_t>(frames - holdFrames);
+      sel[2] = 0xA0;  // black -> white (phases 0 & 1)
+      sel[3] = 0x50;  // white -> black (phases 0 & 1)
+    }
+  }
+  uc8179WriteLuts(sel, p0, p1);
+  g_lutLoaded = Lut::None;  // not one of the named waveforms
+}
+
+// Runs one scan, if anything has budget left. False if the panel did not
+// answer: nothing was spent, and the caller cleans (uc8179ScanFailed).
+bool uc8179Scan(const char* why, uint32_t beforeUs = 0) {
+  const uint32_t t0 = micros();
+  xcore::DriveScan s;
+  bool hold = g_scanHoldNext;
+  if (!g_plan.plan(g_drive, &s, hold)) return true;
+  // A large window gets the hold too: over it the plain waveform dims the
+  // pixels that do not change (see kMaxUcQuickBytes). And it goes out in one
+  // scan, as it did as a single refresh: sending it costs as much as driving it.
+  if (!hold && s.sendNew && s.bytes() > kMaxUcQuickBytes) {
+    hold = true;
+    xcore::DriveConfig atOnce = g_drive;
+    atOnce.firstFrames = 0;
+    g_plan.plan(atOnce, &s, true);
+  }
+  const uint32_t t1 = micros();
+  if (!uc8179WaitIdle(false)) return false;
+  epdWrite(kUcCmdPsr, kUcPsrCustom, sizeof(kUcPsrCustom));
+  epdWrite1(kUcCmdPfs, kUcPfs);
+  epdWrite1(kUcCmdGateScan, kUcGateScan);
+  epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+  epdWrite1(kUcCmdCcset, kUcCcset);
+  epdWrite1(kUcCmdTsset, kUcTssetFast);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
+  uc8179LoadScanLut(s.frames, hold);
+  if (!g_railsOn && !uc8179PowerOn()) return false;
+  const uint32_t t2 = micros();
+  epdWrite(kUcCmdPtin);
+  if (hold) {
+    // The hold refreshes the whole panel, so the old image has to be right
+    // everywhere: also where earlier scans left it and this one does not reach.
+    int r0 = s.r0, r1 = s.r1, c0 = s.c0, c1 = s.c1;
+    int sr0 = 0, sr1 = 0, sc0 = 0, sc1 = 0;
+    if (g_plan.oldStale(&sr0, &sr1, &sc0, &sc1)) {
+      if (sr0 < r0) r0 = sr0;
+      if (sr1 > r1) r1 = sr1;
+      if (sc0 < c0) c0 = sc0;
+      if (sc1 > c1) c1 = sc1;
+    }
+    uc8179SetPartialWindow(c0, r0, c1 - c0 + 1, r1 - r0 + 1);
+    uc8179SendOldRows(c0, r0, c1 - c0 + 1, r1 - r0 + 1);
+    g_plan.oldSynced();
+    if (s.sendNew) {
+      uc8179SetPartialWindow(s.c0, s.r0, s.cols(), s.rows());
+      uc8179SendWindow(kUcCmdDtm2, g_plan.target(), s.c0, s.r0, s.cols(), s.rows());
+    }
+    uc8179ResetPartialWindow();
+  } else {
+    uc8179SetPartialWindow(s.c0, s.r0, s.cols(), s.rows());
+    if (s.sendNew) uc8179SendWindow(kUcCmdDtm2, g_plan.target(), s.c0, s.r0, s.cols(), s.rows());
+    uc8179SendOldRows(s.c0, s.r0, s.cols(), s.rows());
+  }
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
+  const uint32_t t3 = micros();
+  epdWrite(kUcCmdDrf);
+  const bool ok = uc8179WaitRefresh(g_scanClockSave);
+  const uint32_t t4 = micros();
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);  // the SDK's refreshes expect it
+  if (ok) {
+    g_plan.complete(s);
+    if (hold) g_scanHoldNext = false;
+    if (!g_plan.pending()) {
+      // Everything has arrived: put the old image right wherever scans sent it
+      // otherwise, so that the next refresh of any kind starts from the truth.
+      int r0 = 0, r1 = 0, c0 = 0, c1 = 0;
+      if (g_plan.oldStale(&r0, &r1, &c0, &c1)) {
+        uc8179SetPartialWindow(c0, r0, c1 - c0 + 1, r1 - r0 + 1);
+        uc8179SendOldRows(c0, r0, c1 - c0 + 1, r1 - r0 + 1);
+        g_plan.oldSynced();
+      }
+    }
+  }
+  uc8179ResetPartialWindow();
+  epdWrite(kUcCmdPtout);
+  epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (!ok) {
+    uc8179RailsOff();
+    return false;
+  }
+  const uint32_t t5 = micros();
+  ++g_scanTotals.scans;
+  g_scanTotals.frames += s.frames;
+  g_scanTotals.holds += hold ? 1 : 0;
+  g_scanTotals.newSends += s.sendNew ? 1 : 0;
+  g_scanTotals.totalUs += t5 - t0;
+  g_scanTotals.driveUs += t4 - t3;
+  Serial.printf("[epd] scan %s %u.%u ms: %u frames%s, %u px (%u left), win %dx%d%s%s; compare %u, plan %u, setup %u, "
+                "send %u, drive %u, after %u us\n",
+                why, static_cast<unsigned>((beforeUs + t5 - t0) / 1000), static_cast<unsigned>((beforeUs + t5 - t0) / 100 % 10),
+                static_cast<unsigned>(s.frames), hold ? " +hold" : "", static_cast<unsigned>(s.pixels),
+                static_cast<unsigned>(g_plan.pendingPixels()), s.cols(), s.rows(), s.sendNew ? " new" : "",
+                s.bands > 1 ? " bands" : "", static_cast<unsigned>(beforeUs), static_cast<unsigned>(t1 - t0),
+                static_cast<unsigned>(t2 - t1), static_cast<unsigned>(t3 - t2), static_cast<unsigned>(t4 - t3),
+                static_cast<unsigned>(t5 - t4));
+  return true;
+}
+
+// The panel did not answer a scan: a clean refresh of the target, after which
+// the screen and the controller's memories are known to agree again.
+void uc8179ScanFailed() {
+  Serial.println("[epd] scan timed out; cleaning");
+  uc8179CleanRefresh(g_shadow);
+  g_lutLoaded = Lut::None;
+  g_settlePending = false;
+  g_quickSinceHold = 0;
+  g_scanHoldNext = false;
+  g_lastDisplayMs = millis();
+  g_lastQuickMs = millis();
+  g_plan.reset(nullptr);
+  g_cleanDone = true;
+}
+
+// Runs scans until nothing has budget left: before the rails are dropped,
+// before work during which idle() will not run, before a refresh by other means.
+void uc8179FinishScans() {
+  if (!g_plan.pending()) return;
+  for (int guard = 0; g_plan.pending() && guard < 256; ++guard) {
+    if (!uc8179Scan("finish")) {
+      uc8179ScanFailed();
+      return;
+    }
+  }
+  g_lastQuickMs = millis();
+}
+
+// A page turn with the panel's own waveform, while pixels are still on their
+// way: instead of waiting for them, hand them over. The waveform drives a pixel
+// whose old and new images differ, so the old image is written to say exactly
+// that of each of them.
+void uc8179TakeoverForPage(const uint8_t* fb) {
+  int r0 = 0, r1 = 0, c0 = 0, c1 = 0;
+  if (!g_plan.ready() || !g_plan.oldStale(&r0, &r1, &c0, &c1)) return;
+  if (!uc8179WaitIdle(false)) return;
+  epdWrite(kUcCmdPtin);
+  uc8179SetPartialWindow(c0, r0, c1 - c0 + 1, r1 - r0 + 1);
+  uc8179SendOldRows(c0, r0, c1 - c0 + 1, r1 - r0 + 1, fb);
+  uc8179ResetPartialWindow();
+  epdWrite(kUcCmdPtout);
+}
+
+// Times refreshes that drive nothing (no voltage in any table, and the two
+// memories agree), to find what a scan costs beyond its frames and whether the
+// waveform's layout changes that. Nothing shows on the screen.
+void uc8179BenchScans() {
+  struct Run {
+    const char* name;
+    int8_t pll;  // negative: the quick updates' own
+    bool full;   // the whole panel rather than an 8x8 window
+    uint8_t groups;
+    uint8_t g[7][5];  // per group: four phase lengths in frames, repeat count
+  };
+  static const Run kRuns[] = {
+      {"1 frame", -1, false, 1, {{1, 0, 0, 0, 1}}},
+      {"2 frames", -1, false, 1, {{2, 0, 0, 0, 1}}},
+      {"4 frames", -1, false, 1, {{4, 0, 0, 0, 1}}},
+      {"8 frames", -1, false, 1, {{8, 0, 0, 0, 1}}},
+      {"12 frames", -1, false, 1, {{12, 0, 0, 0, 1}}},
+      {"4 as phases 1+1+1+1", -1, false, 1, {{1, 1, 1, 1, 1}}},
+      {"4 as 1 frame, 4 repeats", -1, false, 1, {{1, 0, 0, 0, 4}}},
+      {"7 as 7 groups of 1", -1, false, 7,
+       {{1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}, {1, 0, 0, 0, 1}}},
+      {"12 as 6 groups of 2", -1, false, 6,
+       {{2, 0, 0, 0, 1}, {2, 0, 0, 0, 1}, {2, 0, 0, 0, 1}, {2, 0, 0, 0, 1}, {2, 0, 0, 0, 1}, {2, 0, 0, 0, 1}}},
+      {"1 frame, empty groups repeat 1", -1, false, 7,
+       {{1, 0, 0, 0, 1}, {0, 0, 0, 0, 1}, {0, 0, 0, 0, 1}, {0, 0, 0, 0, 1}, {0, 0, 0, 0, 1}, {0, 0, 0, 0, 1}, {0, 0, 0, 0, 1}}},
+      {"1 frame, whole panel", -1, true, 1, {{1, 0, 0, 0, 1}}},
+      {"12 frames, whole panel", -1, true, 1, {{12, 0, 0, 0, 1}}},
+      {"1 frame at 50 Hz", kUcPllDefault, false, 1, {{1, 0, 0, 0, 1}}},
+      {"4 frames at 50 Hz", kUcPllDefault, false, 1, {{4, 0, 0, 0, 1}}},
+      {"0 frames", -1, false, 1, {{0, 0, 0, 0, 1}}},
+  };
+  if (!supportsQuickUc8179() || !g_cleanDone) {
+    Serial.println("ERR needs the X4 Pro's UC8179 panel, after its first refresh");
+    return;
+  }
+  setPowerSaving(false);  // at the working clock, as a refresh that follows a key is
+  uc8179FinishScans();
+  Serial.printf("OK scanbench: refreshes that drive nothing, frame-rate setting 0x%02x\n",
+                static_cast<unsigned>(g_ucPll >= 0 ? g_ucPll : kUcPllDefault));
+  for (const Run& run : kRuns) {
+    if (!uc8179WaitIdle(false)) break;
+    epdWrite(kUcCmdPsr, kUcPsrCustom, sizeof(kUcPsrCustom));
+    epdWrite1(kUcCmdPfs, kUcPfs);
+    epdWrite1(kUcCmdGateScan, kUcGateScan);
+    epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+    epdWrite1(kUcCmdCcset, kUcCcset);
+    epdWrite1(kUcCmdTsset, kUcTssetFast);
+    epdWrite1(kUcCmdPll, kUcPllDefault);
+    uint8_t lut[kUcLutLen] = {};
+    for (int g = 0; g < run.groups; ++g) {
+      for (int i = 0; i < 5; ++i) lut[g * 6 + 1 + i] = run.g[g][i];  // byte 0 of a group, its voltages, stays 0
+    }
+    for (int i = 0; i < 5; ++i) epdWrite(static_cast<uint8_t>(kUcCmdLutVcom + i), lut, kUcLutLen);
+    g_lutLoaded = Lut::None;
+    if (!g_railsOn && !uc8179PowerOn()) break;
+    epdWrite(kUcCmdPtin);
+    if (run.full) {
+      uc8179ResetPartialWindow();
+    } else {
+      uc8179SetPartialWindow(0, 0, 1, 8);
+    }
+    const int pll = run.pll >= 0 ? run.pll : g_ucPll;
+    if (pll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(pll));
+    uint32_t best = 0;
+    bool ok = true;
+    for (int rep = 0; rep < 3 && ok; ++rep) {
+      const uint32_t t0 = micros();
+      epdWrite(kUcCmdDrf);
+      ok = uc8179WaitRefresh();
+      const uint32_t took = micros() - t0;
+      if (ok && (best == 0 || took < best)) best = took;
+    }
+    epdWrite1(kUcCmdPll, kUcPllDefault);
+    uc8179ResetPartialWindow();
+    epdWrite(kUcCmdPtout);
+    epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+    if (ok) {
+      Serial.printf("  %-32s %3u.%02u ms\n", run.name, static_cast<unsigned>(best / 1000),
+                    static_cast<unsigned>(best / 10 % 100));
+    } else {
+      Serial.printf("  %-32s no answer\n", run.name);
+      uc8179RailsOff();
+    }
+  }
+  g_lastQuickMs = millis();  // the rails are up: idle() drops them from now
+  // What lowering the CPU clock for a refresh's wait costs in time: down and
+  // back, as the waits do it. (Which clock it goes down to depends on what is
+  // running: see applyCpuPowerState.)
+  const uint32_t before = getCpuFrequencyMhz();
+  uint32_t low = before;
+  uint32_t bestSwitch = 0;
+  for (int rep = 0; rep < 5; ++rep) {
+    const uint32_t t0 = micros();
+    beginBusyPowerSave();
+    const uint32_t t1 = micros();
+    low = getCpuFrequencyMhz();
+    const uint32_t t2 = micros();
+    endBusyPowerSave();
+    const uint32_t took = (micros() - t2) + (t1 - t0);
+    if (bestSwitch == 0 || took < bestSwitch) bestSwitch = took;
+  }
+  Serial.printf("  CPU clock %u MHz, down to %u and back      %u us\n", static_cast<unsigned>(before),
+                static_cast<unsigned>(low), static_cast<unsigned>(bestSwitch));
+  Serial.println("OK scanbench done");
 }
 
 struct ButtonMap {
@@ -1859,6 +2269,7 @@ void show(Refresh mode) {
   if (uc && !g_shadow) {
     g_shadow = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(kRows) * kCols, MALLOC_CAP_SPIRAM));
   }
+  if (uc) allocPlanner();
   // Every update that is not a clean-up refresh is a quick one: typing, moving
   // about and whole-screen changes alike. The flashing clean-up refresh runs
   // only when asked for by name (every new screen asks for it), and for the
@@ -1905,6 +2316,7 @@ void show(Refresh mode) {
     }
   }
   if (quick && (mode == Refresh::ForcePage || (mode == Refresh::Page && quickBytes > kFastPageMinBytes))) {
+    if (uc) uc8179TakeoverForPage(fb);  // pixels a quick update left on their way go with the page
     const bool ok = uc ? uc8179FactoryPartial(fb) : (x3 ? x3FactoryPartial(fb) : epdFactoryPartial(fb));
     if (!ok) {
       Serial.println("[epd] page partial timed out; cleaning");
@@ -1917,6 +2329,23 @@ void show(Refresh mode) {
     g_lastQuickMs = millis();  // keep rails-off idle timer running
     Serial.printf("[epd] page %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
                   static_cast<unsigned>(quickBytes));
+    return;
+  }
+  if (quick && scanModeActive()) {
+    // X4 Pro: what changed is given its drive budget and the first, short scan
+    // runs now; idle() runs the scans that finish it, and a change made before
+    // then joins them.
+    g_plan.merge(fb, g_drive, dirty.r0, dirty.r1);
+    if (++g_quickSinceHold >= kHoldEvery) {
+      g_quickSinceHold = 0;
+      g_scanHoldNext = true;
+    }
+    if (!uc8179Scan("show", (millis() - start) * 1000u)) {
+      uc8179ScanFailed();
+      return;
+    }
+    g_settlePending = true;
+    g_lastQuickMs = millis();
     return;
   }
   if (quick) {
@@ -1983,6 +2412,14 @@ void show(Refresh mode) {
 
 void idle() {
   if (!supportsQuick()) return;
+  if (g_plan.pending()) {
+    // X4 Pro: carry on driving what the last quick update began, a scan at a
+    // time, so that a key typed meanwhile waits for one scan at most.
+    setPowerSaving(false);
+    if (!uc8179Scan("idle")) uc8179ScanFailed();
+    g_lastQuickMs = millis();
+    return;
+  }
   if (g_railsOn) {
     const uint32_t since = millis() - g_lastQuickMs;
     if (g_settlePending && since >= kSettleAfterMs) {
@@ -2010,6 +2447,10 @@ void idle() {
 
 void parkPanel() {
   if (!supportsQuick()) return;
+  if (g_plan.pending()) {
+    setPowerSaving(false);
+    uc8179FinishScans();
+  }
   if (g_railsOn) {
     setPowerSaving(false);
     if (g_settlePending) {
@@ -2107,8 +2548,53 @@ void setFastFrames(int frames) {
   if (frames > 60) frames = 60;
   if (frames != g_fastFrames) g_lutLoaded = Lut::None;
   g_fastFrames = frames;
+  // The scans' budget per pixel is the same number of frames, as far as its
+  // counter goes.
+  if (frames > 0) {
+    g_drive.frames = static_cast<uint8_t>(frames > xcore::DrivePlanner::kMaxFrames ? xcore::DrivePlanner::kMaxFrames : frames);
+  }
   if (frames == 0) railsOff();
 }
+
+void setScanMode(bool on) {
+  if (on == g_scanMode) return;
+  if (!on && supportsQuickUc8179()) uc8179FinishScans();  // the single-shot update starts from a settled panel
+  g_scanMode = on;
+}
+
+bool scanMode() { return g_scanMode; }
+
+bool scanModeAvailable() { return supportsQuickUc8179() && g_plan.ready(); }
+
+void setScanClockSave(bool on) { g_scanClockSave = on; }
+
+void setScanTuning(int firstFrames, int maxFrames, int overdrive, int reverseMargin) {
+  const int top = xcore::DrivePlanner::kMaxFrames;
+  auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); };
+  if (firstFrames >= 0) g_drive.firstFrames = static_cast<uint8_t>(clamp(firstFrames, 0, top));
+  if (maxFrames >= 0) g_drive.maxFrames = static_cast<uint8_t>(clamp(maxFrames, 1, top));
+  if (overdrive >= 0) g_drive.overdrive = static_cast<uint8_t>(clamp(overdrive, 0, top));
+  if (reverseMargin >= 0) g_drive.reverseMargin = static_cast<uint8_t>(clamp(reverseMargin, 0, top));
+}
+
+void printScanStatus() {
+  const ScanTotals& t = g_scanTotals;
+  const unsigned n = t.scans ? t.scans : 1;
+  Serial.printf("OK scan mode=%d active=%d clocksave=%d budget=%u first=%u max=%u overdrive=%u margin=%u pending=%u px; "
+                "%u scans (%u with hold, %u sent a new image), mean %u.%u ms a scan of which refresh %u.%u ms, "
+                "mean %u.%u frames\n",
+                g_scanMode ? 1 : 0, scanModeActive() ? 1 : 0, g_scanClockSave ? 1 : 0, static_cast<unsigned>(g_drive.frames),
+                static_cast<unsigned>(g_drive.firstFrames), static_cast<unsigned>(g_drive.maxFrames),
+                static_cast<unsigned>(g_drive.overdrive), static_cast<unsigned>(g_drive.reverseMargin),
+                static_cast<unsigned>(g_plan.pendingPixels()), static_cast<unsigned>(t.scans),
+                static_cast<unsigned>(t.holds), static_cast<unsigned>(t.newSends),
+                static_cast<unsigned>(t.totalUs / n / 1000), static_cast<unsigned>(t.totalUs / n / 100 % 10),
+                static_cast<unsigned>(t.driveUs / n / 1000), static_cast<unsigned>(t.driveUs / n / 100 % 10),
+                static_cast<unsigned>(t.frames / n), static_cast<unsigned>(t.frames * 10 / n % 10));
+  g_scanTotals = ScanTotals{};
+}
+
+void benchScans() { uc8179BenchScans(); }
 
 int defaultFastFrames() {
   switch (BoardConfig::ACTIVE.displayController) {
