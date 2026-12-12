@@ -632,3 +632,22 @@ test("an image released in the latest release carries that release's version", (
     assert.equal(image.version.replace(/-beta$/, ""), manifest.version, `${id}: released in ${manifest.version} but labelled ${image.version}`);
   }
 });
+
+test("the support bar is at the top of the page, under the header", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const bar = html.indexOf('class="support-bar"');
+  assert.ok(bar >= 0, "missing the support bar");
+  assert.equal(html.split('class="support-bar"').length - 1, 1, "one support bar, not two");
+  assert.ok(html.indexOf("</header>") < bar && bar < html.indexOf('class="site-tabs"'), "it sits between the header and the tabs");
+});
+
+test("each device's flag sits under the rule of its card, above its version", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const feet = [...html.matchAll(/<div class="tab-foot">\s*<span class="badge [^"]*">([^<]+)<\/span>\s*<div class="tab-version" id="((?:tab|emu)-ver-[a-z0-9]+)">/g)];
+  assert.equal(feet.length, 8, "four flasher cards and four emulator cards");
+  const flags = Object.fromEntries(feet.map((m) => [m[2], m[1]]));
+  assert.equal(flags["tab-ver-x3"], "Verified on hardware");
+  assert.equal(flags["tab-ver-x4c"], "Beta. Not device tested.");
+  // No flag is left beside a device's name.
+  assert.doesNotMatch(html, /<div class="tab-title-row">\s*<span class="tab-name">[^<]*<\/span>\s*<span class="badge/);
+});

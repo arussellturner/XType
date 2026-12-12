@@ -29,6 +29,16 @@
         </div>
       </header>
 
+      <section class="support-bar" aria-label="Support XType">
+        <div class="support-copy">
+          <strong>Enjoying XType?</strong>
+          <span>XType is free and open-source. Support ongoing development for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic") &amp; X4 Pro.</span>
+        </div>
+        <div class="support-action">
+          <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="arussellturner" data-color="#FFDD00" data-emoji="" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff" ></script>
+        </div>
+      </section>
+
       <nav class="site-tabs" role="tablist" aria-label="XType mode">
         <button type="button" class="site-tab selected" id="nav-flasher" role="tab" aria-selected="true">
           Flash firmware
@@ -55,34 +65,42 @@
           <button type="button" class="device-tab" id="tab-x3" data-device="x3" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X3</span>
-              <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-C3 · 16 MB · 792×528 · Buttons + BLE</div>
-            <div class="tab-version" id="tab-ver-x3">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Verified on hardware</span>
+              <div class="tab-version" id="tab-ver-x3">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="device-tab selected" id="tab-x4" data-device="x4" role="tab" aria-selected="true">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 v1 (USB-C)</span>
-              <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-C3 · 16 MB Flash · Buttons + BLE Keyboard</div>
-            <div class="tab-version" id="tab-ver-x4">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Verified on hardware</span>
+              <div class="tab-version" id="tab-ver-x4">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="device-tab" id="tab-x4c" data-device="x4c" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 v2 ("Classic")</span>
-              <span class="badge badge-warn">Beta. Not device tested.</span>
             </div>
             <div class="tab-sub">ESP32-S3 · 16 MB Flash · Buttons + BLE · No Touch</div>
-            <div class="tab-version" id="tab-ver-x4c">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-warn">Beta. Not device tested.</span>
+              <div class="tab-version" id="tab-ver-x4c">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="device-tab" id="tab-x4pro" data-device="x4pro" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 Pro</span>
-              <span class="badge badge-ok">Verified on hardware</span>
             </div>
             <div class="tab-sub">ESP32-S3 · 16 MB Flash · Touch + BLE Keyboard</div>
-            <div class="tab-version" id="tab-ver-x4pro">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Verified on hardware</span>
+              <div class="tab-version" id="tab-ver-x4pro">Loading version…</div>
+            </div>
           </button>
         </div>
 
@@ -617,34 +635,42 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
           <button type="button" class="emu-device-tab" id="emu-tab-x3" data-emu-device="x3" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X3</span>
-              <span class="badge badge-ok">Buttons + BLE</span>
             </div>
             <div class="tab-sub">792×528 e-paper · Plain list UI · Physical front &amp; side keys</div>
-            <div class="tab-version" id="emu-ver-x3">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Buttons + BLE</span>
+              <div class="tab-version" id="emu-ver-x3">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="emu-device-tab selected" id="emu-tab-x4" data-emu-device="x4" role="tab" aria-selected="true">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 v1 (USB-C)</span>
-              <span class="badge badge-ok">Buttons + BLE</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Plain list UI · Physical front &amp; side keys</div>
-            <div class="tab-version" id="emu-ver-x4">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Buttons + BLE</span>
+              <div class="tab-version" id="emu-ver-x4">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="emu-device-tab" id="emu-tab-x4c" data-emu-device="x4c" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 v2 ("Classic")</span>
-              <span class="badge badge-warn">Beta. Not device tested.</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Plain list UI · Physical front &amp; side keys</div>
-            <div class="tab-version" id="emu-ver-x4c">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-warn">Beta. Not device tested.</span>
+              <div class="tab-version" id="emu-ver-x4c">Loading version…</div>
+            </div>
           </button>
           <button type="button" class="emu-device-tab" id="emu-tab-x4pro" data-emu-device="x4pro" role="tab" aria-selected="false">
             <div class="tab-title-row">
               <span class="tab-name">Xteink X4 Pro</span>
-              <span class="badge badge-ok">Touch + Frontlight</span>
             </div>
             <div class="tab-sub">800×480 e-paper · Capacitive touch · On-screen keyboard · Backlight</div>
-            <div class="tab-version" id="emu-ver-x4pro">Loading version…</div>
+            <div class="tab-foot">
+              <span class="badge badge-ok">Touch + Frontlight</span>
+              <div class="tab-version" id="emu-ver-x4pro">Loading version…</div>
+            </div>
           </button>
         </div>
 
@@ -916,16 +942,6 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
         </div>
       </details>
 
-
-      <section class="support-bar" aria-label="Support XType">
-        <div class="support-copy">
-          <strong>Enjoying XType?</strong>
-          <span>XType is free and open-source. Support ongoing development for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic") &amp; X4 Pro.</span>
-        </div>
-        <div class="support-action">
-          <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="arussellturner" data-color="#FFDD00" data-emoji="" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff" ></script>
-        </div>
-      </section>
 
       <footer class="footer">
         <span>XType is open-source writing firmware for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic") &amp; X4 Pro with optional one-way Google Drive (<code>drive.file</code>) note backup. Powered locally in-browser by <code>esptool-js</code> (Apache-2.0).</span>
