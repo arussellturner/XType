@@ -100,11 +100,11 @@ CP_VERSION="v${CP_RAW#v}"
 PART_STANDALONE_ISO="$(git -C "$ROOT" log -1 --format=%cI -- partitions_standalone.csv 2>/dev/null || true)"
 PART_DUAL_ISO="$(git -C "$ROOT" log -1 --format=%cI -- partitions_dual.csv 2>/dev/null || true)"
 
-"$PY" - "$OUT" "$COMMIT" "$CP_VERSION" "$PART_STANDALONE_ISO" "$PART_DUAL_ISO" <<'PYEOF'
-import hashlib, json, os, struct, sys
+"$PY" - "$OUT" "$COMMIT" "$CP_VERSION" "$PART_STANDALONE_ISO" "$PART_DUAL_ISO" "$ROOT" <<'PYEOF'
+import hashlib, json, os, struct, subprocess, sys
 from datetime import datetime
 
-out_dir, commit, cp_version, part_standalone_iso, part_dual_iso = sys.argv[1:6]
+out_dir, commit, cp_version, part_standalone_iso, part_dual_iso, root = sys.argv[1:7]
 manifest_path = os.path.join(out_dir, "manifest.json")
 
 prev_by_path = {}
@@ -153,6 +153,46 @@ def check_app(rel_path, max_bytes=0x640000):
         sys.exit(f"Invalid ESP32 app image: {full}")
     if len(data) > max_bytes:
         sys.exit(f"App image exceeds 0x{max_bytes:x} slot: {full} ({len(data)} bytes)")
+
+# Every XType image published must carry the built-in Google sign-in
+# credentials: one built without them (from a checkout with no config.json)
+# starts and types as usual, and then cannot sync. They are in the image masked
+# as scripts/gen_oauth_defaults.py masks them, so that is what is looked for.
+def oauth_config():
+    candidates = [os.path.join(root, "config.json")]
+    try:
+        common = subprocess.run(
+            ["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if common.returncode == 0 and os.path.basename(common.stdout.strip()) == ".git":
+            candidates.append(os.path.join(os.path.dirname(common.stdout.strip()), "config.json"))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for path in candidates:
+        if os.path.isfile(path):
+            cfg = json.load(open(path))
+            return (str(cfg.get("google_client_id") or "").strip(), str(cfg.get("google_client_secret") or "").strip())
+    return ("", "")
+
+def oauth_mask(value):
+    return bytes(b ^ ((0x5A + i * 0x1F) & 0xFF) for i, b in enumerate(value.encode("utf-8")))
+
+client_id = os.environ.get("XTYPE_GOOGLE_CLIENT_ID", oauth_config()[0]).strip()
+client_secret = os.environ.get("XTYPE_GOOGLE_CLIENT_SECRET", oauth_config()[1]).strip()
+if client_id and client_secret:
+    for app in ("x3/XType.bin", "x4/XType.bin", "x4c/XType-x4c.bin", "x4pro/XType-x4pro.bin"):
+        data = open(os.path.join(out_dir, app), "rb").read()
+        if oauth_mask(client_id) not in data or oauth_mask(client_secret) not in data:
+            sys.exit(
+                f"REFUSING to publish {app}: it was built without the built-in Google sign-in credentials "
+                "(or with others than config.json's), and could not sync. Rebuild it in a checkout that has "
+                "config.json and look for 'Built-in Google OAuth defaults: configured' in the build output."
+            )
+    print("All four XType images carry the built-in Google sign-in credentials.")
+else:
+    print("Note: no config.json with a Google client id and secret, so the images were not checked for them.",
+          file=sys.stderr)
 
 for app, limit in (
     ("x3/XType.bin", 0x640000),

@@ -561,6 +561,16 @@ scripts/flash_dual.sh [--x3|--x4c|--x4pro] --replace-firmware dist/CrossPoint-XT
 .tools/venv/bin/python tools/x4.py            # USB console: logs, screen dumps, test keys
 ```
 
+The firmware's own Google sign-in credentials are built in from `config.json`
+in the project directory (`google_client_id`, `google_client_secret`; never
+committed), or from `XTYPE_GOOGLE_CLIENT_ID` / `XTYPE_GOOGLE_CLIENT_SECRET`. A
+git worktree has no `config.json` of its own and uses the main checkout's. The
+build says which it used (`Built-in Google OAuth defaults: configured (from
+...)`) and warns when there are none: such an image starts and types as usual
+but cannot sync unless the SD card's `/XType/config.json` supplies them.
+`scripts/build_web.sh` refuses to publish an XType image that does not carry
+them.
+
 The USB console (`src/Console.h`) accepts `xt` commands for provisioning and
 testing: `xt config <id> <secret>` writes `/XType/config.json`, `xt type` and
 `xt key` inject input, `xt screen` dumps the display contents, `xt sdtest N`
