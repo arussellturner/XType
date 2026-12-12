@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <esp_sntp.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
@@ -151,17 +152,51 @@ std::vector<Network> scan() {
   return out;
 }
 
+namespace {
+// Why the network last let go of the device (or refused it): for the log, to
+// tell a password that is wrong from a signal that is weak.
+volatile uint8_t g_lastDisconnectReason = 0;
+volatile uint16_t g_disconnects = 0;
+volatile bool g_accepted = false;  // the network took the password at least once
+bool g_reasonHooked = false;
+}  // namespace
+
 ConnectResult connect(const std::string& ssid, const std::string& password, uint32_t timeoutMs, CancelFn cancel) {
+  if (!g_reasonHooked) {
+    g_reasonHooked = true;
+    WiFi.onEvent(
+        [](arduino_event_id_t, arduino_event_info_t info) {
+          g_lastDisconnectReason = info.wifi_sta_disconnected.reason;
+          g_disconnects = g_disconnects + 1;
+        },
+        ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { g_accepted = true; }, ARDUINO_EVENT_WIFI_STA_CONNECTED);
+  }
+  g_lastDisconnectReason = 0;
+  g_disconnects = 0;
+  g_accepted = false;
   WiFi.persistent(false);  // credentials live in our own NVS namespace
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // keep Wi-Fi awake during sync so TLS handshakes do not stall
   WiFi.setAutoReconnect(true);
+  // Not yet: on a network of several access points under one name (a mesh, a
+  // router and its extenders) the radio joins the first it hears, which can
+  // be the far one. Joining the one heard best is two calls,
+  //   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  //   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  // tried only on a device whose signal was too weak to join either way. They
+  // go in once a device has been seen to join with them.
   WiFi.begin(ssid.c_str(), password.empty() ? nullptr : password.c_str());
   const uint32_t start = millis();
   ConnectResult failure = ConnectResult::Timeout;
   while (millis() - start < timeoutMs) {
     const wl_status_t st = WiFi.status();
-    if (st == WL_CONNECTED) return ConnectResult::Connected;
+    if (st == WL_CONNECTED) {
+      Serial.printf("[wifi] joined in %u ms, signal %d dBm, after %u disconnects\n",
+                    static_cast<unsigned>(millis() - start), static_cast<int>(WiFi.RSSI()),
+                    static_cast<unsigned>(g_disconnects));
+      return ConnectResult::Connected;
+    }
     // Remember the most specific failure seen, but keep waiting: the driver
     // retries, and the first attempt after power-up often fails spuriously.
     if (st == WL_NO_SSID_AVAIL) failure = ConnectResult::NotFound;
@@ -172,7 +207,20 @@ ConnectResult connect(const std::string& ssid, const std::string& password, uint
     }
     delay(100);
   }
+  // Status 0 here means the network accepted the device (the password is
+  // right) and then gave it no address: its signal and channel say whether the
+  // link is too weak to carry that, or the router is not handing one out.
+  wifi_ap_record_t ap = {};
+  const bool associated = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+  Serial.printf("[wifi] could not join in %u ms: status %d, %u disconnects, last reason %u, associated=%d signal=%d dBm "
+                "channel=%d\n",
+                static_cast<unsigned>(millis() - start), static_cast<int>(WiFi.status()),
+                static_cast<unsigned>(g_disconnects), static_cast<unsigned>(g_lastDisconnectReason), associated ? 1 : 0,
+                associated ? static_cast<int>(ap.rssi) : 0, associated ? static_cast<int>(ap.primary) : 0);
   off();
+  // A password the network accepted even once is not wrong: what failed after
+  // that is the link (a weak signal breaks the sign-in exchange the same way).
+  if (failure == ConnectResult::WrongPassword && g_accepted) failure = ConnectResult::Timeout;
   return failure;
 }
 

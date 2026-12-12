@@ -241,6 +241,98 @@ void drawSyncGlyph(Canvas& c, int cx, int cy, int r) {
   }
 }
 
+// Pieces the other card marks are drawn from, tested a pixel at a time like
+// the Drive mark, so that they stay crisp at 48 px and leave the card's
+// background (white, or the stipple of a selected card) showing between strokes.
+// On an arc of radius r about (cx, cy), `half` either side of it, between two
+// angles (radians, clockwise from east as y grows downwards; up is negative).
+bool onArc(float fx, float fy, float cx, float cy, float r, float half, float a0, float a1) {
+  const float dx = fx - cx;
+  const float dy = fy - cy;
+  const float dist = std::sqrt(dx * dx + dy * dy);
+  if (dist < r - half || dist > r + half) return false;
+  const float ang = std::atan2(dy, dx);
+  return ang >= a0 && ang <= a1;
+}
+
+bool inRoundRect(float fx, float fy, float x0, float y0, float x1, float y1, float r) {
+  if (fx < x0 || fx > x1 || fy < y0 || fy > y1) return false;
+  const float cx = fx < x0 + r ? x0 + r : (fx > x1 - r ? x1 - r : fx);
+  const float cy = fy < y0 + r ? y0 + r : (fy > y1 - r ? y1 - r : fy);
+  const float dx = fx - cx;
+  const float dy = fy - cy;
+  return dx * dx + dy * dy <= r * r;
+}
+
+// The device as its own Wi-Fi network: the writing tablet in silhouette, lines
+// of text on its screen, and waves coming off its corner. 48x48, as heavy as
+// the Drive mark beside which it is seen.
+void drawHotspotIcon(Canvas& c, int ox, int oy) {
+  constexpr float kUp = -1.5708f;
+  for (int py = 0; py < 48; ++py) {
+    const float fy = static_cast<float>(py) + 0.5f;
+    for (int px = 0; px < 48; ++px) {
+      const float fx = static_cast<float>(px) + 0.5f;
+      const bool body = inRoundRect(fx, fy, 3.0f, 19.0f, 26.0f, 47.0f, 3.5f);
+      // What is written on it, left white.
+      const bool text = (fx >= 8.0f && fx <= 21.0f && ((py >= 26 && py <= 27) || (py >= 31 && py <= 32))) ||
+                        (fx >= 8.0f && fx <= 16.0f && py >= 36 && py <= 37);
+      // Waves from its top right corner, up and to the right.
+      const bool waves = onArc(fx, fy, 26.0f, 19.0f, 7.0f, 1.5f, kUp + 0.14f, -0.14f) ||
+                         onArc(fx, fy, 26.0f, 19.0f, 12.5f, 1.5f, kUp + 0.14f, -0.14f) ||
+                         onArc(fx, fy, 26.0f, 19.0f, 18.0f, 1.5f, kUp + 0.14f, -0.14f);
+      if (body && text) {
+        c.pixel(ox + px, oy + py, false);
+      } else if (body || waves) {
+        c.pixel(ox + px, oy + py, true);
+      }
+    }
+  }
+}
+
+// The network that is already there: a house in silhouette, with a Wi-Fi fan
+// left white inside it. 48x48.
+void drawHomeWifiIcon(Canvas& c, int ox, int oy) {
+  for (int py = 0; py < 48; ++py) {
+    const float fy = static_cast<float>(py) + 0.5f;
+    for (int px = 0; px < 48; ++px) {
+      const float fx = static_cast<float>(px) + 0.5f;
+      // The roof: a triangle from the ridge at (24, 3) to eaves that overhang the walls.
+      const float half = (fy - 3.0f) * (22.0f / 19.0f);
+      const bool roof = fy >= 3.0f && fy <= 22.0f && fx >= 24.0f - half && fx <= 24.0f + half;
+      const bool walls = fx >= 8.0f && fx <= 40.0f && fy > 22.0f && fy <= 46.0f;
+      // The fan: a dot, and two arcs opening upwards from it.
+      const float dx = fx - 24.0f;
+      const float dy = fy - 40.0f;
+      const bool dot = dx * dx + dy * dy <= 3.0f * 3.0f;
+      const bool fan = onArc(fx, fy, 24.0f, 40.0f, 8.5f, 1.5f, -2.42f, -0.72f) ||
+                       onArc(fx, fy, 24.0f, 40.0f, 14.5f, 1.5f, -2.42f, -0.72f);
+      if (!roof && !walls) continue;
+      c.pixel(ox + px, oy + py, !(dot || fan));
+    }
+  }
+}
+
+// Files going both ways: an arrow up and an arrow down, side by side, centered
+// at (cx, cy) in the room the sync glyph takes.
+void drawTransferGlyph(Canvas& c, int cx, int cy, int r) {
+  const int gap = r / 2 + 1;  // each arrow's distance from the middle
+  const int head = r / 2 + 1;
+  for (int side = -1; side <= 1; side += 2) {
+    const int x = cx + side * gap;
+    const bool up = side < 0;
+    // The shaft, two pixels wide, from the base of the head to the far end.
+    const int y0 = up ? cy - r + head : cy - r;
+    const int y1 = up ? cy + r : cy + r - head;
+    c.fillRect(x - 1, y0, 2, y1 - y0 + 1, true);
+    // The head: a triangle that widens away from its point.
+    for (int i = 0; i <= head; ++i) {
+      const int y = up ? cy - r + i : cy + r - i;
+      c.fillRect(x - i, y, 2 * i, 1, true);
+    }
+  }
+}
+
 // The plain look's button or box: a square 1 px outline, filled when selected.
 void drawPlainBox(Canvas& c, int x, int y, int w, int h, bool selected) {
   c.fillRect(x, y, w, h, true);
@@ -1159,7 +1251,15 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const bool highlighted = bubble || focused;
       if (focused) c.fillRect(area.x, boxY, kMarkerW, ch);
       drawRoundedCard(c, boxX, boxY, boxW, ch, kSyncCardR, highlighted ? 2 : 1, highlighted);
-      drawDriveLogo(c, boxX + kSyncLogoPadX, boxY + (ch - kSyncLogoSize) / 2);
+      const int logoX = boxX + kSyncLogoPadX;
+      const int logoY = boxY + (ch - kSyncLogoSize) / 2;
+      if (it.cardIcon == CardIcon::Hotspot) {
+        drawHotspotIcon(c, logoX, logoY);
+      } else if (it.cardIcon == CardIcon::HomeWifi) {
+        drawHomeWifiIcon(c, logoX, logoY);
+      } else {
+        drawDriveLogo(c, logoX, logoY);
+      }
       const int labelX = labelXOf(it);
       const int maxTextW = (boxX + boxW - (kSyncGlyphRight + kSyncGlyphR + 14)) - labelX;
       const std::vector<std::string> detailLines = it.detail.empty() ? std::vector<std::string>{} : detailOf(it);
@@ -1174,7 +1274,11 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
           detailBase += detailH;
         }
       }
-      drawSyncGlyph(c, boxX + boxW - kSyncGlyphRight, boxY + ch / 2, kSyncGlyphR);
+      if (it.cardIcon == CardIcon::Drive) {
+        drawSyncGlyph(c, boxX + boxW - kSyncGlyphRight, boxY + ch / 2, kSyncGlyphR);
+      } else {
+        drawTransferGlyph(c, boxX + boxW - kSyncGlyphRight, boxY + ch / 2, kSyncGlyphR);
+      }
       layout.rows.push_back({i, boxY, ch});
       y += h;
       continue;
@@ -1360,6 +1464,51 @@ void drawMessage(Canvas& c, const char* title, const char* body) {
     y += tf.lineHeight + 12;
   }
   if (body && *body) drawWrapped(c, uiFont(), area.x, y, area.width, body);
+}
+
+std::string shareQrText(const ShareScreen& s) {
+  if (!s.hotspot) return "http://" + s.ip + "/";
+  // In a Wi-Fi code these characters are escaped (the names made here have none).
+  auto escaped = [](const std::string& v) {
+    std::string out;
+    for (const char ch : v) {
+      if (ch == '\\' || ch == ';' || ch == ',' || ch == ':' || ch == '"') out += '\\';
+      out += ch;
+    }
+    return out;
+  };
+  return "WIFI:T:WPA;S:" + escaped(s.network) + ";P:" + escaped(s.password) + ";;";
+}
+
+void drawShareScreen(Canvas& c, const ShareScreen& s, int size, QrModuleFn module, void* ctx) {
+  std::string title;
+  std::string body;
+  if (s.hotspot) {
+    title = "Sharing from this device's hotspot";
+    body = "1. On your computer, join this Wi-Fi network (a phone can scan the code):\n" + s.network +
+           "\nPassword: " + s.password + "\n2. Open this address in a browser:";
+  } else {
+    title = "Sharing on \"" + s.network + "\"";
+    body = "On a computer or phone on the same Wi-Fi network, open ";
+    if (!s.host.empty()) body += "http://" + s.host + " in a browser, or ";
+    body += s.host.empty() ? "this address in a browser (a phone can scan the code):"
+                           : "this address (a phone can scan the code):";
+  }
+  if (size > 0 && module) {
+    drawQr(c, title.c_str(), body.c_str(), s.ip.c_str(), size, module, ctx);
+  } else {
+    body += "\n\n" + s.ip;
+    drawMessage(c, title.c_str(), body.c_str());
+  }
+  char hint[96];
+  const char* stop = s.touch ? "Tap to stop" : "Any button: stop";
+  if (s.received + s.sent + s.removed == 0) {
+    snprintf(hint, sizeof(hint), "Sharing...   %s", stop);
+  } else {
+    snprintf(hint, sizeof(hint), "Received %u, sent %u, deleted %u   %s", static_cast<unsigned>(s.received),
+             static_cast<unsigned>(s.sent), static_cast<unsigned>(s.removed), stop);
+  }
+  drawHintBar(c, hint);
 }
 
 void drawQr(Canvas& c, const char* title, const char* body, const char* code, int size, QrModuleFn module,

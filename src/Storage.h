@@ -155,4 +155,14 @@ void forgetWifi(const std::string& ssid);
 std::string loadRefreshToken();
 void saveRefreshToken(const std::string& token);  // "" erases it
 
+// The device's own Wi-Fi network, for sharing files with a computer that joins
+// it: a name that tells one device from another ("XType-3F2A"), and a password
+// made up the first time it is asked for and kept from then on, so that a
+// computer that has joined once joins again by itself.
+struct Hotspot {
+  std::string name;
+  std::string password;
+};
+Hotspot hotspot();
+
 }  // namespace storage

@@ -1985,3 +1985,66 @@ a:hover {
     align-self: flex-start;
   }
 }
+
+/* Compatible keyboards */
+.kb-panel {
+  background: var(--surface);
+  border: 1.5px solid var(--rule);
+  padding: 16px 18px;
+}
+
+.kb-intro {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.kb-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.kb-item {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.kb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.kb-name {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.kb-note {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.kb-foot {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* What's new */
+.news-list {
+  margin: 0;
+  padding: 0 0 0 20px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.news-list li {
+  margin: 0 0 9px;
+}

@@ -108,6 +108,7 @@ out_dir, commit, cp_version, part_standalone_iso, part_dual_iso, root = sys.argv
 manifest_path = os.path.join(out_dir, "manifest.json")
 
 prev_by_path = {}
+prev = {}
 if os.path.exists(manifest_path):
     try:
         prev = json.load(open(manifest_path))
@@ -238,8 +239,29 @@ latest_xtype_date = max(
     f["xtype"]["updatedDate"] for f in (x3_files, x4_files, x4c_files, x4pro_files)
 )
 
+# A version is the date of the release, vYYYY.MM.DD, and a counter after it
+# for a second or later release on the same day: v2026.12.12, v2026.12.12.2.
+# Every XType image that changed in a release carries that release's version;
+# one that did not change keeps the version it was released as.
+changed = [
+    f["xtype"]
+    for f in (x3_files, x4_files, x4c_files, x4pro_files)
+    if (prev_by_path.get(f["xtype"]["path"]) or {}).get("sha256") != f["xtype"]["sha256"]
+]
+release = int(prev.get("release") or 1) if prev else 0
+if changed:
+    release = release + 1 if prev.get("updatedDate") == latest_xtype_date else 1
+    label = f"v{latest_xtype_date.replace('-', '.')}" + (f".{release}" if release > 1 else "")
+    for info in changed:
+        info["version"] = label + ("-beta" if info["version"].endswith("-beta") else "")
+        info["updatedDate"] = latest_xtype_date
+    release_version = label
+else:
+    release_version = prev.get("version") or f"v{latest_xtype_date.replace('-', '.')}"
+
 manifest = {
-    "version": f"v{latest_xtype_date.replace('-', '.')}",
+    "version": release_version,
+    "release": max(release, 1),
     "updatedDate": latest_xtype_date,
     "crosspointVersion": cp_version,
     "commit": commit,

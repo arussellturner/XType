@@ -24,6 +24,7 @@
 #include "Hw.h"
 #include "Keyboard.h"
 #include "Net.h"
+#include "Share.h"
 #include "Storage.h"
 #include "xcore/Canvas.h"
 #include "xcore/FontData.h"
@@ -1291,7 +1292,50 @@ void forgetWifi(const std::string& ssid) {
   if (g_store.wifi.size() != before) saveStore();
 }
 
+Hotspot hotspot() { return {"XType-EMU1", "emulator"}; }
+
 }  // namespace storage
+
+// --- share:: implementation ---------------------------------------------------------
+//
+// A browser tab cannot serve files to other computers, so nothing is shared:
+// the sharing screens show as they do on the device, with an address that
+// leads nowhere.
+
+namespace share {
+
+bool startHotspot(Session& out) {
+  delay(200);
+  out = Session{};
+  out.hotspot = true;
+  const storage::Hotspot hs = storage::hotspot();
+  out.network = hs.name;
+  out.password = hs.password;
+  out.ip = "192.168.4.1";
+  out.host = "xtype.local";
+  return true;
+}
+
+bool startOnNetwork(const std::string& ssid, Session& out) {
+  out = Session{};
+  out.network = ssid;
+  out.ip = "192.168.1.42";
+  out.host = "xtype.local";
+  return true;
+}
+
+void poll() {}
+void setNoteLimit(size_t, bool (*)()) {}
+
+Activity activity() {
+  Activity a;
+  a.lastMs = millis();  // never idle: the screen stays until it is dismissed
+  return a;
+}
+
+void stop() { net::off(); }
+
+}  // namespace share
 
 // --- net:: implementation -----------------------------------------------------------
 

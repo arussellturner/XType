@@ -7,6 +7,7 @@
 #include <mbedtls/base64.h>
 
 #include "Hw.h"
+#include "Net.h"
 #include "Keyboard.h"
 #include "Storage.h"
 #include "xcore/Ui.h"
@@ -230,6 +231,19 @@ void run(char* line) {
   } else if (strncmp(cmd, "scansave ", 9) == 0) {
     hw::setScanClockSave(atoi(cmd + 9) != 0);
     Serial.printf("OK CPU clock %s during a scan's refresh (not saved)\n", atoi(cmd + 9) ? "lowered" : "left alone");
+  } else if (strcmp(cmd, "wifiscan") == 0) {
+    // What the radio hears, strongest first: to tell a device that is out of
+    // range (or hears poorly) from one that is refused. Names are given only
+    // for the networks saved on the device.
+    const std::vector<storage::WifiCredential> saved = storage::loadWifi();
+    const std::vector<net::Network> seen = net::scan();
+    net::off();
+    Serial.printf("OK wifiscan: %u networks\n", static_cast<unsigned>(seen.size()));
+    for (const net::Network& n : seen) {
+      bool mine = false;
+      for (const auto& c : saved) mine = mine || c.ssid == n.ssid;
+      Serial.printf("  %4d dBm  %s\n", n.rssi, mine ? n.ssid.c_str() : (n.open ? "(another network, open)" : "(another network)"));
+    }
   } else if (strcmp(cmd, "scanbench") == 0) {
     hw::benchScans();
   } else if (strncmp(cmd, "txwait ", 7) == 0) {

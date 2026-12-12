@@ -11,6 +11,7 @@
 //   xt sdtest <cycles>                      SD card write/verify self-test
 //   xt lut <frames>                         quick-refresh length for this session (0 = panel default)
 //   xt epd                                  the display controller's status and factory settings
+//   xt wifiscan                             the Wi-Fi networks in range and how strongly each is heard
 //   xt pipe [0|1]                           X4 Pro only: quick updates as short scans with per-pixel budgets
 //                                           (1), or as single refreshes (0); alone, the settings and scan timings
 //   xt scan <first> [max] [over] [margin]   X4 Pro: frames in a change's first scan (0 = no short first scan),

@@ -50,6 +50,9 @@ class App : private drive::Ui {
   void wifiSwitch(const storage::WifiCredential& cred);
   bool syncNow();
   void syncMenu();
+  // The card's notes and books in a browser, over the device's own hotspot or
+  // a Wi-Fi network it joins (Share.h). Returns when sharing has stopped.
+  void shareFiles(bool hotspot);
   // Saves and powers down. Returns only if there are changes that could not be
   // saved and the device should therefore stay awake: on the idle timer always,
   // on a power-button press unless the user confirms losing them.

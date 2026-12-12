@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <BoardConfig.h>
 #include <Preferences.h>
+#include <esp_random.h>
 #if FREEINK_CAP_RTC
 #include <Rtc.h>
 #endif
@@ -830,6 +831,30 @@ void saveWifiList(const std::vector<WifiCredential>& list) {
   prefs.end();
 }
 }  // namespace
+
+Hotspot hotspot() {
+  Hotspot hs;
+  const uint64_t mac = ESP.getEfuseMac();  // the address's last two bytes are its top two
+  char name[16];
+  snprintf(name, sizeof(name), "XType-%02X%02X", static_cast<unsigned>((mac >> 32) & 0xFF),
+           static_cast<unsigned>((mac >> 40) & 0xFF));
+  hs.name = name;
+  Preferences prefs;
+  if (prefs.begin(kNvsNamespace, false)) {
+    hs.password = prefs.getString("appw", "").c_str();
+    if (hs.password.size() != 8) {
+      // Letters and digits that are not mistaken for one another, from the
+      // chip's random number generator: about 39 bits.
+      static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+      hs.password.clear();
+      for (int i = 0; i < 8; ++i) hs.password += kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
+      prefs.putString("appw", hs.password.c_str());
+    }
+    prefs.end();
+  }
+  if (hs.password.size() != 8) hs.password = "xtype" + hs.name.substr(6, 4);  // no store to keep one in
+  return hs;
+}
 
 std::string loadRefreshToken() {
   Preferences prefs;

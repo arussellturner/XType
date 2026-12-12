@@ -279,7 +279,8 @@ test("validateAppImage & buildFlashPlan enforce safety rules", () => {
 
 test("manifest.json entries exist and match SHA-256 and image headers for x3, x4, x4c, and x4pro", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(FIRMWARE_DIR, "manifest.json"), "utf8"));
-  assert.match(manifest.version || "", /^v\d{4}\.\d{2}\.\d{2}$/, "missing top-level calver version");
+  // The date of the release, and a counter after it for a later release that day.
+  assert.match(manifest.version || "", /^v\d{4}\.\d{2}\.\d{2}(\.\d+)?$/, "missing top-level calver version");
   assert.match(manifest.updatedDate || "", /^\d{4}-\d{2}-\d{2}$/, "missing top-level updatedDate");
   for (const devId of ["x3", "x4", "x4c", "x4pro"]) {
     const dev = manifest.devices[devId];
@@ -540,5 +541,52 @@ test("esptool-js Transport + ESPLoader.readFlash uses 64 KiB buffer, maxInFlight
     await assert.rejects(() => loader.readFlash(0x8000, 0xc00), /Digest mismatch/);
   } finally {
     await transport.disconnect();
+  }
+});
+
+test("index.html lists compatible keyboards with a source for each", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const start = html.indexOf('id="compatible-keyboards"');
+  assert.ok(start >= 0, "missing #compatible-keyboards section in web/index.html");
+  assert.ok(html.includes('href="#compatible-keyboards"'), "missing a link to #compatible-keyboards");
+  const section = html.slice(start, html.indexOf("</section>", start));
+  assert.ok(/Bluetooth Low Energy \(BLE\)/.test(section), "the section must say that only BLE keyboards pair");
+
+  const items = [...section.matchAll(/<li class="kb-item">[\s\S]*?<\/li>/g)].map((m) => m[0]);
+  assert.ok(items.length >= 2, `expected a list of keyboards, got ${items.length}`);
+  const tested = items.filter((item) => item.includes("Fully tested"));
+  assert.equal(tested.length, 1, "exactly one keyboard carries the Fully tested badge");
+  assert.ok(tested[0].includes("Logitech Pebble Keys 2 K380s"), "Fully tested belongs to the Pebble Keys 2 K380s");
+  assert.ok(!tested[0].includes("reddit.com"), "the tested keyboard does not rest on a Reddit report");
+  for (const item of items.filter((entry) => !entry.includes("Fully tested"))) {
+    // A keyboard nobody here has tried must say whose word it is, and where.
+    assert.ok(item.includes("According to Reddit"), `keyboard without a status badge: ${item.slice(0, 120)}`);
+    const links = [...item.matchAll(/href="(https:\/\/www\.reddit\.com\/r\/[^"]+\/comments\/[^"]+)"/g)];
+    assert.equal(links.length, 1, `keyboard without a link to its Reddit post: ${item.slice(0, 120)}`);
+  }
+});
+
+test("index.html says what is new, in a few plain points, for the version being published", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const start = html.indexOf('id="whats-new"');
+  assert.ok(start >= 0, "missing #whats-new section in web/index.html");
+  assert.ok(html.includes('href="#whats-new"'), "missing a link to #whats-new");
+  const section = html.slice(start, html.indexOf("</section>", start));
+  const points = [...section.matchAll(/<li>[\s\S]*?<\/li>/g)].map((m) => m[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+  assert.ok(points.length >= 3 && points.length <= 8, `a handful of points, not ${points.length}`);
+  for (const point of points) {
+    assert.ok(point.length <= 260, `too long to be simple: ${point.slice(0, 60)}...`);
+    // Plain words: nothing a reader would have to look up.
+    assert.doesNotMatch(point, /\b(firmware|HTTP|RTF|API|BLE|SSID|dBm|endpoint|ESP32|OAuth)\b/, `jargon in: ${point.slice(0, 60)}...`);
+  }
+  const named = /Version (v\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)/.exec(section);
+  assert.ok(named, "the section names its version");
+  // With a built bundle beside it, the version named is the one being published.
+  const manifestPath = path.join(__dirname, "firmware", "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (manifest.updatedDate === named[1].slice(1, 11).replace(/\./g, "-")) {
+      assert.equal(named[1], manifest.version, "What's new names a version other than the one in the manifest");
+    }
   }
 });

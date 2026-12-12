@@ -14,6 +14,7 @@
 #include "xcore/Canvas.h"
 #include "xcore/DrivePlan.h"
 #include "xcore/Editor.h"
+#include "xcore/FileShare.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/HidKeyboard.h"
@@ -4107,6 +4108,278 @@ static void testDrivePlanner() {
   }
 }
 
+// --- Sharing files with a browser (FileShare) --------------------------------------
+
+static void testFileShare() {
+  using namespace xcore::share;
+  std::string out;
+  // Paths come out absolute and plain.
+  CHECK(cleanPath("/", &out) && out == "/");
+  CHECK(cleanPath("///", &out) && out == "/");
+  CHECK(cleanPath("/Books", &out) && out == "/Books");
+  CHECK(cleanPath("/Books/", &out) && out == "/Books");
+  CHECK(cleanPath("//Books//Sci Fi/Dune.epub", &out) && out == "/Books/Sci Fi/Dune.epub");
+  CHECK(cleanPath("/XType/notes/My note.rtf", &out) && out == "/XType/notes/My note.rtf");
+  CHECK(cleanPath("/B\xC3\xBC" "cher/R\xC3\xA9sum\xC3\xA9.epub", &out));  // UTF-8 names pass
+  // Everything that could reach some other file is refused.
+  for (const char* bad : {"", "Books", "../x", "/..", "/Books/..", "/Books/../XType/config.json", "/./x", "/a/./b",
+                          "/a\\b", "/a/b\\..\\c", "/name.", "/name ", "/ name", "/a/trailing./b", "/a\nb", "/a\tb",
+                          "/a\x7f", "/a:b", "/a*b", "/a?b", "/a\"b", "/a<b", "/a>b", "/a|b",
+                          "/XTYPE~1/config.json", "/XType/CONFIG~1.JSO", "/CROSSP~1", "/Books/DUNE~1.EPU"}) {
+    CHECK(!cleanPath(bad, &out));
+  }
+  CHECK(!cleanPath(std::string("/") + std::string(600, 'a'), &out));
+  CHECK(!cleanPath("/" + std::string(256, 'a'), &out));
+  CHECK(cleanPath("/" + std::string(255, 'a'), &out));
+  // A long name with a tilde and a digit is not an alias, and is a name like any other.
+  CHECK(cleanPath("/Books/A Long Title~2.epub", &out));
+
+  // Where a path points.
+  CHECK(areaOf("/") == Area::Card);
+  CHECK(areaOf("/Books") == Area::Card);
+  CHECK(areaOf("/Books/Dune.epub") == Area::Card);
+  CHECK(areaOf("/a/b/c/d/e/f.epub") == Area::Card);
+  CHECK(areaOf("/XType/notes") == Area::Notes);
+  CHECK(areaOf("/XType/notes/My note.rtf") == Area::Notes);
+  CHECK(areaOf("/xtype/NOTES/My note.rtf") == Area::Notes);  // the card does not tell A from a
+  // Nothing else of XType's, however it is spelled.
+  for (const char* no : {"/XType", "/xtype", "/XType/config.json", "/XTYPE/CONFIG.JSON", "/XType/settings.json",
+                         "/XType/sync.json", "/XType/index.json", "/XType/notes/sub/x.rtf", "/XType/other/x",
+                         "/XType/notes/My note.rtf.tmp", "/XType/notes/My note.rtf.bak", "/XType/notes/.hidden"}) {
+    CHECK(areaOf(no) == Area::Denied);
+  }
+  // Nor CrossPoint's own folder, dot-files, litter, or a file still arriving.
+  for (const char* no : {"/.crosspoint", "/.crosspoint/wifi.json", "/.CrossPoint/opds.json", "/.Trashes", "/._Dune.epub",
+                         "/Books/._Dune.epub", "/Books/.DS_Store", "/System Volume Information",
+                         "/system volume information/x", "/Books/Dune.epub.part", "/a/b/c/d/e/.secret",
+                         "/a/b/c/d/e/f/g.part", "Books", ""}) {
+    CHECK(areaOf(no) == Area::Denied);
+  }
+
+  CHECK(hiddenName(".crosspoint") && hiddenName("._x") && hiddenName(".DS_Store") && hiddenName("x.PART"));
+  CHECK(hiddenName("Thumbs.db") && hiddenName("$RECYCLE.BIN") && hiddenName("note.rtf.tmp") && hiddenName(""));
+  CHECK(!hiddenName("Dune.epub") && !hiddenName("My note.rtf") && !hiddenName("part") && !hiddenName("tmp.txt"));
+
+  // The name an upload is stored under.
+  CHECK(uploadName("Dune.epub") == "Dune.epub");
+  CHECK(uploadName("C:\\Users\\me\\Dune.epub") == "Dune.epub");
+  CHECK(uploadName("/home/me/Dune.epub") == "Dune.epub");
+  CHECK(uploadName("../../XType/config.json") == "config.json");  // a name only: where it goes is the folder's say
+  CHECK(uploadName("..").empty() && uploadName("").empty() && uploadName("a/").empty());
+  CHECK(uploadName(".htaccess").empty() && uploadName("x.part").empty() && uploadName("bad:name.epub").empty());
+  CHECK(uploadName(std::string(201, 'a')).empty());
+
+  // Notes: Rich Text as it is, Markdown and plain text as .md for the app to convert.
+  CHECK(noteUploadName("My note.rtf") == "My note.rtf");
+  CHECK(noteUploadName("My note.RTF") == "My note.rtf");
+  CHECK(noteUploadName("ideas.md") == "ideas.md");
+  CHECK(noteUploadName("ideas.txt") == "ideas.md");
+  CHECK(noteUploadName("Caf\xC3\xA9 notes.txt") == "Caf notes.md");  // only what the device can show and type
+  CHECK(noteUploadName("a/b.rtf").empty() && noteUploadName("photo.jpg").empty() && noteUploadName("noext").empty());
+  CHECK(noteUploadName(".rtf").empty() && noteUploadName("\xE2\x9C\x93.rtf").empty() && noteUploadName("").empty());
+  CHECK(noteUploadName(std::string(100, 'x') + ".rtf") == std::string(kMaxNoteNameLen, 'x') + ".rtf");
+  CHECK(noteBaseName("My note.rtf") == "My note" && noteBaseName("a.b.md") == "a.b" && noteBaseName("plain") == "plain");
+
+  // Renaming a note: the name asked for, as a note may be named, in the file it is in now.
+  CHECK(noteRenameName("Old.rtf", "New name") == "New name.rtf");
+  CHECK(noteRenameName("Old.rtf", "New name.rtf") == "New name.rtf");
+  CHECK(noteRenameName("Old.RTF", "New name.RTF") == "New name.rtf");
+  CHECK(noteRenameName("Old.md", "New") == "New.md");
+  CHECK(noteRenameName("Old.rtf", "New.md") == "New.md.rtf");  // it stays a Rich Text note
+  CHECK(noteRenameName("Old.rtf", "a/b:c*d") == "abcd.rtf");
+  CHECK(noteRenameName("Old.rtf", "../../config.json") == "config.json.rtf");
+  CHECK(noteRenameName("Old.rtf", "").empty() && noteRenameName("Old.rtf", "///").empty());
+  CHECK(noteRenameName("Old.rtf", ".rtf").empty() && noteRenameName("photo.jpg", "New").empty());
+
+  // Note text from the page's editor: only what a note may hold gets through.
+  {
+    auto filtered = [](const std::string& in, size_t piece = 1000) {
+      NoteTextFilter f;
+      std::string out;
+      for (size_t i = 0; i < in.size(); i += piece) {
+        std::string part = in.substr(i, piece);
+        part.resize(f.feed(part.data(), part.size(), part.data()));  // in place
+        out += part;
+      }
+      return out;
+    };
+    const std::string good = std::string("\x01Title\n\x04item \x11" "bold\x10 plain\n\x06quote\n\x07\n\tTabbed, caf\xC3\xA9\n");
+    CHECK(filtered(good) == good);
+    CHECK(filtered(good, 1) == good);  // however it is cut into pieces
+    CHECK(filtered(good, 3) == good);
+    CHECK(filtered(std::string("a\r\nb\0c", 7)) == "a\nbc");
+    CHECK(filtered("mid\x01" "dle") == "middle");               // a kind code only starts a paragraph
+    CHECK(filtered("\x01\x02two") == "\x01two");              // and only one of them
+    CHECK(filtered("\x11\x04" "after style") == "\x11" "after style");
+    CHECK(filtered("x\n\x05item") == "x\n\x05item");
+    CHECK(filtered("a\x08\x0B\x0C\x0E\x0F\x7F" "b") == "ab");  // other control characters go
+    CHECK(filtered("\x1Fz\x10") == "\x1Fz\x10");             // every style code stays
+    CHECK(filtered("").empty());
+  }
+
+  // A folder is not moved into itself.
+  CHECK(isOrUnder("/Books", "/Books") && isOrUnder("/Books/Sci Fi", "/Books") && isOrUnder("/books/x/y", "/Books"));
+  CHECK(!isOrUnder("/Books2", "/Books") && !isOrUnder("/Book", "/Books") && !isOrUnder("/Other/Books", "/Books"));
+  CHECK(isOrUnder("/anything", "/") && isOrUnder("/", "/"));
+
+  CHECK(join("/", "a") == "/a" && join("/a", "b") == "/a/b" && join("", "a") == "/a");
+  CHECK(parentOf("/a/b") == "/a" && parentOf("/a") == "/" && parentOf("/") == "/");
+  CHECK(nameOf("/a/b.epub") == "b.epub" && nameOf("/a") == "a");
+
+  // Replies.
+  CHECK(jsonString("plain") == "\"plain\"");
+  CHECK(jsonString("a\"b\\c") == "\"a\\\"b\\\\c\"");
+  CHECK(jsonString(std::string("a\nb\x01", 4)) == "\"a\\u000ab\\u0001\"");
+  CHECK(jsonString("R\xC3\xA9sum\xC3\xA9") == "\"R\xC3\xA9sum\xC3\xA9\"");
+  CHECK(jsonEntry("Dune.epub", false, 1234567) == "{\"n\":\"Dune.epub\",\"d\":0,\"s\":1234567}");
+  CHECK(jsonEntry("Sci \"Fi\"", true, 0) == "{\"n\":\"Sci \\\"Fi\\\"\",\"d\":1,\"s\":0}");
+  CHECK(jsonEntry("big", false, 5000000000ull) == "{\"n\":\"big\",\"d\":0,\"s\":5000000000}");
+  CHECK(std::string(contentType("a.RTF")) == "application/rtf");
+  CHECK(std::string(contentType("a.epub")) == "application/epub+zip");
+  CHECK(std::string(contentType("a.html")) == "text/plain; charset=utf-8");  // never run as a page of this site
+  CHECK(std::string(contentType("a.bin")) == "application/octet-stream");
+  CHECK(contentDisposition("My note.rtf") == "attachment; filename=\"My note.rtf\"; filename*=UTF-8''My%20note.rtf");
+  CHECK(contentDisposition("a\"b.txt") == "attachment; filename=\"a_b.txt\"; filename*=UTF-8''a%22b.txt");
+  CHECK(contentDisposition("R\xC3\xA9.epub") == "attachment; filename=\"R__.epub\"; filename*=UTF-8''R%C3%A9.epub");
+
+  // The page: one document that talks only to the device it came from, and
+  // puts names on the page as text.
+  const std::string page(kPage);
+  CHECK(page.size() > 2000 && page.size() < 24000);
+  CHECK(page.rfind("<!doctype html>", 0) == 0 && page.find("</html>") != std::string::npos);
+  CHECK(page.find("http://") == std::string::npos && page.find("https://") == std::string::npos);
+  CHECK(page.find("innerHTML") == std::string::npos && page.find("document.write") == std::string::npos);
+  for (const char* api : {"/api/list?dir=", "/api/get?path=", "/api/upload?dir=", "/api/delete?path=", "/api/mkdir?path=",
+                          "/api/move?from=", "/api/note?path=", "/api/ping"}) {
+    CHECK(page.find(api) != std::string::npos);
+  }
+  // Every action is a drawing on a small button, with its name for whoever cannot see the drawing.
+  for (const char* icon : {"id=\"i-dl\"", "id=\"i-rn\"", "id=\"i-mv\"", "id=\"i-rm\""}) {
+    CHECK(page.find(icon) != std::string::npos);
+  }
+  for (const char* label : {"aria-label=\"Upload files\"", "aria-label=\"New folder\"", "'Download'", "'Rename'",
+                            "'Move to another folder'", "'Delete'"}) {
+    CHECK(page.find(label) != std::string::npos);
+  }
+  // Uploading and making a folder come before the list, not after it.
+  CHECK(page.find("id=\"up\"") < page.find("id=\"list\"") && page.find("id=\"mk\"") < page.find("id=\"list\""));
+  CHECK(page.find(std::string("'") + kNotesDir + "'") != std::string::npos);
+}
+
+// Sync / Save's three cards: Google Drive, the device's hotspot, the Wi-Fi network.
+static void testShareCards() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+  Canvas c(fb.data());
+  ui::setPlainUi(true);
+  auto isBlackLogical = [&](int x, int y) {
+    const int px = c.isPortrait() ? y : x;
+    const int py = c.isPortrait() ? (Canvas::kPanelH - 1 - x) : y;
+    const uint8_t byte = fb[static_cast<size_t>(py) * Canvas::kPanelStride + (px >> 3)];
+    return (byte & static_cast<uint8_t>(0x80u >> (px & 7))) == 0;
+  };
+  auto build = [](int selected) {
+    ui::Menu menu;
+    menu.title = "Sync / Save";
+    menu.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
+    menu.items.back().syncCard = true;
+    menu.add("Share by hotspot", {}, false, "Wi-Fi: XType-2D90\nYour computer joins it");
+    menu.items.back().syncCard = true;
+    menu.items.back().cardIcon = ui::CardIcon::Hotspot;
+    menu.add("Share over Wi-Fi", {}, false, "Wi-Fi: HomeNet\nThe device joins it");
+    menu.items.back().syncCard = true;
+    menu.items.back().cardIcon = ui::CardIcon::HomeWifi;
+    menu.selected = selected;
+    return menu;
+  };
+  // Tall screen: all three on one page, each a card of the same height, in order.
+  c.setOrientation(Orientation::Portrait);
+  c.clear();
+  ui::Menu menu = build(0);
+  const ui::MenuLayout lay = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
+  CHECK(lay.rows.size() == 3u);
+  if (lay.rows.size() == 3u) {
+    CHECK(lay.rows[0].h == lay.rows[1].h && lay.rows[1].h == lay.rows[2].h && lay.rows[0].h >= 96);
+    CHECK(lay.rows[0].y < lay.rows[1].y && lay.rows[1].y + lay.rows[1].h <= lay.rows[2].y);
+    // Each card's mark sits in the same place and is a different drawing; the
+    // two sharing cards carry the same glyph at the right, the sync card its own.
+    auto markAt = [&](int row) {
+      std::vector<bool> px;
+      int black = 0;
+      const int y0 = lay.rows[static_cast<size_t>(row)].y + (lay.rows[static_cast<size_t>(row)].h - 48) / 2;
+      for (int y = 0; y < 48; ++y) {
+        for (int x = 0; x < 48; ++x) {
+          const bool b = isBlackLogical(46 + x, y0 + y);
+          px.push_back(b);
+          black += b ? 1 : 0;
+        }
+      }
+      CHECK(black > 350 && black < 1800);  // a mark, not an empty box or a filled one
+      return px;
+    };
+    const std::vector<bool> drive = markAt(0), hotspot = markAt(1), home = markAt(2);
+    CHECK(drive != hotspot && hotspot != home && drive != home);
+    auto glyphAt = [&](int row) {
+      std::vector<bool> px;
+      const int cy = lay.rows[static_cast<size_t>(row)].y + lay.rows[static_cast<size_t>(row)].h / 2;
+      for (int y = -14; y <= 14; ++y) {
+        for (int x = c.width() - 14 - 34 - 16; x <= c.width() - 14 - 34 + 16; ++x) px.push_back(isBlackLogical(x, cy + y));
+      }
+      return px;
+    };
+    const std::vector<bool> syncGlyph = glyphAt(0), shareGlyph = glyphAt(1);
+    CHECK(shareGlyph == glyphAt(2));
+    CHECK(syncGlyph != shareGlyph);
+    CHECK(std::count(shareGlyph.begin(), shareGlyph.end(), true) > 40);
+  }
+  // Selecting a card changes only how it is shown, not where anything is.
+  c.clear();
+  ui::Menu second = build(1);
+  const ui::MenuLayout lay2 = second.draw(c, false, true);
+  CHECK(lay2.rows.size() == lay.rows.size());
+  for (size_t i = 0; i < lay.rows.size() && i < lay2.rows.size(); ++i) {
+    CHECK(lay.rows[i].y == lay2.rows[i].y && lay.rows[i].h == lay2.rows[i].h);
+  }
+  // Wide screen: fewer fit, the rest are a page on; every card is still reachable.
+  c.setOrientation(Orientation::Landscape);
+  int seen = 0;
+  for (int sel = 0; sel < 3; ++sel) {
+    c.clear();
+    ui::Menu m = build(sel);
+    const ui::MenuLayout l = m.draw(c, false, true);
+    bool has = false;
+    for (const auto& r : l.rows) has = has || r.index == sel;
+    CHECK(has);
+    seen += has ? 1 : 0;
+    CHECK(!l.rows.empty() && l.rows.size() <= 3u);
+  }
+  CHECK(seen == 3);
+
+  // The sharing screen draws with and without a code, in both shapes, and says how to stop.
+  ui::ShareScreen share;
+  share.hotspot = true;
+  share.network = "XType-2D90";
+  share.password = "k7fm29qx";
+  share.ip = "192.168.4.1";
+  CHECK(ui::shareQrText(share) == "WIFI:T:WPA;S:XType-2D90;P:k7fm29qx;;");
+  share.network = "My;Net:1";
+  CHECK(ui::shareQrText(share) == "WIFI:T:WPA;S:My\\;Net\\:1;P:k7fm29qx;;");
+  share.hotspot = false;
+  share.ip = "192.168.1.23";
+  CHECK(ui::shareQrText(share) == "http://192.168.1.23/");
+  for (Orientation ori : {Orientation::Landscape, Orientation::Portrait}) {
+    c.setOrientation(ori);
+    for (const int size : {0, 41}) {
+      c.clear();
+      ui::drawShareScreen(c, share, size, [](void*, int x, int y) { return ((x + y) % 2) == 0; }, nullptr);
+      int black = 0;
+      for (int y = 0; y < c.height(); y += 2) {
+        for (int x = 0; x < c.width(); x += 2) black += isBlackLogical(x, y) ? 1 : 0;
+      }
+      CHECK(black > (size ? 3000 : 600));
+    }
+  }
+}
+
 int main() {
   testUtf8();
   testFonts();
@@ -4139,6 +4412,8 @@ int main() {
   testHidKeyboard();
   testUtil();
   testDrivePlanner();
+  testFileShare();
+  testShareCards();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

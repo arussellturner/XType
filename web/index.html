@@ -20,6 +20,8 @@
         <div class="topbar-meta">
           <span class="pill" id="build-badge">Loading build manifest…</span>
           <a href="#direct-downloads">Direct .bin files</a>
+          <a href="#whats-new">What&rsquo;s new</a>
+          <a href="#compatible-keyboards">Compatible keyboards</a>
           <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">Guide (PDF)</a>
           <a href="./privacy.html">Privacy Policy</a>
           <a href="./terms.html">Terms</a>
@@ -734,6 +736,136 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
               </ul>
             </div>
           </aside>
+        </div>
+      </section>
+
+      <section class="section" id="whats-new" aria-labelledby="news-heading">
+        <div class="section-header">
+          <h2 id="news-heading">What&rsquo;s new</h2>
+        </div>
+        <div class="kb-panel">
+          <p class="kb-intro"><strong>Version v2026.12.12.2</strong> &middot; December 12, 2026 &middot; for every device</p>
+          <ul class="news-list">
+            <li>
+              <strong>Get your writing onto a computer without Google.</strong> Your device can now share its notes over
+              Wi-Fi. Open a web page on your computer or phone, and your notes are there.
+            </li>
+            <li>
+              <strong>Two ways to connect.</strong> The device can make its own small Wi-Fi network for you to join, or
+              it can join the Wi-Fi you already have at home. Both are under <strong>Sync / Save</strong>.
+            </li>
+            <li>
+              <strong>Read and change a note in your browser.</strong> Click a note to open it, fix a word or write
+              more, and press Save. The change is on your device.
+            </li>
+            <li>
+              <strong>Look after your books, too.</strong> From the same page you can add books to the device, copy them
+              off, rename them, move them into folders, or delete them.
+            </li>
+            <li>
+              <strong>Clearer Wi-Fi messages.</strong> If the Wi-Fi signal is too weak, the device now says so, and no
+              longer blames your password.
+            </li>
+            <li>
+              <strong>A list of keyboards that work.</strong> See <a href="#compatible-keyboards">Compatible
+              keyboards</a> below before you buy one.
+            </li>
+            <li>
+              <strong>X4 Pro only:</strong> letters appear on the screen sooner as you type (added earlier today).
+            </li>
+          </ul>
+          <p class="kb-foot">
+            Sharing over Wi-Fi was tested most on the X4 Pro. On the X3 and X4 v1 (USB-C) it starts and shows its
+            screens; on the X4 v2 (&ldquo;Classic&rdquo;) it has not been run on a real device yet. The
+            <a href="./firmware/XType-Guide.pdf" target="_blank" rel="noopener">guide</a> has the steps.
+          </p>
+        </div>
+      </section>
+
+      <section class="section" id="compatible-keyboards" aria-labelledby="keyboards-heading">
+        <div class="section-header">
+          <h2 id="keyboards-heading">Compatible keyboards</h2>
+        </div>
+        <div class="kb-panel">
+          <p class="kb-intro">
+            Xteink devices can only pair with <strong>Bluetooth Low Energy (BLE)</strong> keyboards. Their ESP32-C3 and
+            ESP32-S3 chips have a BLE radio and no Bluetooth Classic, which is what many wireless keyboards still use. A
+            Classic-only keyboard pairs with a phone or laptop as usual, and never appears in XType's
+            <strong>Keyboard &rarr; Pair a new keyboard</strong> list.
+          </p>
+          <p class="kb-intro">
+            Keyboards do not advertise this well: the box usually says just &ldquo;Bluetooth&rdquo;. Look for
+            <strong>Bluetooth Low Energy</strong>, <strong>BLE</strong>, <strong>Bluetooth LE</strong> or
+            <strong>Bluetooth Smart</strong> in the technical specifications. &ldquo;Bluetooth 3.0&rdquo; means Classic,
+            and will not work. &ldquo;Bluetooth 5&rdquo; is a good sign, though not a guarantee. When in doubt, pick a
+            keyboard from this list.
+          </p>
+
+          <ul class="kb-list">
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">Logitech Pebble Keys 2 K380s Wireless Bluetooth Keyboard</span>
+                <span class="badge badge-ok">Fully tested</span>
+              </div>
+              <p class="kb-note">Tested with XType.</p>
+            </li>
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">Logitech Keys-To-Go 2</span>
+                <span class="badge">According to Reddit</span>
+              </div>
+              <p class="kb-note">
+                Slim travel keyboard. The original Keys-To-Go is a different keyboard.
+                <a href="https://www.reddit.com/r/XTEINK/comments/1u0j1vx/budget_portable_keyboard_recommendations/" target="_blank" rel="noopener">Reddit post (r/XTEINK)</a>
+              </p>
+            </li>
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">MEETION BTK9880</span>
+                <span class="badge">According to Reddit</span>
+              </div>
+              <p class="kb-note">
+                Folding keyboard.
+                <a href="https://www.reddit.com/r/XTEINK/comments/1w0xz7m/confirmed_working_ble_keyboard_for/" target="_blank" rel="noopener">Reddit post (r/XTEINK)</a>
+              </p>
+            </li>
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">ProtoArc XK01</span>
+                <span class="badge">According to Reddit</span>
+              </div>
+              <p class="kb-note">
+                Folding keyboard, the model with a number pad.
+                <a href="https://www.reddit.com/r/XTEINK/comments/1wa3mp8/some_keyboards_i_tested_with_microslate/" target="_blank" rel="noopener">Reddit post (r/XTEINK)</a>
+              </p>
+            </li>
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">NuPhy Air75</span>
+                <span class="badge">According to Reddit</span>
+              </div>
+              <p class="kb-note">
+                Low-profile mechanical keyboard.
+                <a href="https://www.reddit.com/r/xteinkereader/comments/1y6ggi4/other_ways_of_using_the_xteink4/" target="_blank" rel="noopener">Reddit post (r/xteinkereader)</a>
+              </p>
+            </li>
+            <li class="kb-item">
+              <div class="kb-head">
+                <span class="kb-name">Doohoeek mini keyboard</span>
+                <span class="badge">According to Reddit</span>
+              </div>
+              <p class="kb-note">
+                Pocket-sized keyboard.
+                <a href="https://www.reddit.com/r/writerDeck/comments/1vh7hqw/xteink_x4_running_microslate_w_a_doohoeek_mini/" target="_blank" rel="noopener">Reddit post (r/writerDeck)</a>
+              </p>
+            </li>
+          </ul>
+
+          <p class="kb-foot">
+            <strong>According to Reddit</strong> means an Xteink owner reported the keyboard working in the linked post,
+            in most cases with other Xteink writing firmware (MicroSlate, Draftling) and not XType. These keyboards have
+            not been tested with XType.
+          </p>
         </div>
       </section>
 

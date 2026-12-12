@@ -11,6 +11,7 @@
 #include "Console.h"
 #include "Keyboard.h"
 #include "Net.h"
+#include "Share.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/Util.h"
@@ -34,6 +35,9 @@ constexpr size_t kHeapReserve = 20 * 1024;
 
 bool heapAllowsAnotherBlock() { return hw::freeHeap() > kHeapReserve + xcore::TextBuffer::kBlockSize; }
 constexpr uint32_t kWifiTimeoutMs = 20000;
+// Sharing files turns itself off when no browser has asked for anything for
+// this long: the radio is the most power-hungry thing the device does.
+constexpr uint32_t kShareIdleMs = 10UL * 60UL * 1000UL;
 constexpr uint32_t kWifiSwitchTimeoutMs = 10000;
 constexpr uint32_t kPairTimeoutMs = 45000;
 constexpr uint32_t kSwitchTimeoutMs = 15000;
@@ -3186,9 +3190,10 @@ void App::showSignIn(const char* url, const char* userCode) {
 // Sync / Save, from the home screen: sync now, or disconnect from Google Drive
 // so that the next sync can sign in to a different Google account.
 void App::syncMenu() {
-  enum class SyncAction { SyncNow, Disconnect };
+  enum class SyncAction { SyncNow, Disconnect, ShareHotspot, ShareNetwork };
   int selected = 0;
   bool focusBack = false;
+  const std::string hotspotName = storage::hotspot().name;
   for (;;) {
     const bool signedIn = drive::signedIn();
     const std::vector<storage::WifiCredential> savedWifi = storage::loadWifi();
@@ -3219,6 +3224,19 @@ void App::syncMenu() {
       menu.items.back().stippleSelect = true;
       actions.push_back(SyncAction::Disconnect);
     }
+    // Without Google: the notes (and the card's books) in a computer's
+    // browser. A card each, like the one above: which Wi-Fi network it is, and
+    // who joins it.
+    menu.add("Share by hotspot", {}, false, "Wi-Fi: " + hotspotName + "\nYour computer joins it");
+    menu.items.back().syncCard = true;
+    menu.items.back().cardIcon = ui::CardIcon::Hotspot;
+    actions.push_back(SyncAction::ShareHotspot);
+    menu.add("Share over Wi-Fi", {}, false,
+             savedWifi.empty() ? std::string("Wi-Fi: Not set up\nAdd a network first")
+                               : "Wi-Fi: " + savedWifi.front().ssid + "\nThe device joins it");
+    menu.items.back().syncCard = true;
+    menu.items.back().cardIcon = ui::CardIcon::HomeWifi;
+    actions.push_back(SyncAction::ShareNetwork);
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
     menu.backFocused = focusBack;
     focusBack = false;
@@ -3238,6 +3256,10 @@ void App::syncMenu() {
       message("Google Drive disconnected",
               "The next sync asks you to sign in, and you can choose a different Google account then. Every note is "
               "uploaded to that account. The files already in the old account's Drive stay where they are.");
+    } else if (actions[static_cast<size_t>(i)] == SyncAction::ShareHotspot) {
+      shareFiles(true);
+    } else if (actions[static_cast<size_t>(i)] == SyncAction::ShareNetwork) {
+      shareFiles(false);
     } else {
       // Not connected: the sync itself shows the sign-in screen.
       if (syncNow()) focusBack = true;
@@ -3401,6 +3423,199 @@ bool App::syncNow() {
   }
   message(title, failure.empty() ? result.message.c_str() : failure.c_str());
   return failure.empty() && result.ok;
+}
+
+// --- Sharing files over Wi-Fi -----------------------------------------------------------
+//
+// Sync / Save -> Share over device hotspot / Share over your Wi-Fi. The device
+// serves one plain page to a browser (Share.h): the notes to download or add
+// to, and the rest of the card for books. The screen says where to point the
+// browser, and sharing lasts as long as it shows: any button (or a tap) stops
+// it, and so does ten minutes without a request.
+
+namespace {
+
+// Draws the sharing screen with its QR code.
+void drawShare(xcore::Canvas& c, const share::Session& session, const share::Activity& a, bool touch) {
+  ui::ShareScreen s;
+  s.hotspot = session.hotspot;
+  s.network = session.network;
+  s.password = session.password;
+  s.ip = session.ip;
+  s.host = session.host;
+  s.received = a.received;
+  s.sent = a.sent;
+  s.removed = a.removed;
+  s.touch = touch;
+  // Version 6 at low error correction holds 134 bytes; a Wi-Fi code is at most
+  // about 60, an address under 30.
+  constexpr uint8_t kVersion = 6;
+  static uint8_t modules[211];  // qrcode_getBufferSize(6) = 211
+  static QRCode qr;
+  const std::string code = ui::shareQrText(s);
+  const bool haveQr = code.size() <= 134 && qrcode_getBufferSize(kVersion) <= sizeof(modules) &&
+                      qrcode_initText(&qr, modules, kVersion, ECC_LOW, code.c_str()) == 0;
+  ui::drawShareScreen(c, s, haveQr ? qr.size : 0,
+                      [](void* ctx, int x, int y) {
+                        return qrcode_getModule(static_cast<QRCode*>(ctx), static_cast<uint8_t>(x),
+                                                static_cast<uint8_t>(y));
+                      },
+                      &qr);
+}
+
+}  // namespace
+
+void App::shareFiles(bool hotspot) {
+  hw::setPowerSaving(false);
+  const char* kTitle = "Share files";
+  const std::vector<storage::WifiCredential> saved = storage::loadWifi();
+  if (!hotspot && saved.empty()) {
+    ui::Menu menu;
+    menu.title = "Wi-Fi is not set up";
+    menu.add("Wi-Fi settings", {}, false, {}, true);
+    menu.add("Cancel");
+    if (runMenu(menu, "Select", "Sharing over your Wi-Fi needs a network. The device's own hotspot does not.") != 0) return;
+    wifiMenu();
+    if (!storage::loadWifi().empty()) shareFiles(false);
+    return;
+  }
+
+  const bool restartBt = !hw::hasTouch() || keyboard::hasPairedDevices() || keyboard::running();
+  const char* firstStep = hotspot ? "Starting the hotspot..." : "Looking for your Wi-Fi network...";
+  const bool btOff = restartBt || keyboard::running();
+  const bool wasFailed = saveFailed_;
+  progress(kTitle, btOff ? "Turning Bluetooth off while sharing (the keyboard reconnects afterwards)..." : firstStep);
+  suspendNote();
+  if (!wasFailed && saveFailed_) progress(kTitle, firstStep);
+  if (btOff) {
+    for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
+    progress(kTitle, firstStep);
+  }
+  logHeap("share: BLE off");
+
+  share::Session session;
+  std::string failureTitle;
+  std::string failure;
+  share::setNoteLimit(kNoteCapMax, heapAllowsAnotherBlock);  // a note saved from the page: as one typed here
+  if (hotspot) {
+    if (!share::startHotspot(session)) {
+      failureTitle = "The hotspot did not start";
+      failure = "The device could not start its own Wi-Fi network. Try again, or share over your Wi-Fi instead.";
+    }
+  } else {
+    const std::vector<net::Network> visible = net::scan();
+    const storage::WifiCredential* use = nullptr;
+    for (const auto& cred : saved) {
+      for (const auto& n : visible) {
+        if (n.ssid == cred.ssid) {
+          use = &cred;
+          break;
+        }
+      }
+      if (use) break;
+    }
+    if (!use) {
+      failureTitle = "No saved network in range";
+      failure = "None of your saved Wi-Fi networks is in range. Add this one under Wi-Fi, or share over the "
+                "device's own hotspot, which needs no network.";
+    } else {
+      char body[160];
+      snprintf(body, sizeof(body), "Connecting to \"%s\"...", use->ssid.c_str());
+      progress(kTitle, body);
+      switch (net::connect(use->ssid, use->password, kWifiTimeoutMs, backPressed)) {
+        case net::ConnectResult::Connected:
+          if (!share::startOnNetwork(use->ssid, session)) {
+            failureTitle = "Wi-Fi disconnected";
+            failure = "The connection to \"" + use->ssid + "\" was lost before sharing could start. Try again.";
+          }
+          break;
+        case net::ConnectResult::Cancelled:
+          failureTitle = "Sharing cancelled";
+          failure = "Sharing cancelled.";
+          break;
+        case net::ConnectResult::WrongPassword:
+          failureTitle = "Wrong Wi-Fi password";
+          failure = "\"" + use->ssid + "\" rejected the saved password.\n\nOpen Wi-Fi, forget \"" + use->ssid +
+                    "\", and add it again with the new password.";
+          break;
+        case net::ConnectResult::NotFound:
+        case net::ConnectResult::Timeout:
+          failureTitle = "Could not join the network";
+          failure = "Could not connect to \"" + use->ssid +
+                    "\".\n\nMove closer to your router, or share over the device's own hotspot instead.";
+          break;
+      }
+    }
+  }
+  logHeap("share: started");
+
+  bool timedOut = false;
+  share::Activity done;
+  if (failure.empty()) {
+    xcore::Canvas& c = hw::canvas();
+    const bool touch = hw::hasTouch();
+    share::Activity shown = share::activity();
+    uint32_t drawnMs = millis();
+    c.clear();
+    drawStatus("XType");
+    drawShare(c, session, shown, touch);
+    hw::show(hw::Refresh::Clean);
+    for (;;) {
+      share::poll();
+      lastInputMs_ = millis();  // being shared from is being used: no idle sleep
+      KeyEvent ev;
+      if (nextEvent(ev, 0) && !ev.repeat) break;
+      hw::idle();
+      const share::Activity a = share::activity();
+      if (millis() - a.lastMs > kShareIdleMs) {
+        timedOut = true;
+        break;
+      }
+      // What has been received and sent, now and then: the screen is slow, and
+      // on some devices shares its wires with the card.
+      if ((a.received != shown.received || a.sent != shown.sent || a.removed != shown.removed) &&
+          millis() - drawnMs > 3000) {
+        shown = a;
+        drawnMs = millis();
+        c.clear();
+        drawStatus("XType");
+        drawShare(c, session, shown, touch);
+        hw::show(hw::Refresh::Fast);
+      }
+      delay(2);
+    }
+    done = share::activity();
+    progress(kTitle, "Turning sharing off...");
+    share::stop();
+  } else {
+    net::off();
+  }
+  logHeap("share: stopped");
+
+  // Notes that arrived as Markdown or plain text become notes now. (Not with
+  // a note still open, which happens only when it could not be saved: its text
+  // is in the buffer the conversion works in. The next start converts them.)
+  if (done.markdownAdded && noteName_.empty() && storage::hasMarkdownNotes()) {
+    progress("Updating your notes", "Turning the text files you added into notes...");
+    if (buf_.capacity() == 0) {
+      buf_.allocate(kNoteCapMax);
+      buf_.setGrowGuard(heapAllowsAnotherBlock);
+    }
+    const int converted = storage::convertMarkdownNotes(buf_);
+    Serial.printf("[notes] %d converted to Rich Text\n", converted);
+    buf_.release();
+  }
+  if (restartBt && !keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
+  // The note that was open may have been deleted from the browser.
+  if (!suspendedName_.empty() && !storage::noteExists(suspendedName_)) suspendedName_.clear();
+  resumeNote();
+  lastInputMs_ = millis();
+  if (!failure.empty()) {
+    message(failureTitle.c_str(), failure.c_str());
+  } else if (timedOut) {
+    message("Sharing turned off", "No browser asked for anything for ten minutes, so sharing was turned off to save "
+                                  "the battery.");
+  }
 }
 
 // --- Sleep -----------------------------------------------------------------------------

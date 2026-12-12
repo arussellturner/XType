@@ -320,6 +320,53 @@ int main(int argc, char** argv) {
                  [](void*, int x, int y) { return ((x * 31 + y * 17 + x * y) % 5) < 2; }, nullptr);
       ui::drawHintBar(c, "Waiting for approval...   Back: cancel");
       save(c, out + "/qr" + famTag + "_" + oc.tag + ".pbm");
+
+      // Sync / Save, and the two screens of sharing files over Wi-Fi.
+      for (const bool touch : {false, true}) {
+        ui::Menu sync;
+        sync.title = "Sync / Save";
+        sync.badge = "Google Drive";
+        sync.badgeCheck = true;
+        sync.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
+        sync.items.back().syncCard = true;
+        sync.add("Disconnect Google Drive");
+        sync.items.back().ruleAbove = true;
+        sync.items.back().stippleSelect = true;
+        sync.add("Share by hotspot", {}, false, "Wi-Fi: XType-2D90\nYour computer joins it");
+        sync.items.back().syncCard = true;
+        sync.items.back().cardIcon = ui::CardIcon::Hotspot;
+        sync.add("Share over Wi-Fi", {}, false, "Wi-Fi: Google-Guest-Legacy\nThe device joins it");
+        sync.items.back().syncCard = true;
+        sync.items.back().cardIcon = ui::CardIcon::HomeWifi;
+        sync.selected = 2;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        sync.draw(c, !touch, true);
+        save(c, out + "/sync" + famTag + "_" + oc.tag + (touch ? "_touch" : "") + ".pbm");
+      }
+      ui::ShareScreen share;
+      share.hotspot = true;
+      share.network = "XType-2D90";
+      share.password = "k7fm29qx";
+      share.ip = "192.168.4.1";
+      share.host = "xtype.local";
+      c.clear();
+      ui::drawStatusBar(c, "XType", "87%");
+      ui::drawShareScreen(c, share, 41, [](void*, int x, int y) { return ((x * 31 + y * 17 + x * y) % 5) < 2; },
+                          nullptr);
+      save(c, out + "/share_hotspot" + famTag + "_" + oc.tag + ".pbm");
+      share.hotspot = false;
+      share.network = "HomeNet";
+      share.password.clear();
+      share.ip = "192.168.100.123";
+      share.received = 3;
+      share.sent = 12;
+      share.touch = true;
+      c.clear();
+      ui::drawStatusBar(c, "XType", "87%");
+      ui::drawShareScreen(c, share, 41, [](void*, int x, int y) { return ((x * 31 + y * 17 + x * y) % 5) < 2; },
+                          nullptr);
+      save(c, out + "/share_wifi" + famTag + "_" + oc.tag + ".pbm");
     }
 
   // The on-screen keyboard (X4 Pro) in every orientation, and its other layers.

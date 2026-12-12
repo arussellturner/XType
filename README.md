@@ -17,7 +17,8 @@ quotes, inline code, lists, and horizontal rules are a key command away — or
 typed live in Markdown (`# `, `**bold**`, `*italic*`, `__underline__`, `> `,
 `` `code` ``, `- `, `1. `, `---`) with one clean Rich Text view — the page
 scrolls in half-pages, and notes back up to Google Drive over your phone's
-hotspot.
+hotspot, or go to and from a computer's browser over Wi-Fi with no account at
+all.
 
 ## Status
 
@@ -186,7 +187,7 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), **Time zone** (23 global zones saved to `/XType/config.json`) and, on the X4 Pro, **Typing refresh**: **Two-step** (what is typed shows sooner, lighter, then darkens) or **One-step** (a single, longer refresh, as before) |
 | Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, and **Forget** rows |
 | Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
-| Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel** |
+| Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel**. Two more cards of the same kind, without Google: **Share by hotspot** (the device's own Wi-Fi network) and **Share over Wi-Fi** (a network it joins), each putting the notes and the card's books in a computer's browser; see [Sharing files over Wi-Fi](#sharing-files-over-wi-fi) |
 | Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
 | Switch to CrossPoint | Only when installed side by side with CrossPoint: saves, disconnects Bluetooth, and restarts into CrossPoint |
@@ -447,6 +448,74 @@ telling you.
 The device sleeps after 10 minutes without input. On waking, XType reopens the
 note at the cursor.
 
+### Sharing files over Wi-Fi
+
+Without Google Drive, the notes can be taken off the device (and put on it)
+from any browser. **Sync / Save** has a card for each of two ways:
+
+- **Share by hotspot**: the device becomes a Wi-Fi network of its own
+  (`XType-` and four characters that tell one device from another). Join it
+  from the computer with the password on the screen (a phone's camera joins
+  from the QR code), then open `http://192.168.4.1`. Nothing else is needed: no
+  router, no internet.
+- **Share over Wi-Fi**: the device joins the first of its saved networks in
+  range, and the screen shows the address to open from a computer or phone on
+  the same network (and a QR code of it): `http://xtype.local`, or the numbers.
+
+Either way the browser gets one plain page, served by the device, in the look
+of its own screens:
+
+- **Notes**: the notes as Rich Text (`.rtf`) files, to download, rename,
+  delete, or add to. An uploaded `.rtf` is a note as it is (one of the same
+  name is replaced); `.md` and `.txt` files are turned into notes when sharing
+  stops, and are refused if a note of that name exists. A note's name keeps
+  only what the device can show and type. Renaming or deleting a note here
+  does what doing so on the device does: the menus and the Drive sync records
+  follow.
+- **Books and files**: the rest of the card, folder by folder (the books and
+  folders CrossPoint reads): download, upload into the folder in view, rename,
+  move to another folder, delete a file or an empty folder, make a folder.
+
+Pressing a note's name opens it on the page, to read and to edit: type, paste
+(text only), and format with the row of buttons (bold, italic, underline,
+code, three headings, plain paragraph, bullets, numbers, quote, rule), which
+are what a note on the device can hold. The **Aa** button at the end of the
+row shows the note in serif or sans-serif, as the device's Font setting does;
+it changes how the page looks, not the note, and the browser remembers it.
+**Save** (or `Cmd/Ctrl+S`) writes it to
+the card as the device writes any note; the device reads and writes the Rich
+Text file itself, so the page never handles RTF. A note longer than the device
+can open is refused, and the note on the card stays as it was. Leaving with
+unsaved changes asks first, and if a save fails (sharing was stopped, say) the
+text stays on the page. Typing in the page keeps sharing from timing out. The
+note you had open on the device is reopened from the card when sharing stops,
+so edits made in the browser are there.
+
+Uploading and making a folder are two small buttons at the top of the list;
+each file has its own (download, a pencil to rename, a folder to move, a bin to
+delete), drawings rather than words, named when the pointer rests on them. To
+move something, press its folder button, open the folder it should go to, and
+press **Move here**.
+
+Never offered, whatever address is asked for: XType's own files (settings, the
+Google client secret in `config.json`, the sync records), CrossPoint's
+`.crosspoint` folder (its saved Wi-Fi passwords), dot-files, and the litter
+computers leave on a card. A file arrives under a temporary name and takes its
+own only when complete.
+
+Sharing lasts as long as its screen shows: any button (a tap, on the X4 Pro)
+stops it, and so does ten minutes without a request, to save the battery. The
+keyboard is disconnected meanwhile and reconnects afterwards. Nothing asks the
+browser who it is: the hotspot is protected by its Wi-Fi password (made up once
+per device and kept), and on a shared network anyone on that network can open
+the page while the screen shows, so share over the hotspot when the network is
+not yours. Pages are plain HTTP.
+
+On an X4 Pro over a home network, a 2 MB file went up at about 150 KB/s and
+came down at about 330 KB/s (measured); a book of a few megabytes takes well
+under a minute. While a file is on its way the device attends to nothing else,
+so a button press stops sharing once that file is through.
+
 ## Limits
 
 - **Keyboards**: Bluetooth LE only (the ESP32-C3 has no Bluetooth Classic
@@ -520,6 +589,28 @@ note at the cursor.
   a clean refresh now runs on every new screen and never on a count of
   updates. The waveforms were written from the controllers' documentation and
   timed on the device.
+- Sharing files over Wi-Fi: on an X4 Pro joined to a home network, a script on
+  a computer listed, uploaded, downloaded (2 MB, checked byte for byte),
+  replaced, renamed, moved and deleted files, folders and notes, and was
+  refused everything it should be; a `.txt` note was converted on stopping.
+  The page's list buttons (rename, move, delete, new folder) were pressed only
+  against a stand-in browser (`tests/host/share_page.test.mjs`), not in a real
+  one. The note editor was driven in headless Chrome
+  (`tests/host/share_page_chrome.py`): 16 sample notes and the 22 notes on the
+  test device went through it untouched, and 35 edits made with Chrome's own
+  editing were saved as the notes they looked like, the last also through to
+  the device. Not tried: a person typing in it, Safari, Firefox, a phone's
+  browser, undo, drag and drop of text, and editing a note on a device with
+  little memory. The hotspot started and showed its screen, but no computer or
+  phone has joined it yet (by the author; a script cannot join it from the
+  computer it runs on). On an X3 and an X4 v1 (USB-C) the Sync /
+  Save cards and the sharing screens were looked at and the hotspot was
+  started (about 66 KB of memory free while serving), but no file has been
+  fetched from either by the author: the X3 had no network saved, and the
+  X4 v1 heard the network too faintly to join it (-87 to -90 dBm; `xt
+  wifiscan` shows what a device hears). The X4 v2 ("Classic") is built and
+  has not run at all. Also not tried: a phone's browser, Windows, files of
+  tens of megabytes, a card that fills up mid-upload.
 - The X4 Pro's quick updates as short scans with per-pixel drive budgets: the
   bookkeeping is covered by host tests against a model of the controller's two
   image memories, and it runs on an X4 Pro, where its refreshes were timed and
@@ -551,6 +642,8 @@ scripts/build_web.sh                          # assembles web/firmware/ + web/em
 scripts/deploy_web.sh                         # publishes web/ to orphan gh-pages branch
 node --test web/test.mjs                      # Web Flasher unit & manifest checks
 tests/host/run.sh                             # host tests (AddressSanitizer + UBSan)
+node --test tests/host/share_page.test.mjs    # the file-sharing page's script, against a stand-in browser
+tests/host/share_page_chrome.py               # the page's note editor in headless Chrome (--device URL: against a device)
 tests/host/render.sh out/                     # renders sample screens to PNG
 .tools/venv/bin/python tools/fontgen.py       # regenerates the bitmap fonts
 scripts/flash_app.sh [--start-xtype]          # write dist/XType.bin over USB (or --bin dist/XType-x3.bin / -x4c.bin / -x4pro.bin)
@@ -584,7 +677,9 @@ drive nothing), `xt keylog 1` logs every report the keyboard sends and the key i
 becomes (off by default: it puts what is typed in the log), `xt epd` reads the display controller's status
 and factory settings, `xt replay` / `xt replaystat` measure how promptly keys reach the app, `xt kb`
 asks the keyboard whether it is there and dumps recent raw HID reports/decoder
-state, and `xt kbreconnect` drops and re-establishes the BLE link.
+state, `xt kbreconnect` drops and re-establishes the BLE link, and `xt wifiscan`
+lists the Wi-Fi networks in range with how strongly each is heard (a failed join
+is also logged with the network's reason and the signal).
 
 Log lines are never waited for: if nothing is reading the USB port they are
 dropped. (Waiting for room in the port's buffer, which is the Arduino default,
@@ -606,7 +701,7 @@ PlatformIO's packages in `~/.platformio`.
 | Path | Contents |
 | --- | --- |
 | `lib/xcore` | Portable core, no Arduino dependencies, host-tested |
-| `src` | Device code: hardware, keyboard, storage, Wi-Fi, Drive, screens |
+| `src` | Device code: hardware, keyboard, storage, Wi-Fi, Drive, file sharing, screens |
 | `lib/BleKeyboardHost` | FreeInk's BLE HID host with one addition (see its README) |
 | `freeink-sdk` | FreeInk SDK (submodule): display, buttons, SD card, power |
 | `crosspoint` | Reproducible CrossPoint Reader dual-boot patch and isolated build script |
@@ -627,7 +722,10 @@ XType is licensed under the [MIT License](LICENSE).
   [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
   (MIT) as the reference for bringing the board up and for its direct
   `otadata` slot-switching logic (`src/network/OtaBootSwitch.cpp`, used in
-  `src/Hw.cpp`).
+  `src/Hw.cpp`). Its file transfer over Wi-Fi is the model for XType's sharing
+  (a hotspot or a joined network, every name on the hotspot answered by the
+  device, 8.3 aliases of protected files refused); the code here is XType's
+  own.
 - [esptool-js](https://github.com/espressif/esptool-js) (Apache-2.0) for in-browser
   Web Serial flashing in `web/`.
 - Fonts: [Literata](https://github.com/googlefonts/literata),

@@ -95,6 +95,14 @@ TextArea controlArea(const Canvas& c, bool reserveButtonBar = true);
 // Number of text lines of `font` that fit in the text area.
 int editorRows(const Canvas& c, const Font& font);
 
+// The mark a card carries (MenuItem::syncCard), with the glyph at its right
+// edge: what the card does, at a glance.
+enum class CardIcon : uint8_t {
+  Drive,     // the Google Drive mark, and the two arrows of a sync
+  Hotspot,   // the device with waves coming off it: it is the Wi-Fi network
+  HomeWifi,  // a house with a Wi-Fi fan in it: the network already there
+};
+
 struct MenuItem {
   std::string label;
   std::string value;  // optional, right-aligned
@@ -107,7 +115,8 @@ struct MenuItem {
   bool plus = false;     // draw a + before the label (plain menus)
   bool check = false;    // draw a checkmark before the label
   bool ruleAbove = false;  // a hairline between this row and the one above
-  bool syncCard = false;       // rectangular button lockup with Drive logo, sync glyph & stipple highlight
+  bool syncCard = false;       // a card: mark, bold label, lines of detail, glyph; stipple highlight
+  CardIcon cardIcon = CardIcon::Drive;  // the card's mark
   bool stippleSelect = false;  // fill selected row with CrossPoint 25% LightGray stipple
 };
 
@@ -249,6 +258,26 @@ void drawSleepScreen(Canvas& c, const char* warning = nullptr);
 using QrModuleFn = bool (*)(void* ctx, int x, int y);
 void drawQr(Canvas& c, const char* title, const char* body, const char* code, int size, QrModuleFn module,
             void* ctx);
+
+// The screen shown while the card's files are shared with a browser over
+// Wi-Fi: how to reach the device, and what has gone to and fro so far.
+struct ShareScreen {
+  bool hotspot = false;   // the device's own Wi-Fi network, or one it has joined
+  std::string network;    // its name
+  std::string password;   // the hotspot's
+  std::string ip;         // "192.168.4.1"
+  std::string host;       // "xtype.local", or "" if the name is not announced
+  uint32_t received = 0;  // files so far
+  uint32_t sent = 0;
+  uint32_t removed = 0;
+  bool touch = false;     // a tap stops it, rather than a button
+};
+// What the screen's QR code holds: for the hotspot the Wi-Fi code a phone's
+// camera joins a network from, otherwise the address.
+std::string shareQrText(const ShareScreen& s);
+// module(ctx, x, y) reports the dark modules of a size x size code of
+// shareQrText(); size 0 draws the screen without a code.
+void drawShareScreen(Canvas& c, const ShareScreen& s, int size, QrModuleFn module, void* ctx);
 
 enum class BacklightAction : uint8_t {
   None,
