@@ -590,3 +590,15 @@ test("index.html says what is new, in a few plain points, for the version being 
     }
   }
 });
+
+test("an image released in the latest release carries that release's version", () => {
+  const manifestPath = path.join(__dirname, "firmware", "manifest.json");
+  if (!fs.existsSync(manifestPath)) return; // no bundle built here
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  for (const [id, dev] of Object.entries(manifest.devices)) {
+    const image = dev.files.xtype;
+    assert.equal(dev.version, image.version, `${id}: the device's version is its XType image's`);
+    if (image.updatedDate !== manifest.updatedDate) continue; // from an earlier release
+    assert.equal(image.version.replace(/-beta$/, ""), manifest.version, `${id}: released in ${manifest.version} but labelled ${image.version}`);
+  }
+});

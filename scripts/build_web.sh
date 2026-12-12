@@ -137,7 +137,12 @@ def entry(rel_path, version=None, fallback_iso=None, beta=False):
         updated_at = dt.isoformat(timespec="seconds")
         updated_date = dt.strftime("%Y-%m-%d")
     if version is None:
-        version = f"v{updated_date.replace('-', '.')}{'-beta' if beta else ''}"
+        # An image that has not changed keeps the version it was released as
+        # (which may carry a counter: see the release label below).
+        if prev_info and prev_info.get("sha256") == sha and prev_info.get("version"):
+            version = prev_info["version"]
+        else:
+            version = f"v{updated_date.replace('-', '.')}{'-beta' if beta else ''}"
     return {
         "path": manifest_rel,
         "size": len(data),
