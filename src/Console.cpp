@@ -10,6 +10,7 @@
 #include "Net.h"
 #include "Keyboard.h"
 #include "Storage.h"
+#include "xcore/KeyLayout.h"
 #include "xcore/Ui.h"
 
 namespace console {
@@ -208,6 +209,45 @@ void run(char* line) {
   } else if (strncmp(cmd, "lut ", 4) == 0) {
     hw::setFastFrames(atoi(cmd + 4));
     Serial.printf("OK fast frames=%d (not saved)\n", hw::fastFrames());
+  } else if (strcmp(cmd, "layout") == 0 || strncmp(cmd, "layout ", 7) == 0) {
+    if (cmd[6] == ' ') {
+      const int index = xcore::keyLayoutIndex(cmd + 7);
+      if (index < 0) {
+        Serial.println("ERR no such layout (ids: us, fr, de, es, uk, ro, ...; see Settings > Keyboard layout)");
+        return;
+      }
+      keyboard::setLayout(index);
+    }
+    const xcore::KeyLayout& layout = xcore::keyLayout(keyboard::layout());
+    Serial.printf("OK keyboard layout %s (%s)%s\n", layout.id, layout.name, cmd[6] == ' ' ? ", not saved" : "");
+  } else if (strncmp(cmd, "hid ", 4) == 0) {
+    // Keys as a keyboard would report them, decoded with the layout in use: a
+    // layout can be tried without a keyboard of that country. The decoder is
+    // this command's own, and keeps a dead key waiting from one line to the next.
+    static xcore::HidKeyboard decoder;
+    if (decoder.layout() != keyboard::layout()) decoder.setLayout(keyboard::layout());
+    char* tok = strtok(cmd + 4, " ");
+    const unsigned long mods = tok ? strtoul(tok, nullptr, 16) : 0x100;
+    int keys = 0;
+    int events = 0;
+    while (mods <= 0xFF && (tok = strtok(nullptr, " ")) != nullptr) {
+      const unsigned long usage = strtoul(tok, nullptr, 16);
+      if (usage == 0 || usage > 0xFF) break;
+      const uint8_t down[8] = {static_cast<uint8_t>(mods), 0, static_cast<uint8_t>(usage), 0, 0, 0, 0, 0};
+      const uint8_t up[8] = {static_cast<uint8_t>(mods), 0, 0, 0, 0, 0, 0, 0};
+      decoder.feed(down, sizeof(down), millis());
+      decoder.feed(up, sizeof(up), millis());
+      ++keys;
+      KeyEvent ev;
+      while (decoder.pop(ev)) {
+        if (push(ev)) ++events;
+      }
+    }
+    if (keys == 0) {
+      Serial.println("ERR usage: xt hid <mods hex> <usage hex>...");
+    } else {
+      Serial.printf("OK %d keys, %d typed%s\n", keys, events, decoder.deadKeyPending() ? ", an accent waits for its letter" : "");
+    }
   } else if (strncmp(cmd, "keylog ", 7) == 0) {
     keyboard::setKeyLog(atoi(cmd + 7) != 0);
     Serial.printf("OK key logging %s (not saved)\n", atoi(cmd + 7) ? "on" : "off");

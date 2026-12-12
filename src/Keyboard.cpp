@@ -310,8 +310,8 @@ bool reconnect() {
 bool pop(xcore::KeyEvent& ev) {
   if (!g_decoder.pop(ev)) return false;
   if (g_keyLog) {
-    Serial.printf("[key] key=%d ch=%d%s%s%s%s\n", static_cast<int>(ev.key), static_cast<int>(ev.ch),
-                  ev.ctrl ? " ctrl" : "", ev.shift ? " shift" : "", ev.alt ? " alt" : "", ev.repeat ? " repeat" : "");
+    Serial.printf("[key] key=%d ch=%d cp=U+%04X%s%s%s%s\n", static_cast<int>(ev.key), static_cast<int>(ev.ch),
+                  static_cast<unsigned>(ev.cp), ev.ctrl ? " ctrl" : "", ev.shift ? " shift" : "", ev.alt ? " alt" : "", ev.repeat ? " repeat" : "");
   }
   return true;
 }
@@ -328,5 +328,8 @@ bool connected() { return BleHid.isRunning() && BleHid.isConnected(); }
 const char* connectedName() { return connected() ? BleHid.connectedName() : ""; }
 
 bool capsLock() { return g_decoder.capsLock(); }
+
+void setLayout(int index) { g_decoder.setLayout(index); }
+int layout() { return g_decoder.layout(); }
 
 }  // namespace keyboard

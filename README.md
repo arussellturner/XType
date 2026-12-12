@@ -184,8 +184,8 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | New note | Asks for a name (leave it empty for "Untitled N"), then opens the note |
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
-| Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), **Time zone** (23 global zones saved to `/XType/config.json`) and, on the X4 Pro, **Typing refresh**: **Two-step** (what is typed shows sooner, lighter, then darkens) or **One-step** (a single, longer refresh, as before) |
-| Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, and **Forget** rows |
+| Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), **Time zone** (23 global zones saved to `/XType/config.json`), **Keyboard layout** (US English, or one of 28 others for keyboards of other countries; see [Keyboard layouts](#keyboard-layouts)) and, on the X4 Pro, **Typing refresh**: **Two-step** (what is typed shows sooner, lighter, then darkens) or **One-step** (a single, longer refresh, as before) |
+| Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, **Keyboard layout** (the same list as in Settings), and **Forget** rows |
 | Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
 | Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel**. Two more cards of the same kind, without Google: **Share by hotspot** (the device's own Wi-Fi network) and **Share over Wi-Fi** (a network it joins), each putting the notes and the card's books in a computer's browser; see [Sharing files over Wi-Fi](#sharing-files-over-wi-fi) |
 | Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
@@ -275,6 +275,53 @@ middle, so the last half page stays in view; the bar then reads `Page 1-1/2`,
 then `Page 2`, `Page 2-1/2`, and so on. Moving up off the top does the same in
 the other direction, and Page Up / Page Down and the page buttons move half a
 page too.
+
+### Keyboard layouts
+
+A keyboard only tells XType which key is down, by its place on the board. What
+that key types is decided by **Settings > Keyboard layout** (also under
+**Keyboard**). It starts as **US English**. For a keyboard bought in another
+country, choose the layout printed on its keys:
+
+Belgian, Canadian French, Croatian / Slovenian, Czech, Czech (QWERTY), Danish,
+Dutch, Finnish, French, German, Hungarian, Icelandic, Italian, Norwegian,
+Polish, Portuguese, Portuguese (Brazil), Romanian, Romanian (Programmers),
+Slovak, Spanish, Spanish (Latin America), Swedish, Swiss French, Swiss German,
+UK English, US Dvorak and US International.
+
+Every layout but US English is marked **Beta** in the list: they are the
+layouts Windows ships, taken from the Unicode CLDR project's record of them
+(`tools/keyboards`), and are checked by the host tests and in the browser
+emulator, but none has been tried on a keyboard of its own yet. A keyboard with
+Mac legends may differ from them in where a few signs sit.
+
+- **Letters and signs** are where the layout puts them: A and Q, Z and W
+  change places on a French keyboard (AZERTY), Y and Z on a German one
+  (QWERTZ); ñ, ç, ä, ö, ü, ß, å, ø, ă, ș, ț, ł, ő and the like have keys of
+  their own.
+- **AltGr** (the Alt key on the right; Ctrl and Alt together do the same) gives
+  the third sign on a key: `@`, `€`, `{`, `[`, `|`, `\`. On US English and US
+  Dvorak the right Alt key stays an Alt key.
+- **Dead keys**: an accent key (`´`, `` ` ``, `^`, `¨`, `~`) types nothing by
+  itself and puts its accent on the letter typed next: `^` then `e` gives `ê`.
+  Followed by a space it types the accent alone; followed by a letter that
+  takes no such accent it types both (`^t`); Backspace takes the accent back.
+- **Caps Lock** does what it does on that country's keyboards: capitals only on
+  most, the digits as well on a French or German one.
+- **Shortcuts** go by what is printed on the key: Ctrl+Z is the key marked Z,
+  Ctrl+A the key marked A. The digit keys count as their digits in a shortcut
+  whether or not the digits need Shift, and Ctrl with `+` makes the text larger.
+- **The extra key** of European (ISO) keyboards beside the left Shift, and the
+  extra key of Brazilian ones, type what the layout gives them.
+
+The name of a note keeps to plain letters, so an accented letter typed in a
+name is written without its accent (`é` as `e`, `ß` as `ss`); a Wi-Fi password
+takes plain characters only. The X4 Pro's on-screen keyboard is not changed by
+the layout. Slovak `ĺ` cannot be typed yet (one of the typefaces lacks it).
+
+The tables are generated by `tools/layoutgen.py` into
+`lib/xcore/src/KeyLayoutData.cpp`; adding a layout is one line there and its
+file from CLDR.
 
 ### Formatting
 
@@ -519,13 +566,15 @@ so a button press stops sharing once that file is through.
 ## Limits
 
 - **Keyboards**: Bluetooth LE only (the ESP32-C3 has no Bluetooth Classic
-  radio), US QWERTY layout, standard 6-key reports.
+  radio), standard 6-key reports. US English is the layout tested on a real
+  keyboard; the 28 others are Beta (see [Keyboard layouts](#keyboard-layouts)).
 - **Note size**: a note is held in memory while open, up to 48 KB (roughly
   8,000 words). That is what still fits once Wi-Fi has been used, which keeps
   about 22 KB of memory for good.
-- **Characters**: typing produces ASCII. Notes that already contain accented
-  Latin letters or typographic punctuation display correctly; other scripts
-  show as boxes (and are preserved in the file).
+- **Characters**: the typefaces carry the Latin letters of Western, Central
+  and Eastern European languages (Latin-1, Latin Extended-A, and the Romanian
+  ș and ț) and typographic punctuation; a keyboard layout types those. Other
+  scripts show as boxes (and are preserved in the file).
 - **Sync** is one-way, device to Drive.
 - **Files**: notes are Rich Text (`.rtf`). In other apps a list item appears
   as its bullet or number, a tab, and the text, rather than as that app's own
@@ -543,6 +592,16 @@ so a button press stops sharing once that file is through.
   WASM; physical button mapping/hint order, panel orientation on
   `SSD1677`/`UC8179`/`UC8279` production batches, charge status, and power/wake
   behavior await confirmation on a physical X4 v2 ("Classic") unit.
+- **Version v2026.12.12.3 on the devices themselves.** The images of this
+  version (keyboard layouts, and typefaces grown by the letters of Central and
+  Eastern European languages, which makes each image about 0.9 MB larger, to
+  4.3 MB of the 6.25 MB slot) were built for all four devices, pass the host
+  tests, and run in the browser emulator; none was started on a device before
+  it was published.
+- **Keyboard layouts other than US English.** Each is checked against what
+  its keys should type by the host tests (`testKeyLayouts`), and French,
+  German and Romanian were typed in the browser emulator, but no layout has been used with
+  a physical keyboard of its own.
 - Keyboards that ask for a passkey when pairing (one keyboard has been paired,
   used for typing, and reconnected by itself after restarts).
 - The guard on auto-repeat doing its job in a real stall. The test keyboard
@@ -707,11 +766,15 @@ PlatformIO's packages in `~/.platformio`.
 | `crosspoint` | Reproducible CrossPoint Reader dual-boot patch and isolated build script |
 | `web` | Browser Web Serial flasher (`index.html`, `app.js`, `partitions.js`, `md5.js`, `test.mjs`) |
 | `partitions_dual.csv` | Two-slot partition table for XType (`ota_0`) + CrossPoint (`ota_1`) |
-| `tools`, `tests`, `scripts`, `docs` | Font generator, tests, build/deploy helpers, PDF manual (`docs/XType-Guide.pdf`) |
+| `tools`, `tests`, `scripts`, `docs` | Font generator, keyboard layout generator (`tools/layoutgen.py`, from the layouts in `tools/keyboards`), tests, build/deploy helpers, PDF manual (`docs/XType-Guide.pdf`) |
 
 ## Credits and licences
 
 XType is licensed under the [MIT License](LICENSE).
+
+- The keyboard layouts are from the [Unicode CLDR](https://cldr.unicode.org/)
+  project, release 43 (`keyboards/windows`), under the Unicode License
+  (`tools/keyboards/UNICODE-LICENSE.txt`).
 
 - [InkBoy](https://github.com/kuslota/InkBoy) (MIT), and
   [PaperBoy](https://gitlab.com/zephray/paperboy) before it, for the idea

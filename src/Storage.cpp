@@ -20,6 +20,7 @@
 
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
+#include "xcore/KeyLayout.h"
 #include "xcore/RichText.h"
 #include "xcore/Rtf.h"
 #include "xcore/Util.h"
@@ -746,6 +747,8 @@ Settings loadSettings() {
   s.backlightWarmth = warm < 0 ? 0 : (warm > 100 ? 100 : warm);
   const int typing = doc["typingRefresh"] | -1;
   if (typing == 0 || typing == 1) s.typingRefresh = typing;
+  const char* layout = doc["keyboardLayout"] | "us";
+  s.keyboardLayout = xcore::keyLayoutIndex(layout) >= 0 ? layout : "us";
   return s;
 }
 
@@ -762,6 +765,7 @@ bool saveSettings(const Settings& s) {
   doc["backlightBrightness"] = s.backlightBrightness;
   doc["backlightWarmth"] = s.backlightWarmth;
   if (s.typingRefresh >= 0) doc["typingRefresh"] = s.typingRefresh;
+  if (s.keyboardLayout != "us") doc["keyboardLayout"] = s.keyboardLayout;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

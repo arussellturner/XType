@@ -14,6 +14,9 @@ from pathlib import Path
 
 import freetype
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import charset  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 FONT_DIR = ROOT / "tools" / "fonts"
 OUT_SRC = ROOT / "lib" / "xcore" / "src" / "fonts"
@@ -55,11 +58,8 @@ MONO = ("JetBrainsMono.ttf", 400)
 # The wordmark on the sleep screen: only its own letters, at a size no text uses.
 LOGO = ("AtkinsonHyperlegible-Bold.ttf", 700, 116, "XType")
 
-CODEPOINTS = (
-    list(range(0x20, 0x7F))
-    + list(range(0xA0, 0x100))
-    + [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC, 0x2192, 0x2122]
-)
+# What is drawn: every character of tools/charset.py that the font file has.
+CODEPOINTS = charset.CODEPOINTS
 REPLACEMENT = 0xFFFD
 
 

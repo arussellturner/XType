@@ -27,7 +27,9 @@
 #include "Share.h"
 #include "Storage.h"
 #include "xcore/Canvas.h"
+#include "xcore/Font.h"
 #include "xcore/FontData.h"
+#include "xcore/KeyLayout.h"
 #include "xcore/RichText.h"
 #include "xcore/Rtf.h"
 #include "xcore/Ui.h"
@@ -88,12 +90,19 @@ EM_ASYNC_JS(void, js_wait_ms, (uint32_t ms), {
   }
 });
 
-EM_JS(int, js_pop_key, (int* keyOut, int* chOut, int* ctrlOut, int* altOut, int* shiftOut, int* repeatOut), {
+// A key comes either as what it types (key, ch: the browser has applied the
+// computer's own layout), or as which key it is (usage, mods: a HID usage and
+// modifier byte, as a Bluetooth keyboard reports it), for the firmware to
+// decode with the keyboard layout chosen in its settings.
+EM_JS(int, js_pop_key,
+      (int* keyOut, int* chOut, int* ctrlOut, int* altOut, int* shiftOut, int* repeatOut, int* usageOut, int* modsOut), {
   const b = window.__xtypeEmu;
   if (!b || b.aborted || b.keys.length === 0) return 0;
   const ev = b.keys.shift();
   HEAP32[keyOut >> 2] = ev.key | 0;
-  HEAP32[chOut >> 2] = (ev.ch || 0) & 0xff;
+  HEAP32[chOut >> 2] = (ev.ch || 0) & 0xffff;
+  HEAP32[usageOut >> 2] = (ev.usage || 0) & 0xff;
+  HEAP32[modsOut >> 2] = (ev.mods || 0) & 0xff;
   HEAP32[ctrlOut >> 2] = ev.ctrl ? 1 : 0;
   HEAP32[altOut >> 2] = ev.alt ? 1 : 0;
   HEAP32[shiftOut >> 2] = ev.shift ? 1 : 0;
@@ -157,7 +166,7 @@ EM_JS(void, js_on_frame,
 
 EM_JS(void, js_on_state,
       (const char* powerState, int btConnected, const char* btName, int driveSignedIn, int driveWaiting,
-       const char* activeNote),
+       const char* activeNote, const char* kbLayout, const char* kbLayoutName),
       {
         const b = window.__xtypeEmu;
         if (!b || b.aborted || typeof b.onState !== "function") return;
@@ -168,6 +177,8 @@ EM_JS(void, js_on_state,
           driveSignedIn: !!driveSignedIn,
           driveWaiting: !!driveWaiting,
           activeNote: UTF8ToString(activeNote),
+          kbLayout: UTF8ToString(kbLayout),
+          kbLayoutName: UTF8ToString(kbLayoutName),
         });
       });
 
@@ -329,6 +340,7 @@ void saveStore() {
   out += "blBright=" + std::to_string(g_store.settings.backlightBrightness) + "\n";
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
   out += "typingRefresh=" + std::to_string(g_store.settings.typingRefresh) + "\n";
+  out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
   out += "tz=" + hexEncode(g_store.tz) + "\n";
   out += "driveSignedIn=" + std::to_string(g_store.driveSignedIn ? 1 : 0) + "\n";
   out += "driveLastSyncedAt=" + std::to_string(g_store.driveLastSyncedAt) + "\n";
@@ -495,6 +507,8 @@ void ensureLoaded() {
     } else if (k == "typingRefresh") {
       const int typing = std::atoi(v.c_str());
       g_store.settings.typingRefresh = (typing == 0 || typing == 1) ? typing : -1;
+    } else if (k == "keyboardLayout") {
+      g_store.settings.keyboardLayout = xcore::keyLayoutIndex(v.c_str()) >= 0 ? v : "us";
     } else if (k == "tz") {
       const std::string decoded = hexDecode(v);
       if (!decoded.empty()) g_store.tz = decoded;
@@ -565,6 +579,9 @@ struct BleSim {
 };
 
 BleSim g_ble;
+// Decodes keys that arrive as HID usages, exactly as the device decodes the
+// reports of a real keyboard: with the layout chosen, its dead keys and AltGr.
+xcore::HidKeyboard g_hid;
 
 void initBleDefaults() {
   if (!g_ble.paired.empty()) return;
@@ -575,8 +592,10 @@ void initBleDefaults() {
 }
 
 void pushStateToJs() {
+  const xcore::KeyLayout& layout = xcore::keyLayout(g_hid.layout());
   js_on_state(g_store.powerState.c_str(), (g_ble.running && g_ble.connected) ? 1 : 0, g_ble.connectedName.c_str(),
-              g_store.driveSignedIn ? 1 : 0, g_store.driveWaitingApproval ? 1 : 0, g_store.settings.lastNote.c_str());
+              g_store.driveSignedIn ? 1 : 0, g_store.driveWaitingApproval ? 1 : 0, g_store.settings.lastNote.c_str(),
+              layout.id, layout.name);
 }
 
 void pumpCommands() {
@@ -838,12 +857,32 @@ bool running() { return g_ble.running; }
 void poll() {
   pumpCommands();
   updateBleTimers();
-  int k = 0, ch = 0, ctrl = 0, alt = 0, shift = 0, rep = 0;
-  while (js_pop_key(&k, &ch, &ctrl, &alt, &shift, &rep)) {
+  int k = 0, ch = 0, ctrl = 0, alt = 0, shift = 0, rep = 0, usage = 0, mods = 0;
+  while (js_pop_key(&k, &ch, &ctrl, &alt, &shift, &rep, &usage, &mods)) {
     if (!g_ble.running || !g_ble.connected) continue;
+    if (usage) {
+      // The key by its place on the board: pressed and let go.
+      g_hid.setCapsLock(g_ble.capsLock);
+      const uint8_t down[8] = {static_cast<uint8_t>(mods), 0, static_cast<uint8_t>(usage), 0, 0, 0, 0, 0};
+      const uint8_t up[8] = {static_cast<uint8_t>(mods), 0, 0, 0, 0, 0, 0, 0};
+      const uint32_t now = millis();
+      g_hid.feed(down, sizeof(down), now);
+      g_hid.feed(up, sizeof(up), now);
+      xcore::KeyEvent typed;
+      while (g_hid.pop(typed)) {
+        typed.repeat = rep != 0;
+        g_ble.queue.push_back(typed);
+      }
+      continue;
+    }
     xcore::KeyEvent ev;
     ev.key = static_cast<xcore::Key>(k);
-    ev.ch = static_cast<char>(ch);
+    if (ev.key == xcore::Key::Char) {
+      // What the browser says the key typed. A character no typeface has is dropped.
+      if (ch >= 0x80 && xcore::face(xcore::Face::Regular, 0).glyph(static_cast<uint32_t>(ch)).codepoint != ch) continue;
+      ev.cp = static_cast<uint16_t>(ch);
+    }
+    ev.ch = ch < 0x80 ? static_cast<char>(ch) : 0;
     ev.ctrl = ctrl != 0;
     ev.alt = alt != 0;
     ev.shift = shift != 0;
@@ -863,6 +902,12 @@ void cancelRepeat() {}
 bool connected() { return BleHid.isConnected(); }
 const char* connectedName() { return BleHid.connectedName(); }
 bool capsLock() { return g_ble.capsLock; }
+
+void setLayout(int index) {
+  g_hid.setLayout(index);
+  pushStateToJs();
+}
+int layout() { return g_hid.layout(); }
 bool hasPairedDevices() { return BleHid.pairedCount() > 0; }
 
 }  // namespace keyboard

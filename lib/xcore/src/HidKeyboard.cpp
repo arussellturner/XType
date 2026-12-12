@@ -2,21 +2,12 @@
 
 #include <cstring>
 
+#include "xcore/Font.h"
+#include "xcore/KeyLayout.h"
+
 namespace xcore {
 
 namespace {
-
-// HID keyboard usages 0x04..0x38 on a US layout.
-constexpr char kBase[] = {
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',
-    'u', 'v', 'w', 'x', 'y', 'z', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0 /*Enter*/, 0 /*Esc*/,
-    0 /*Backspace*/, 0 /*Tab*/, ' ', '-', '=', '[', ']', '\\', 0 /*non-US #*/, ';', '\'', '`', ',', '.', '/'};
-constexpr char kShift[] = {
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
-    'U', 'V', 'W', 'X', 'Y', 'Z', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', 0, 0,
-    0, 0, ' ', '_', '+', '{', '}', '|', 0, ':', '"', '~', '<', '>', '?'};
-static_assert(sizeof(kBase) == 0x39 - 0x04, "usage table must cover 0x04..0x38");
-static_assert(sizeof(kShift) == sizeof(kBase), "tables must match");
 
 // Keypad usages 0x54..0x63 (NumLock assumed on).
 constexpr char kKeypad[] = {'/', '*', '-', '+', 0 /*Enter*/, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '.'};
@@ -26,6 +17,31 @@ constexpr uint8_t kModCtrl = 0x11;
 constexpr uint8_t kModShift = 0x22;
 constexpr uint8_t kModAlt = 0x44;
 constexpr uint8_t kModGui = 0x88;
+constexpr uint8_t kModLeftAlt = 0x04;
+constexpr uint8_t kModRightAlt = 0x40;
+
+void setChar(KeyEvent& ev, uint16_t cp) {
+  ev.key = Key::Char;
+  ev.cp = cp;
+  ev.ch = cp < 0x80 ? static_cast<char>(cp) : 0;
+}
+
+// The character a shortcut is matched on (Ctrl+S, Ctrl+Shift+1): the letter or
+// sign the key types unshifted in this layout, so that Ctrl+Z is the key marked
+// Z on a German keyboard and Ctrl+A the key marked A on a French one.
+char shortcutChar(const KeyLayout& lay, int row, uint8_t usage) {
+  // The digit keys count as their digits everywhere, also where the digits
+  // need Shift (French) or the keys type letters (Czech).
+  if (usage >= 0x1E && usage <= 0x27) return "1234567890"[usage - 0x1E];
+  uint16_t c = lay.keys[row][kLevelBase];
+  if (c >= 'A' && c <= 'Z') c = static_cast<uint16_t>(c - 'A' + 'a');
+  if (c == '+') c = '=';  // the shortcut for "larger" is Ctrl with the = / + key
+  if (c > 0x20 && c < 0x7F) return static_cast<char>(c);
+  // The key types no plain character of its own here (an accented letter, a
+  // dead key): it counts as the key in the same place of a US keyboard.
+  const uint16_t us = keyLayout(0).keys[row][kLevelBase];
+  return us < 0x7F ? static_cast<char>(us) : 0;
+}
 
 bool isErrorCode(uint8_t usage) { return usage >= 0x01 && usage <= 0x03; }
 
@@ -117,7 +133,20 @@ void HidKeyboard::reset() {
   mods_ = 0;
   repeatUsage_ = 0;
   head_ = tail_ = 0;
+  dead_ = 0;
   // Caps Lock is a toggle the user set deliberately; keep it across reconnects.
+}
+
+void HidKeyboard::setLayout(int index) {
+  layout_ = (index >= 0 && index < keyLayoutCount()) ? index : 0;
+  dead_ = 0;
+}
+
+size_t keyEventUtf8(const KeyEvent& ev, char out[4]) {
+  if (ev.key != Key::Char) return 0;
+  const uint32_t cp = ev.cp ? ev.cp : static_cast<uint8_t>(ev.ch);
+  if (cp == 0) return 0;
+  return utf8Put(cp, out);
 }
 
 bool HidKeyboard::anyKeyHeld() const {
@@ -141,7 +170,8 @@ bool HidKeyboard::pop(KeyEvent& out) {
   return true;
 }
 
-bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev) const {
+bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev, uint16_t* deadOut) const {
+  if (deadOut) *deadOut = 0;
   ev = KeyEvent{};
   ev.ctrl = mods & (kModCtrl | kModGui);
   ev.alt = mods & kModAlt;
@@ -190,22 +220,54 @@ bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev) const {
     default:
       break;
   }
-  char ch = 0;
-  if (usage >= 0x04 && usage <= 0x38) {
-    const int i = usage - 0x04;
-    const bool letter = usage <= 0x1D;
-    // Caps Lock affects letters only; Shift then gives lowercase again.
-    const bool upper = letter ? (ev.shift != caps_) : ev.shift;
-    ch = upper ? kShift[i] : kBase[i];
-    // Shortcuts are matched on the unshifted key so Ctrl+S works with Caps Lock on.
-    if (ev.ctrl || ev.alt) ch = kBase[i];
-  } else if (usage >= 0x54 && usage <= 0x63) {
-    ch = kKeypad[usage - 0x54];
+  const int row = layoutKeyIndex(usage);
+  if (row >= 0) {
+    const KeyLayout& lay = keyLayout(layout_);
+    const uint16_t* cells = lay.keys[row];
+    // AltGr is Right Alt, or Ctrl and Alt together (as Windows has it). It
+    // types the key's third-level character when the layout gives it one;
+    // where it gives none, the keys held are a shortcut as before.
+    const bool rightAlt = mods & kModRightAlt;
+    const bool ctrlAlt = (mods & kModCtrl) && (mods & kModLeftAlt);
+    if (lay.altGr && (rightAlt || ctrlAlt) && !(mods & kModGui)) {
+      const uint16_t cell = cells[ev.shift ? kLevelAltGrShift : kLevelAltGr];
+      if (cell) {
+        ev.ctrl = false;
+        ev.alt = false;
+        if (isDeadKey(cell)) {
+          if (deadOut) *deadOut = cell;
+          return false;
+        }
+        setChar(ev, cell);
+        return true;
+      }
+    }
+    if (ev.ctrl || ev.alt) {
+      // Shortcuts are matched on the unshifted key so Ctrl+S works with Caps Lock on.
+      const char c = shortcutChar(lay, row, usage);
+      if (c == 0) return false;
+      setChar(ev, static_cast<uint8_t>(c));
+      return true;
+    }
+    // Caps Lock: the layout says what it does to each key (letters only on a
+    // US keyboard, where Shift then gives lowercase again; the digits too on a
+    // French one).
+    const uint16_t cell = cells[(caps_ ? kLevelCaps : kLevelBase) + (ev.shift ? 1 : 0)];
+    if (isDeadKey(cell)) {
+      if (deadOut) *deadOut = cell;
+      return false;
+    }
+    if (cell == 0) return false;
+    setChar(ev, cell);
+    return true;
   }
-  if (ch == 0) return false;
-  ev.key = Key::Char;
-  ev.ch = ch;
-  return true;
+  if (usage >= 0x54 && usage <= 0x63) {
+    const char ch = kKeypad[usage - 0x54];
+    if (ch == 0) return false;
+    setChar(ev, static_cast<uint8_t>(ch));
+    return true;
+  }
+  return false;
 }
 
 void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
@@ -252,7 +314,51 @@ void HidKeyboard::feed(const uint8_t* data, size_t len, uint32_t nowMs) {
       continue;
     }
     KeyEvent ev;
-    if (!translate(usage, mods, ev)) continue;
+    uint16_t dead = 0;
+    const bool typed = translate(usage, mods, ev, &dead);
+    if (dead) {
+      // A dead key types nothing yet: its accent goes on the next letter. Two
+      // in a row type both accents on their own.
+      if (dead_) {
+        const uint16_t both[2] = {dead_, dead};
+        for (const uint16_t d : both) {
+          const uint16_t alone = deadKeySpacing(d);
+          if (!alone) continue;
+          KeyEvent accent;
+          setChar(accent, alone);
+          push(accent);
+        }
+        dead_ = 0;
+      } else {
+        dead_ = dead;
+      }
+      repeatUsage_ = 0;
+      continue;
+    }
+    if (!typed) continue;
+    if (dead_) {
+      const uint16_t held = dead_;
+      dead_ = 0;
+      if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
+        const uint16_t made = deadKeyCompose(held, ev.cp);
+        const uint16_t alone = deadKeySpacing(held);
+        if (made) {
+          setChar(ev, made);  // "^" then "e": "ê"
+        } else if (ev.cp == ' ') {
+          if (!alone) continue;
+          setChar(ev, alone);  // then a space: the accent on its own
+        } else if (alone) {
+          KeyEvent accent = ev;  // a letter that takes no such accent: both, one after the other
+          setChar(accent, alone);
+          push(accent);
+        }
+      } else if (ev.key == Key::Backspace) {
+        // Takes back the accent, and nothing else.
+        repeatUsage_ = 0;
+        continue;
+      }
+      // Any other key: the accent is forgotten.
+    }
     push(ev);
     // Only navigation/erase keys auto-repeat; printable characters never
     // auto-repeat so a missed key-up notification can never spam text.

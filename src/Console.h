@@ -18,6 +18,11 @@
 //                                           longest scan, overdrive allowed, turn-back margin
 //   xt scansave <0|1>                       X4 Pro: lower the CPU clock while a scan's refresh runs
 //   xt scanbench                            X4 Pro: time refreshes that drive nothing, of several shapes
+//   xt layout [id]                          the keyboard layout in use; with an id (fr, de, ro, ...), use that
+//                                           one until the restart (Settings > Keyboard layout keeps it)
+//   xt hid <mods> <usage>...                as if a keyboard reported these keys, one after the other, with
+//                                           these modifiers held (hex: "xt hid 00 2f 08" is ^ then e on a French
+//                                           layout; mods 02 Shift, 40 AltGr): tries a layout without its keyboard
 //   xt kb                                   ask the keyboard for its key report; dump counters & recent HID trace
 //   xt kbreconnect                          disconnect and reconnect the active BLE keyboard
 //   xt splash                               show the sleep screen without sleeping

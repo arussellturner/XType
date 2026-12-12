@@ -58,6 +58,8 @@ const Font& monoFace(int bodySizeIndex);
 uint32_t utf8Next(const char* text, size_t len, size_t& i);
 // Byte length of the sequence starting at text[i], with the same rule as utf8Next.
 size_t utf8Len(const char* text, size_t len, size_t i);
+// Writes a code point as UTF-8 (1 to 4 bytes) and returns how many bytes.
+size_t utf8Put(uint32_t cp, char* out);
 // Start of the sequence that ends just before byte offset i (i > 0).
 size_t utf8Prev(const char* text, size_t i);
 

@@ -201,6 +201,7 @@ int main(int argc, char** argv) {
         set.add("Font size", "M");
         set.add("Orientation", orientationName(oc.o));
         set.add("Time zone", "Pacific");
+        set.add("Keyboard layout", "US English");
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
         set.draw(c, true, true);
@@ -279,6 +280,7 @@ int main(int argc, char** argv) {
         set.add("Font size", "M");
         set.add("Orientation", orientationName(oc.o));
         set.add("Time zone", "Pacific");
+        set.add("Keyboard layout", "US English");
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
         set.draw(c, false, true);

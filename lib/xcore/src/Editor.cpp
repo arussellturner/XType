@@ -1437,7 +1437,9 @@ bool Editor::type(const char* text, size_t len) {
   }
   const bool onRule =
       live_ && !hasSelection() && kindAt(paraStart(cursor_)) == rt::Kind::Rule && !(len == 1 && text[0] == '\n');
-  UndoScope undoScope(*this, (len != 1 || hasSelection() || text[0] == '\n' || onRule) ? UndoKind::Other
+  // One character typed: one byte, or the bytes of one accented letter.
+  const bool oneChar = len == 1 || (len <= 4 && utf8Len(text, len, 0) == len);
+  UndoScope undoScope(*this, (!oneChar || hasSelection() || text[0] == '\n' || onRule) ? UndoKind::Other
                                     : text[0] == ' '                                  ? UndoKind::TypingSpace
                                                                                       : UndoKind::Typing);
   if (hasSelection()) {

@@ -135,6 +135,9 @@ struct Settings {
   // shows sooner, lighter, then darkens), 0 = in one step (a single refresh),
   // -1 = not chosen, the device's default (see hw::setScanMode).
   int typingRefresh = -1;
+  // The layout of the Bluetooth keyboard: the id of an xcore::KeyLayout ("us",
+  // "fr", "de", ...). An id this version does not know is read as "us".
+  std::string keyboardLayout = "us";
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

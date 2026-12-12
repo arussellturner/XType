@@ -18,6 +18,7 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/HidKeyboard.h"
+#include "xcore/KeyLayout.h"
 #include "xcore/RichText.h"
 #include "xcore/Rtf.h"
 #include "xcore/TextBuffer.h"
@@ -1404,6 +1405,355 @@ static void testHidKeyboard() {
       CHECK(kev.ctrl && kev.key == Key::Left);
       CHECK(!slotKb.pop(kev));
     }
+  }
+}
+
+// What a keyboard typed, as UTF-8; shortcuts as ^x (Ctrl) and @x (Alt).
+static std::string typed(HidKeyboard& kb) {
+  std::string out;
+  KeyEvent ev;
+  while (kb.pop(ev)) {
+    switch (ev.key) {
+      case Key::Char: {
+        if (ev.ctrl) out += '^';
+        if (ev.alt) out += '@';
+        char utf8[4];
+        const size_t n = keyEventUtf8(ev, utf8);
+        CHECK(n > 0);
+        // ch is the character when it is ASCII, and 0 when it is not.
+        CHECK(ev.cp != 0 && ev.ch == (ev.cp < 0x80 ? static_cast<char>(ev.cp) : 0));
+        out.append(utf8, n);
+        break;
+      }
+      case Key::Backspace:
+        out += "<BS>";
+        break;
+      case Key::Enter:
+        out += "<CR>";
+        break;
+      case Key::Left:
+        out += ev.alt ? "<@L>" : "<L>";
+        break;
+      default:
+        out += "<?>";
+        break;
+    }
+  }
+  return out;
+}
+
+// Presses and lets go of one key after another, each with the same modifiers.
+static std::string tap(HidKeyboard& kb, uint8_t mods, std::initializer_list<uint8_t> usages) {
+  static uint32_t now = 100000;
+  for (const uint8_t u : usages) {
+    report(kb, now += 10, mods, {u});
+    report(kb, now += 10, mods, {});
+  }
+  report(kb, now += 10, 0, {});
+  return typed(kb);
+}
+
+static HidKeyboard layoutKb(const char* id) {
+  HidKeyboard kb;
+  const int index = keyLayoutIndex(id);
+  CHECK(index >= 0);
+  kb.setLayout(index);
+  CHECK(kb.layout() == index);
+  return kb;
+}
+
+static void testKeyLayouts() {
+  const uint8_t SHIFT = 0x02, CTRL = 0x01, LALT = 0x04, ALTGR = 0x40, GUI = 0x08;
+  // Keys by their place on a US keyboard.
+  const uint8_t kA = 0x04, kC = 0x06, kE = 0x08, kI = 0x0C, kM = 0x10, kN = 0x11, kO = 0x12, kQ = 0x14, kS = 0x16,
+                kT = 0x17, kU = 0x18, kW = 0x1A, kY = 0x1C, kZ = 0x1D;
+  const uint8_t k1 = 0x1E, k2 = 0x1F, k3 = 0x20, k4 = 0x21, k5 = 0x22, k7 = 0x24, k0 = 0x27;
+  const uint8_t kEnter = 0x28, kBksp = 0x2A, kSpace = 0x2C, kMinus = 0x2D, kEqual = 0x2E, kLBracket = 0x2F,
+                kRBracket = 0x30, kBackslash = 0x31, kHash = 0x32, kSemi = 0x33, kQuote = 0x34, kGrave = 0x35,
+                kComma = 0x36, kSlash = 0x38, kCaps = 0x39, kLeft = 0x50, kIso = 0x64;
+
+  // US English is layout 0, and types exactly what the tables XType had before
+  // layouts did: nothing changes for a keyboard that worked.
+  {
+    static const char kBase[] = {
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',
+        'u', 'v', 'w', 'x', 'y', 'z', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0,   0,
+        0,   0,   ' ', '-', '=', '[', ']', '\\', 0,  ';', '\'', '`', ',', '.', '/'};
+    static const char kShift[] = {
+        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
+        'U', 'V', 'W', 'X', 'Y', 'Z', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', 0,   0,
+        0,   0,   ' ', '_', '+', '{', '}', '|', 0,   ':', '"', '~', '<', '>', '?'};
+    CHECK(std::strcmp(keyLayout(0).id, "us") == 0 && !keyLayout(0).altGr);
+    CHECK(&keyLayout(-1) == &keyLayout(0) && &keyLayout(keyLayoutCount()) == &keyLayout(0));
+    CHECK(HidKeyboard().layout() == 0);
+    for (uint8_t usage = 0x04; usage <= 0x38; ++usage) {
+      if (usage == kHash) continue;  // the ISO "#" key: typed nothing before, now what the key in its place types
+      const int i = usage - 0x04;
+      const bool letter = usage <= 0x1D;
+      const uint16_t* cells = keyLayout(0).keys[layoutKeyIndex(usage)];
+      CHECK(cells[kLevelBase] == static_cast<uint8_t>(kBase[i]));
+      CHECK(cells[kLevelShift] == static_cast<uint8_t>(kShift[i]));
+      CHECK(cells[kLevelCaps] == static_cast<uint8_t>(letter ? kShift[i] : kBase[i]));
+      CHECK(cells[kLevelCapsShift] == static_cast<uint8_t>(letter ? kBase[i] : kShift[i]));
+      CHECK(cells[kLevelAltGr] == 0 && cells[kLevelAltGrShift] == 0);
+    }
+    CHECK(layoutKeyIndex(0x03) == -1 && layoutKeyIndex(0x39) == -1 && layoutKeyIndex(kIso) == 53 &&
+          layoutKeyIndex(0x87) == 54 && kLayoutKeyCount == 55);
+    HidKeyboard us;
+    // Right Alt is an Alt key on a US keyboard, as it was.
+    CHECK(tap(us, ALTGR, {kE}) == "@e" && tap(us, LALT, {kE}) == "@e" && tap(us, CTRL | LALT, {kE}) == "^@e");
+    CHECK(!us.deadKeyPending());
+  }
+
+  // Every layout: an id of its own, and nothing a typeface cannot show.
+  {
+    const Font* faces[] = {&kFont_regular_20, &kFont_bold_20, &kFont_italic_20, &kFont_bolditalic_20,
+                           &kFont_sans_regular_20, &kFont_sans_bold_20, &kFont_sans_italic_20,
+                           &kFont_sans_bolditalic_20, &kFont_ui_20, &kFont_sans_ui_20, &kFont_mono_20};
+    auto shown = [&](uint16_t cp) {
+      for (const Font* f : faces) {
+        if (f->glyph(cp).codepoint != cp) return false;
+      }
+      return true;
+    };
+    CHECK(keyLayoutCount() >= 20);
+    for (int a = 0; a < keyLayoutCount(); ++a) {
+      const KeyLayout& lay = keyLayout(a);
+      CHECK(lay.id && *lay.id && lay.name && *lay.name && keyLayoutIndex(lay.id) == a);
+      CHECK(std::strlen(lay.id) <= 12 && std::strlen(lay.name) <= 24);
+      bool anyAltGr = false;
+      for (int row = 0; row < kLayoutKeyCount; ++row) {
+        for (int level = 0; level < kKeyLevels; ++level) {
+          const uint16_t cell = lay.keys[row][level];
+          if (cell == 0) continue;
+          if (level >= kLevelAltGr) anyAltGr = true;
+          if (isDeadKey(cell)) {
+            const uint16_t alone = deadKeySpacing(cell);
+            CHECK(alone == 0 || shown(alone));
+            // Each dead key puts its accent on at least one letter.
+            bool combines = false;
+            for (uint16_t base = 0x20; base < 0x180 && !combines; ++base) combines = deadKeyCompose(cell, base) != 0;
+            CHECK(combines);
+          } else {
+            CHECK(cell >= 0x20 && shown(cell));
+          }
+        }
+      }
+      CHECK(anyAltGr == lay.altGr);
+      // The letters a to z are all there, somewhere, unshifted.
+      for (char letter = 'a'; letter <= 'z'; ++letter) {
+        bool found = false;
+        for (int row = 0; row < kLayoutKeyCount && !found; ++row) found = lay.keys[row][kLevelBase] == letter;
+        CHECK(found);
+      }
+    }
+    for (uint16_t dead = kDeadKeyFirst; isDeadKey(dead); ++dead) {
+      for (uint16_t base = 0x20; base < 0x250; ++base) {
+        const uint16_t made = deadKeyCompose(dead, base);
+        CHECK(made == 0 || shown(made));
+      }
+    }
+    CHECK(keyLayoutIndex("xx") == -1 && keyLayoutIndex("") == -1 && keyLayoutIndex(nullptr) == -1);
+    CHECK(deadKeyCompose('^', 'e') == 0 && deadKeySpacing('^') == 0 && !isDeadKey('^') && !isDeadKey(0));
+  }
+
+  // French (AZERTY): A and Q, Z and W change places; M moves; the digits need
+  // Shift; AltGr gives the signs; ^ and ¨ are dead keys.
+  {
+    HidKeyboard fr = layoutKb("fr");
+    CHECK(tap(fr, 0, {kQ, kW, kE, 0x15, kT, kY}) == "azerty");
+    CHECK(tap(fr, 0, {kA, kZ, kSemi, kM, kComma}) == "qwm,;");
+    CHECK(tap(fr, 0, {k1, k2, k3, k4, k5, 0x23, k7, 0x25, 0x26, k0}) == "&\xC3\xA9\"'(-\xC3\xA8_\xC3\xA7\xC3\xA0");
+    CHECK(tap(fr, SHIFT, {k1, k2, k3, k4, k5, 0x23, k7, 0x25, 0x26, k0}) == "1234567890");
+    CHECK(tap(fr, ALTGR, {k0, kE, k3, k4}) == "@\xE2\x82\xAC#{");
+    CHECK(tap(fr, CTRL | LALT, {k0}) == "@");  // Ctrl and Alt together are AltGr
+    CHECK(tap(fr, 0, {kLBracket, kE}) == "\xC3\xAA");                   // ^ e: ê
+    CHECK(tap(fr, 0, {kLBracket}) == "" && fr.deadKeyPending());
+    CHECK(tap(fr, SHIFT, {kE}) == "\xC3\x8A" && !fr.deadKeyPending());  // ^ E: Ê
+    CHECK(tap(fr, SHIFT, {kLBracket}) + tap(fr, 0, {kU}) == "\xC3\xBC");  // ¨ u: ü
+    CHECK(tap(fr, 0, {kLBracket, kSpace}) == "^");                      // the accent on its own
+    CHECK(tap(fr, 0, {kLBracket, kT}) == "^t");                         // a letter that takes no accent
+    CHECK(tap(fr, 0, {kLBracket, kLBracket}) == "^^" && !fr.deadKeyPending());
+    CHECK(tap(fr, 0, {kLBracket, kBksp, kE}) == "e");                   // Backspace takes back the accent only
+    CHECK(tap(fr, 0, {kLBracket, kEnter, kE}) == "<CR>e");              // another key: the accent is forgotten
+    CHECK(tap(fr, 0, {kLBracket, kLeft, kE}) == "<L>e");
+    CHECK(tap(fr, 0, {kLBracket}) == "" && fr.repeatingUsage() == 0);
+    fr.tick(10000000);
+    CHECK(typed(fr) == "" && fr.deadKeyPending());  // a dead key never repeats, and waits
+    fr.reset();
+    CHECK(!fr.deadKeyPending() && tap(fr, 0, {kE}) == "e");
+    CHECK(tap(fr, 0, {kLBracket}) == "");
+    fr.setLayout(fr.layout());
+    CHECK(!fr.deadKeyPending());
+    // Caps Lock on a French keyboard gives the digits as well as capitals.
+    CHECK(tap(fr, 0, {kCaps}) == "" && fr.capsLock());
+    CHECK(tap(fr, 0, {kQ, k1, k2}) == "A12");
+    CHECK(tap(fr, 0, {kCaps}) == "" && !fr.capsLock());
+    // Shortcuts go by what is printed on the key: Ctrl+A, Ctrl+Z, Ctrl+M.
+    CHECK(tap(fr, CTRL, {kQ, kW, kSemi, kM}) == "^a^z^m^,");
+    CHECK(tap(fr, GUI, {kQ}) == "^a");
+    // The digit keys are their digits in a shortcut, with Shift or without.
+    CHECK(tap(fr, CTRL, {k1, k7}) == "^1^7" && tap(fr, CTRL | SHIFT, {k1, k7}) == "^1^7");
+    // A key that types an accented letter counts as the US key in its place.
+    CHECK(tap(fr, CTRL, {kQuote}) == "^'");
+    // AltGr on a key with no third character, and Alt on any, is a shortcut.
+    CHECK(tap(fr, ALTGR, {kQ}) == "@a" && tap(fr, LALT, {k0}) == "@0" && tap(fr, ALTGR, {kLeft}) == "<@L>");
+    CHECK(tap(fr, ALTGR | GUI, {k0}) == "^@0");
+  }
+
+  // German (QWERTZ): Y and Z change places; umlauts and ß; the ISO key.
+  {
+    HidKeyboard de = layoutKb("de");
+    CHECK(tap(de, 0, {kY, kZ}) == "zy");
+    CHECK(tap(de, 0, {kSemi, kQuote, kLBracket, kMinus}) == "\xC3\xB6\xC3\xA4\xC3\xBC\xC3\x9F");  // ö ä ü ß
+    CHECK(tap(de, SHIFT, {kSemi, kQuote, kLBracket, kMinus}) == "\xC3\x96\xC3\x84\xC3\x9C?");
+    CHECK(tap(de, ALTGR, {kQ, kE, k7, k0, kMinus}) == "@\xE2\x82\xAC{}\\");
+    CHECK(tap(de, 0, {kIso}) == "<" && tap(de, SHIFT, {kIso}) == ">" && tap(de, ALTGR, {kIso}) == "|");
+    CHECK(tap(de, 0, {kHash}) == "#" && tap(de, 0, {kBackslash}) == "#" && tap(de, SHIFT, {kHash}) == "'");
+    CHECK(tap(de, 0, {kEqual, kE}) == "\xC3\xA9");                       // ´ e: é
+    CHECK(tap(de, SHIFT, {kEqual}) + tap(de, 0, {kA}) == "\xC3\xA0");    // ` a: à
+    CHECK(tap(de, 0, {kGrave, kO}) == "\xC3\xB4");                       // ^ o: ô
+    // Caps Lock on a German keyboard holds Shift for every key, as Windows has it.
+    CHECK(tap(de, 0, {kCaps}) == "" && tap(de, 0, {kSemi, kA, k1}) == "\xC3\x96" "A!");
+    CHECK(tap(de, 0, {kCaps}) == "");
+    CHECK(tap(de, CTRL, {kY, kZ}) == "^z^y");               // Ctrl+Z is the key marked Z
+    CHECK(tap(de, CTRL, {kRBracket, kSlash}) == "^=^-");    // Ctrl with + and with -: larger, smaller
+    CHECK(tap(de, CTRL, {kEqual}) == "^=");                 // a dead key: the US key in its place
+  }
+
+  // Spanish: ñ and ç; ´ and ¨ are dead keys.
+  {
+    HidKeyboard es = layoutKb("es");
+    CHECK(tap(es, 0, {kSemi, kBackslash}) == "\xC3\xB1\xC3\xA7" && tap(es, SHIFT, {kSemi}) == "\xC3\x91");
+    CHECK(tap(es, 0, {kQuote, kA}) == "\xC3\xA1" && tap(es, 0, {kQuote, kN}) == "\xC2\xB4n");
+    CHECK(tap(es, SHIFT, {kQuote}) + tap(es, 0, {kU}) == "\xC3\xBC");
+    CHECK(tap(es, ALTGR, {k2, kE}) == "@\xE2\x82\xAC" && tap(es, SHIFT, {k1}) == "!" && tap(es, 0, {kEqual}) == "\xC2\xA1");
+    HidKeyboard latam = layoutKb("latam");
+    CHECK(tap(latam, 0, {kSemi}) == "\xC3\xB1" && tap(latam, 0, {kLBracket, kE}) == "\xC3\xA9");
+    CHECK(tap(latam, ALTGR, {kQ}) == "@");
+  }
+
+  // Portuguese: ç; ~ and ´ are dead keys (ã, õ, é).
+  {
+    HidKeyboard pt = layoutKb("pt");
+    CHECK(tap(pt, 0, {kSemi}) == "\xC3\xA7");
+    CHECK(tap(pt, 0, {kBackslash, kA}) == "\xC3\xA3" && tap(pt, 0, {kBackslash, kO}) == "\xC3\xB5");
+    CHECK(tap(pt, 0, {kRBracket, kE}) == "\xC3\xA9" && tap(pt, SHIFT, {kRBracket}) + tap(pt, 0, {kA}) == "\xC3\xA0");
+    HidKeyboard br = layoutKb("br");
+    CHECK(tap(br, 0, {kSemi}) == "\xC3\xA7" && tap(br, 0, {kQuote, kA}) == "\xC3\xA3");
+    CHECK(tap(br, 0, {0x87}) == "/" && tap(br, SHIFT, {0x87}) == "?");  // the extra key of Brazilian keyboards
+  }
+
+  // Romanian (Standard): ă î â ș ț on the keys right of P and L, as asked for
+  // in the GitHub issue; and the Programmers layout, with them behind AltGr.
+  {
+    HidKeyboard ro = layoutKb("ro");
+    CHECK(tap(ro, 0, {kLBracket, kRBracket, kBackslash, kSemi, kQuote}) ==
+          "\xC4\x83\xC3\xAE\xC3\xA2\xC8\x99\xC8\x9B");  // ă î â ș ț
+    CHECK(tap(ro, SHIFT, {kLBracket, kRBracket, kBackslash, kSemi, kQuote}) ==
+          "\xC4\x82\xC3\x8E\xC3\x82\xC8\x98\xC8\x9A");  // Ă Î Â Ș Ț
+    CHECK(tap(ro, 0, {kGrave}) == "\xE2\x80\x9E" && tap(ro, SHIFT, {kGrave}) == "\xE2\x80\x9D");  // „ ”
+    CHECK(tap(ro, 0, {kY, kZ, kQ}) == "yzq");
+    CHECK(tap(ro, 0, {kCaps}) == "" && tap(ro, 0, {kSemi, kQuote}) == "\xC8\x98\xC8\x9A" && tap(ro, 0, {kCaps}) == "");
+    HidKeyboard prog = layoutKb("ro-prog");
+    CHECK(tap(prog, 0, {kLBracket, kSemi, kQuote, kGrave}) == "[;'`");
+    CHECK(tap(prog, ALTGR, {kA, kQ, kI, kS, kT}) == "\xC4\x83\xC3\xA2\xC3\xAE\xC8\x99\xC8\x9B");
+    CHECK(tap(prog, ALTGR | SHIFT, {kA, kS}) == "\xC4\x82\xC8\x98");
+  }
+
+  // US International: ' " ` ~ ^ are dead keys; AltGr types accented letters.
+  {
+    HidKeyboard intl = layoutKb("us-intl");
+    CHECK(tap(intl, 0, {kQuote, kE}) == "\xC3\xA9" && tap(intl, 0, {kQuote, kC}) == "\xC3\xA7");
+    CHECK(tap(intl, 0, {kQuote, kSpace}) == "'" && tap(intl, 0, {kQuote, kT}) == "'t");
+    CHECK(tap(intl, SHIFT, {kQuote}) + tap(intl, 0, {kU}) == "\xC3\xBC");
+    CHECK(tap(intl, SHIFT, {kGrave}) + tap(intl, 0, {kN}) == "\xC3\xB1");
+    CHECK(tap(intl, 0, {kGrave, kA}) == "\xC3\xA0");
+    CHECK(tap(intl, ALTGR, {kE, kN, k5}) == "\xC3\xA9\xC3\xB1\xE2\x82\xAC");
+    CHECK(tap(intl, 0, {kA, kS}) == "as");
+  }
+
+  // UK English: " and @ change places, £, and the two ISO keys.
+  {
+    HidKeyboard uk = layoutKb("uk");
+    CHECK(tap(uk, SHIFT, {k2, k3, kQuote}) == "\"\xC2\xA3@");
+    CHECK(tap(uk, 0, {kHash, kIso}) == "#\\" && tap(uk, SHIFT, {kHash, kIso}) == "~|");
+    CHECK(tap(uk, ALTGR, {k4}) == "\xE2\x82\xAC");
+  }
+
+  // Polish (Programmers), Czech, Hungarian, Swedish, Danish, Italian: a letter of each.
+  {
+    HidKeyboard pl = layoutKb("pl");
+    CHECK(tap(pl, ALTGR, {kA, kE, 0x0F, kZ}) == "\xC4\x85\xC4\x99\xC5\x82\xC5\xBC");  // ą ę ł ż
+    HidKeyboard cz = layoutKb("cz");
+    CHECK(tap(cz, 0, {k2, k3, k4, kY}) == "\xC4\x9B\xC5\xA1\xC4\x8D" "z");  // ě š č, and QWERTZ
+    CHECK(tap(cz, SHIFT, {k2}) == "2" && tap(cz, CTRL, {k2}) == "^2");
+    HidKeyboard hu = layoutKb("hu");
+    CHECK(tap(hu, 0, {kLBracket, kSemi}) == "\xC5\x91\xC3\xA9");  // ő é
+    HidKeyboard se = layoutKb("se");
+    CHECK(tap(se, 0, {kLBracket, kSemi, kQuote}) == "\xC3\xA5\xC3\xB6\xC3\xA4");  // å ö ä
+    HidKeyboard dk = layoutKb("dk");
+    CHECK(tap(dk, 0, {kLBracket, kSemi, kQuote}) == "\xC3\xA5\xC3\xA6\xC3\xB8");  // å æ ø
+    HidKeyboard it = layoutKb("it");
+    CHECK(tap(it, 0, {kLBracket, kSemi, kQuote}) == "\xC3\xA8\xC3\xB2\xC3\xA0");  // è ò à
+    HidKeyboard dvorak = layoutKb("us-dvorak");
+    CHECK(tap(dvorak, 0, {kS, kA, kE}) == "oa.");
+  }
+
+  // The plain letters of accented ones, for the names of notes.
+  {
+    auto fold = [](uint32_t cp) {
+      char out[2];
+      return std::string(out, asciiFold(cp, out));
+    };
+    CHECK(fold('a') == "a" && fold('~') == "~" && fold(0xE9) == "e" && fold(0xC9) == "E" && fold(0xF1) == "n");
+    CHECK(fold(0xDF) == "ss" && fold(0xC6) == "AE" && fold(0xE6) == "ae" && fold(0xFE) == "th" && fold(0xFF) == "y");
+    CHECK(fold(0xD7) == "" && fold(0xF7) == "" && fold(0xA9) == "" && fold(0x20AC) == "" && fold(0x201E) == "");
+    CHECK(fold(0x103) == "a" && fold(0x102) == "A" && fold(0x219) == "s" && fold(0x218) == "S" && fold(0x21B) == "t");
+    CHECK(fold(0x142) == "l" && fold(0x141) == "L" && fold(0x17C) == "z" && fold(0x159) == "r" && fold(0x151) == "o");
+    CHECK(fold(0x152) == "OE" && fold(0x153) == "oe" && fold(0x17F) == "s" && fold(0x100) == "A" && fold(0x17E) == "z");
+    // Every letter a layout can type has a plain form, or is a sign.
+    for (uint32_t cp = 0xC0; cp < 0x180; ++cp) {
+      char out[2];
+      const size_t n = asciiFold(cp, out);
+      CHECK(n <= 2);
+      for (size_t k = 0; k < n; ++k) CHECK(std::isalpha(static_cast<unsigned char>(out[k])));
+      if (cp != 0xD7 && cp != 0xF7) CHECK(n >= 1);
+    }
+  }
+
+  // Code points written as UTF-8 read back the same.
+  for (uint32_t cp : {0x24u, 0xE9u, 0x219u, 0x20ACu, 0x1F600u}) {
+    char buf[4];
+    const size_t n = utf8Put(cp, buf);
+    size_t i = 0;
+    CHECK(utf8Next(buf, n, i) == cp && i == n);
+  }
+
+  // An accented letter typed is one keystroke to the editor: it joins the
+  // word being typed, and one undo takes the word back.
+  {
+    TextBuffer buf;
+    CHECK(buf.allocate(4096));
+    Editor ed(buf);
+    ed.setLayout(&kFont_regular_28, 300, 5);
+    ed.reset();
+    HidKeyboard fr = layoutKb("fr");
+    const uint8_t word[] = {kC /*c*/, kQ /*a*/, 0x09 /*f*/, k2 /*é*/};
+    for (const uint8_t u : word) {
+      report(fr, 10, 0, {u});
+      report(fr, 20, 0, {});
+      KeyEvent ev;
+      CHECK(fr.pop(ev));
+      char utf8[4];
+      const size_t n = keyEventUtf8(ev, utf8);
+      CHECK(ed.type(utf8, n));
+    }
+    CHECK(contents(buf) == "caf\xC3\xA9" && ed.cursor() == 5);
+    CHECK(ed.undo());
+    CHECK(contents(buf).empty());
+    CHECK(ed.redo() && contents(buf) == "caf\xC3\xA9");
+    CHECK(ed.backspace() && contents(buf) == "caf");
   }
 }
 
@@ -4410,6 +4760,7 @@ int main() {
   testDrawGlyphEquivalence();
   testTouchKeyboard();
   testHidKeyboard();
+  testKeyLayouts();
   testUtil();
   testDrivePlanner();
   testFileShare();

@@ -740,6 +740,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
                 </div>
               </div>
               <p class="help-hint" id="emu-note-indicator">No active note</p>
+              <p class="help-hint" id="emu-layout-indicator">Keyboard layout: US English</p>
             </div>
 
             <div class="panel emu-card">
@@ -750,6 +751,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
                 <li><strong>Ctrl/Cmd + B / I / U</strong>: Bold, italic, underline</li>
                 <li><strong>Ctrl/Cmd + Shift + 1 / 2 / 3 / 7 / 8</strong>: Headings &amp; lists</li>
                 <li><strong>Ctrl/Cmd + F</strong>: Full screen · <strong>Ctrl/Cmd + H</strong>: Hide/show cursor · <strong>Ctrl/Cmd + R / L</strong>: Clean refresh · <strong>Ctrl/Cmd + O</strong>: Rotate 90° · <strong>Ctrl + M</strong>: Note menu</li>
+                <li><strong>Keyboard layout:</strong> <strong>Settings &rarr; Keyboard layout</strong> offers 28 layouts besides US English (Beta). Once one is chosen, your keys are read by their place on the keyboard, as the device reads a Bluetooth keyboard</li>
                 <li><strong>Live Markdown:</strong> <code># </code> / <code>## </code> / <code>### </code>, <code>**bold**</code>, <code>*italic*</code>, <code>__underline__</code>, <code>&gt; </code>, <code>`code`</code>, <code>- </code> / <code>1. </code>, <code>---</code>, <code>@today</code>, <code>@time</code></li>
               </ul>
               <ul class="emu-guide-list hidden" id="emu-guide-x4pro">
@@ -758,6 +760,7 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
                 <li><strong>Top-edge swipe down</strong> (or <strong>Backlight overlay</strong>): Open brightness &amp; warmth overlay</li>
                 <li><strong>Chin touch circle</strong>: Tap for Note settings / Back, hold for Home screen</li>
                 <li><strong>Ctrl/Cmd + B / I / U</strong>, <strong>Shift + 1/2/3/7/8</strong>, <strong>F</strong> (full screen), <strong>H</strong> (cursor), <strong>R / L</strong> (refresh), <strong>O</strong> (rotate), <strong>Ctrl + M</strong> (note menu)</li>
+                <li><strong>Keyboard layout:</strong> <strong>Settings &rarr; Keyboard layout</strong> offers 28 layouts besides US English (Beta). Once one is chosen, your keys are read by their place on the keyboard, as the device reads a Bluetooth keyboard</li>
                 <li><strong>Live Markdown:</strong> <code># </code> / <code>## </code> / <code>### </code>, <code>**bold**</code>, <code>*italic*</code>, <code>__underline__</code>, <code>&gt; </code>, <code>`code`</code>, <code>- </code> / <code>1. </code>, <code>---</code>, <code>@today</code>, <code>@time</code></li>
               </ul>
             </div>
@@ -780,6 +783,12 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
             <strong>Bluetooth Smart</strong> in the technical specifications. &ldquo;Bluetooth 3.0&rdquo; means Classic,
             and will not work. &ldquo;Bluetooth 5&rdquo; is a good sign, though not a guarantee. When in doubt, pick a
             keyboard from this list.
+          </p>
+          <p class="kb-intro">
+            <strong>Not a US keyboard?</strong> After pairing, choose your country under
+            <strong>Settings &rarr; Keyboard layout</strong>: UK, French, German, Spanish, Portuguese, Italian, Nordic,
+            Polish, Czech, Hungarian, Romanian and more. Every layout but US English is marked <strong>Beta</strong>: it
+            has not been tried on a real keyboard yet.
           </p>
 
           <ul class="kb-list">
@@ -854,6 +863,17 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
         <summary>What&rsquo;s new — what changed in each version</summary>
         <div class="accordion-body">
           <p class="kb-intro">Newest first. Updates from before December 10 are listed by their date.</p>
+          <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.12.3</strong> &middot; December 12, 2026 &middot; for every device</h3>
+            <ul class="news-list">
+              <li><strong>Keyboards from other countries.</strong> If your keyboard is not a US one, choose its country under <strong>Settings</strong>, then <strong>Keyboard layout</strong>. There are 28 to pick from, such as UK, French, German, Spanish, Portuguese, Italian and Romanian.</li>
+              <li><strong>Accents work as they do on a computer.</strong> Press the accent key, then the letter: ^ and then e gives &ecirc;.</li>
+              <li><strong>The third sign on a key.</strong> Hold the AltGr key (the Alt key on the right) to type signs like @ and &euro;.</li>
+              <li><strong>More letters on the screen.</strong> Letters such as &#259;, &#537;, &#322;, &#337; and &#382; now show properly, for Romanian, Polish, Hungarian, Czech and other languages.</li>
+              <li><strong>Shortcuts follow your keys.</strong> Cmd or Ctrl with Z is the key marked Z on your keyboard, wherever it sits.</li>
+            </ul>
+            <p class="kb-foot">Only US English has been tried on a real keyboard. The other layouts are marked <strong>Beta</strong>: they follow the standard layouts computers use and are checked by tests, but have not been tried on real keyboards yet. This version was checked by tests and in the browser copy of each device (under <strong>Try emulator</strong>, where you can try a layout yourself), not yet on the devices themselves. If a key types the wrong thing, please <a href="https://github.com/arussellturner/XType/issues" target="_blank" rel="noopener">tell us on GitHub</a>.</p>
+          </div>
           <div class="news-version">
             <h3 class="news-title"><strong>Version v2026.12.12.2</strong> &middot; December 12, 2026</h3>
             <ul class="news-list">

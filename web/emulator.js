@@ -33,6 +33,27 @@ const KEY = {
   BtnLight: 25,
 };
 
+// Which key it is, by its place on the keyboard (KeyboardEvent.code), as the
+// HID usage a Bluetooth keyboard reports for it. Used once a keyboard layout
+// other than US English is chosen in the emulated device's settings: the
+// firmware then decides what each key types, as it does on the device.
+const CODE_TO_USAGE = {
+  Digit1: 0x1e, Digit2: 0x1f, Digit3: 0x20, Digit4: 0x21, Digit5: 0x22,
+  Digit6: 0x23, Digit7: 0x24, Digit8: 0x25, Digit9: 0x26, Digit0: 0x27,
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c,
+  Minus: 0x2d, Equal: 0x2e, BracketLeft: 0x2f, BracketRight: 0x30, Backslash: 0x31,
+  Semicolon: 0x33, Quote: 0x34, Backquote: 0x35, Comma: 0x36, Period: 0x37, Slash: 0x38,
+  Home: 0x4a, PageUp: 0x4b, Delete: 0x4c, End: 0x4d, PageDown: 0x4e,
+  ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
+  NumpadEnter: 0x58, IntlBackslash: 0x64, IntlRo: 0x87,
+};
+for (let i = 0; i < 26; i++) CODE_TO_USAGE[`Key${String.fromCharCode(65 + i)}`] = 0x04 + i;
+
+// Keys that type a character: these never auto-repeat on the device.
+function isCharUsage(usage) {
+  return (usage >= 0x04 && usage <= 0x27) || (usage >= 0x2c && usage <= 0x38) || usage === 0x64 || usage === 0x87;
+}
+
 const REFRESH_FAST = 0;
 const REFRESH_PAGE = 1;
 const REFRESH_CLEAN = 2;
@@ -218,6 +239,13 @@ function updateStateUI(st) {
 
   const noteLabel = st.activeNote ? `Active note: ${st.activeNote}` : "No active note";
   $("emu-note-indicator").textContent = noteLabel;
+  const layoutLabel = $("emu-layout-indicator");
+  if (layoutLabel) {
+    layoutLabel.textContent =
+      !st.kbLayout || st.kbLayout === "us"
+        ? "Keyboard layout: US English"
+        : `Keyboard layout: ${st.kbLayoutName} (Beta). Keys are read by their place on your keyboard.`;
+  }
 
   const pill = $("emu-status-pill");
   const devName =
@@ -861,10 +889,45 @@ function mapCtrlChar(e) {
 }
 
 let lastCaps = null;
+let rightAltDown = false;
+
+function onKeyUp(e) {
+  if (e.code === "AltRight") rightAltDown = false;
+}
+
+// With a layout other than US English chosen on the emulated device, a key is
+// sent as which key it is and what is held with it, and the firmware decodes
+// it: the layout, its dead keys and AltGr work as on the device. True when the
+// key was dealt with.
+function sendPhysicalKey(e, activeEl) {
+  const usage = CODE_TO_USAGE[e.code];
+  if (!usage) return false;
+  const altGr = rightAltDown || (typeof e.getModifierState === "function" && e.getModifierState("AltGraph"));
+  // Windows reports AltGr as Ctrl and Alt together; it is AltGr alone here.
+  const ctrl = e.ctrlKey && !altGr;
+  const meta = e.metaKey;
+  if (ctrl || meta) {
+    const c = mapCtrlChar(e);
+    if (["t", "w", "n", "q"].includes(c) || (e.shiftKey && ["i", "j", "c"].includes(c))) return true;
+    if ((c === "l" || c === "r") && activeEl !== $("emu-screen-wrap")) return true;
+    if (isCharUsage(usage) && !ALLOWED_CTRL.includes(c)) return true;
+  }
+  e.preventDefault();
+  if (e.repeat && isCharUsage(usage)) return true;
+  const mods = (ctrl ? 0x01 : 0) | (e.shiftKey ? 0x02 : 0) | (e.altKey && !altGr ? 0x04 : 0) | (meta ? 0x08 : 0) | (altGr ? 0x40 : 0);
+  pushKey({ usage, mods, repeat: e.repeat });
+  return true;
+}
+
+const ALLOWED_CTRL = [
+  "b", "i", "u", "f", "h", "l", "m", "o", "r", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
+];
 
 function onKeyDown(e) {
+  if (e.code === "AltRight") rightAltDown = true;
   if (!emu.active || !emu.bridge || emu.bridge.aborted) return;
-  if (e.isComposing) return;
+  const physical = !!emu.lastState.kbLayout && emu.lastState.kbLayout !== "us";
+  if (e.isComposing && !physical) return;
 
   const activeEl = document.activeElement;
   if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT")) {
@@ -876,6 +939,19 @@ function onKeyDown(e) {
     lastCaps = caps;
     pushCommand(caps ? "capsOn" : "capsOff");
   }
+
+  // Let Space/Enter activate sidebar buttons if user specifically focused one with Tab.
+  if (
+    activeEl &&
+    activeEl.tagName === "BUTTON" &&
+    activeEl !== $("emu-screen-wrap") &&
+    !activeEl.closest(".emu-device") &&
+    (e.key === "Enter" || e.key === " ")
+  ) {
+    return;
+  }
+
+  if (physical && sendPhysicalKey(e, activeEl)) return;
 
   const ctrl = e.ctrlKey || e.metaKey;
   const shift = e.shiftKey;
@@ -890,25 +966,11 @@ function onKeyDown(e) {
     if ((c === "l" || c === "r") && activeEl !== $("emu-screen-wrap")) {
       return;
     }
-    const allowedCtrl = [
-      "b", "i", "u", "f", "h", "l", "m", "o", "r", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
-    ];
-    if (allowedCtrl.includes(c)) {
+    if (ALLOWED_CTRL.includes(c)) {
       e.preventDefault();
       pushKey({ key: KEY.Char, ch: c.charCodeAt(0), ctrl: true, alt, shift, repeat: e.repeat });
       return;
     }
-  }
-
-  // Let Space/Enter activate sidebar buttons if user specifically focused one with Tab.
-  if (
-    activeEl &&
-    activeEl.tagName === "BUTTON" &&
-    activeEl !== $("emu-screen-wrap") &&
-    !activeEl.closest(".emu-device") &&
-    (e.key === "Enter" || e.key === " ")
-  ) {
-    return;
   }
 
   const special = {
@@ -933,9 +995,13 @@ function onKeyDown(e) {
     return;
   }
 
-  if (!ctrl && !alt && e.key.length === 1) {
+  // What the browser says the key typed: your computer's own keyboard layout
+  // has been applied already, so an accented letter it types is passed on too
+  // (Option or AltGr may be what typed it). The firmware drops what it has no
+  // letter shape for.
+  if (!ctrl && e.key.length === 1) {
     const code = e.key.charCodeAt(0);
-    if (code >= 0x20 && code <= 0x7e) {
+    if ((code >= 0x20 && code <= 0x7e && !alt) || (code >= 0xa0 && code < 0xd800)) {
       e.preventDefault();
       pushKey({ key: KEY.Char, ch: code, ctrl: false, alt: false, shift, repeat: e.repeat });
     }
@@ -1012,6 +1078,10 @@ function initEmulatorUI() {
 
   bindCanvasTouch();
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", () => {
+    rightAltDown = false;
+  });
 
   $("btn-emu-wake").addEventListener("click", () => {
     bootDevice(emu.device);

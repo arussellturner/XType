@@ -27,6 +27,9 @@ void cancelRepeat();
 bool connected();
 const char* connectedName();  // "" when not connected
 bool capsLock();
+// The keyboard layout: an index for xcore::keyLayout() (0 = US English).
+void setLayout(int index);
+int layout();
 
 // Counters for the guard on auto-repeat (see Keyboard.cpp), since the start.
 struct RepeatGuard {

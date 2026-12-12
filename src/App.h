@@ -38,6 +38,7 @@ class App : private drive::Ui {
   void openNoteMenu();
   void fontSettingsMenu();
   void timezoneMenu();
+  void keyboardLayoutMenu();
   // Details of the open note, and renaming it. Returns true to exit to Home screen.
   bool noteSettings();
   void renameNote();

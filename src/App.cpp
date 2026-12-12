@@ -14,6 +14,7 @@
 #include "Share.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
+#include "xcore/KeyLayout.h"
 #include "xcore/Util.h"
 
 using xcore::Key;
@@ -162,6 +163,7 @@ void App::begin() {
   hw::canvas().setOrientation(settings_.orientation);
   hw::setFastFrames(hw::defaultFastFrames());
   if (settings_.typingRefresh >= 0) hw::setScanMode(settings_.typingRefresh == 1);
+  keyboard::setLayout(xcore::keyLayoutIndex(settings_.keyboardLayout.c_str()));
   xcore::setFontFamily(settings_.fontFamily);
   hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
   editor_.setClockProvider([](bool wantTime, void*) -> std::string {
@@ -837,7 +839,15 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
         continue;
       }
       if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
-        dirty = field.insert(ev.ch) || dirty;
+        if (ev.ch) {
+          dirty = field.insert(ev.ch) || dirty;
+        } else if (!field.masked) {
+          // Names are kept in plain letters: an accented letter is written
+          // without its accent ("e" for "é"). A password takes none.
+          char plain[2];
+          const size_t n = xcore::asciiFold(ev.cp, plain);
+          for (size_t k = 0; k < n; ++k) dirty = field.insert(plain[k]) || dirty;
+        }
       } else if (ev.key == Key::Backspace) {
         dirty = field.backspace() || dirty;
       } else if (isSelect(ev) && !ev.repeat) {
@@ -1485,8 +1495,10 @@ void App::editNote() {
             }
           } else {
             caretPeek_ = false;
-            edited = editor_.type(&ev.ch, 1);
-            full = !edited;
+            char utf8[4];
+            const size_t n = xcore::keyEventUtf8(ev, utf8);
+            edited = n > 0 && editor_.type(utf8, n);
+            full = n > 0 && !edited;
           }
           break;
         case Key::Enter:
@@ -2143,7 +2155,7 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Item { Typeface, Size, Orient, Zone, TypingRefresh };
+  enum Item { Typeface, Size, Orient, Zone, Layout, TypingRefresh };
   int selected = Typeface;
   hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
@@ -2153,6 +2165,7 @@ void App::settingsMenuText() {
     menu.add("Font size", kSizeNames[settings_.fontSize]);
     menu.add("Orientation", xcore::orientationName(settings_.orientation));
     menu.add("Time zone", timezoneShortName(storage::timezone()));
+    menu.add("Keyboard layout", xcore::keyLayout(keyboard::layout()).name);
     // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
     // one (a single, longer refresh). The last row, and only on the X4 Pro, so
     // the rows above keep their places.
@@ -2180,6 +2193,10 @@ void App::settingsMenuText() {
         break;
       case Zone:
         timezoneMenu();
+        nextMode = hw::Refresh::Clean;
+        continue;
+      case Layout:
+        keyboardLayoutMenu();
         nextMode = hw::Refresh::Clean;
         continue;
       case TypingRefresh:
@@ -2379,6 +2396,28 @@ void App::timezoneMenu() {
   if (i < 0 || i >= static_cast<int>(sizeof(kTimezones) / sizeof(kTimezones[0]))) return;
   if (!storage::setTimezone(kTimezones[i].posix)) {
     message("Time zone", "Could not write /XType/config.json on the SD card.");
+  }
+}
+
+// Which country's arrangement of the keys the Bluetooth keyboard has. US
+// English is the one XType was written and tested with; the others are marked
+// Beta, as none of them has been tried on a keyboard of its own yet.
+void App::keyboardLayoutMenu() {
+  const int current = keyboard::layout();
+  ui::Menu menu;
+  menu.title = "Keyboard layout";
+  for (int k = 0; k < xcore::keyLayoutCount(); ++k) {
+    const bool active = k == current;
+    const bool beta = k != 0;
+    menu.add(xcore::keyLayout(k).name, active ? (beta ? "Active (Beta)" : "Active") : (beta ? "Beta" : ""));
+  }
+  menu.selected = current;
+  const int i = runMenu(menu, "Select");
+  if (i < 0 || i >= xcore::keyLayoutCount() || i == current) return;
+  keyboard::setLayout(i);
+  settings_.keyboardLayout = xcore::keyLayout(i).id;
+  if (!storage::saveSettings(settings_)) {
+    message("Keyboard layout", "Could not write the settings to the SD card. The layout is in use until XType restarts.");
   }
 }
 
@@ -2696,7 +2735,7 @@ void App::openNoteMenu() {
 
 void App::bluetoothMenu() {
   struct BtAction {
-    enum class Kind { Switch, Pair, Forget };
+    enum class Kind { Switch, Pair, Layout, Forget };
     Kind kind;
     std::string addr;
     std::string name;
@@ -2733,6 +2772,10 @@ void App::bluetoothMenu() {
       m.add("Pair a new keyboard", {}, false, {}, true);
       m.items.back().ruleAbove = true;
       actions.push_back({BtAction::Kind::Pair, {}, {}});
+
+      // Which country's arrangement of the keys it has (also in Settings).
+      m.add("Keyboard layout", xcore::keyLayout(keyboard::layout()).name, false, {}, true);
+      actions.push_back({BtAction::Kind::Layout, {}, {}});
 
       for (uint8_t k = 0; k < paired; ++k) {
         const auto& p = BleHid.paired(k);
@@ -2778,6 +2821,9 @@ void App::bluetoothMenu() {
       case BtAction::Kind::Pair:
         bluetoothPair();
         selected = 0;
+        break;
+      case BtAction::Kind::Layout:
+        keyboardLayoutMenu();
         break;
       case BtAction::Kind::Forget:
         if (confirmAction("Forget \"" + act.name + "\"?", "Forget",
