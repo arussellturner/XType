@@ -15,6 +15,7 @@
   --ok-bg: #edf5ef;
   --ok-border: #2c6e49;
   --ok-ink: #17462c;
+  --selected-bg: #d9f0df;
   --serif: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
   --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -181,8 +182,7 @@ a:hover {
   text-align: left;
   background: var(--surface);
   border: 1.5px solid var(--rule);
-  border-left: 5px solid transparent;
-  padding: 13px 15px;
+  padding: 13px 15px 13px 18px;
   cursor: pointer;
   color: var(--ink);
   transition: border-color 0.12s ease, background-color 0.12s ease;
@@ -192,9 +192,21 @@ a:hover {
   border-color: var(--ink);
 }
 
-.device-tab.selected {
+/* The one chosen: a bold line all the way round and a green fill, so that
+   there is no doubt which it is. (The outline doubles the border without
+   moving anything.) */
+.device-tab.selected,
+.mode-card.selected,
+.emu-device-tab.selected {
   border-color: var(--ink);
-  border-left: 5px solid var(--ink);
+  outline: 2px solid var(--ink);
+  outline-offset: 0;
+  background: var(--selected-bg);
+}
+
+/* Green and grey flags go white on the green fill so that they still read as
+   flags; the yellow "Beta" warning keeps its colour. */
+.selected .badge:not(.badge-warn):not(.badge-err) {
   background: var(--surface);
 }
 
@@ -289,20 +301,14 @@ a:hover {
   text-align: left;
   background: var(--surface);
   border: 1.5px solid var(--rule);
-  border-left: 5px solid transparent;
-  padding: 18px 18px 16px;
+  padding: 18px 18px 16px 21px;
   cursor: pointer;
   color: var(--ink);
-  transition: border-color 0.12s ease;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
 .mode-card:hover {
   border-color: var(--ink);
-}
-
-.mode-card.selected {
-  border-color: var(--ink);
-  border-left: 5px solid var(--ink);
 }
 
 .mode-card:disabled {
@@ -404,6 +410,31 @@ a:hover {
 .btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
+}
+
+/* The flash button says what it will do: the device and the setup chosen
+   above, each in a white box on the button's black. Before a device is
+   connected the button is grey, not faded, so the boxes still read. */
+.btn-flash {
+  line-height: 1.9;
+  text-align: left;
+}
+
+.btn-flash:disabled {
+  opacity: 1;
+  background: #8b8a85;
+  border-color: #8b8a85;
+}
+
+.flash-chip {
+  display: inline-block;
+  margin: 0 3px;
+  padding: 0 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1.55;
+  white-space: nowrap;
 }
 
 .btn-link {
@@ -749,8 +780,7 @@ a:hover {
   text-align: left;
   background: var(--surface);
   border: 1.5px solid var(--rule);
-  border-left: 5px solid transparent;
-  padding: 13px 15px;
+  padding: 13px 15px 13px 18px;
   cursor: pointer;
   color: var(--ink);
   transition: border-color 0.12s ease, background-color 0.12s ease;
@@ -758,11 +788,6 @@ a:hover {
 
 .emu-device-tab:hover {
   border-color: var(--ink);
-}
-
-.emu-device-tab.selected {
-  border-color: var(--ink);
-  border-left: 5px solid var(--ink);
 }
 
 .emu-workspace {

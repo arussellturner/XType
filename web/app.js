@@ -8,10 +8,10 @@ import {
 } from "./partitions.js";
 
 const DEVICES = {
-  x3: { id: "x3", label: "Xteink X3", chip: "ESP32-C3", hasCrosspointDual: true },
-  x4: { id: "x4", label: "Xteink X4 v1 (USB-C)", chip: "ESP32-C3", hasCrosspointDual: true },
-  x4c: { id: "x4c", label: 'Xteink X4 v2 ("Classic")', chip: "ESP32-S3", hasCrosspointDual: true, beta: true },
-  x4pro: { id: "x4pro", label: "Xteink X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
+  x3: { id: "x3", label: "Xteink X3", short: "X3", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4: { id: "x4", label: "Xteink X4 v1 (USB-C)", short: "X4 v1 (USB-C)", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4c: { id: "x4c", label: 'Xteink X4 v2 ("Classic")', short: 'X4 v2 ("Classic")', chip: "ESP32-S3", hasCrosspointDual: true, beta: true },
+  x4pro: { id: "x4pro", label: "Xteink X4 Pro", short: "X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
 };
 
 const state = {
@@ -284,11 +284,20 @@ function updateUI() {
   updateSizes();
   updateDirectDownloads();
 
-  const devLabel = DEVICES[state.device].label;
-  $("btn-flash").textContent =
-    state.mode === "dual"
-      ? `Flash ${devLabel}: Dual Boot (XType + CrossPoint)`
-      : `Flash ${devLabel}: XType Only`;
+  // "Flash my [device] with [setup]": what was chosen above, each in a box of its own.
+  const flashButton = $("btn-flash");
+  const chip = (text) => {
+    const el = document.createElement("span");
+    el.className = "flash-chip";
+    el.textContent = text;
+    return el;
+  };
+  flashButton.replaceChildren(
+    "Flash my ",
+    chip(DEVICES[state.device].short),
+    " with ",
+    chip(state.mode === "dual" ? "Dual Boot: XType + CrossPoint" : "XType Only"),
+  );
 
   const connected = Boolean(state.esploader);
   const serialSupported = "serial" in navigator;

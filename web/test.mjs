@@ -651,3 +651,30 @@ test("each device's flag sits under the rule of its card, above its version", ()
   // No flag is left beside a device's name.
   assert.doesNotMatch(html, /<div class="tab-title-row">\s*<span class="tab-name">[^<]*<\/span>\s*<span class="badge/);
 });
+
+test("the flash button names the device and the setup chosen, each in a box", () => {
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  for (const name of ['short: "X3"', 'short: "X4 v1 (USB-C)"', `short: 'X4 v2 ("Classic")'`, 'short: "X4 Pro"']) {
+    assert.ok(app.includes(name), `missing the device name ${name}`);
+  }
+  assert.match(app, /"Flash my ",\s*chip\(DEVICES\[state\.device\]\.short\),\s*" with ",\s*chip\(state\.mode === "dual" \? "Dual Boot: XType \+ CrossPoint" : "XType Only"\)/);
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(html, /id="btn-flash" disabled>\s*Flash my <span class="flash-chip">X4 v1 \(USB-C\)<\/span> with <span class="flash-chip">Dual Boot: XType \+ CrossPoint<\/span>/);
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(css, /\.flash-chip \{[^}]*background: var\(--surface\);[^}]*color: var\(--ink\);/);
+});
+
+test("what is selected has a bold line all the way round and a green fill", () => {
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  const rule = /\.device-tab\.selected,\s*\.mode-card\.selected,\s*\.emu-device-tab\.selected \{([^}]*)\}/.exec(css);
+  assert.ok(rule, "one rule for every selected card");
+  assert.match(rule[1], /border-color: var\(--ink\);/);
+  assert.match(rule[1], /outline: 2px solid var\(--ink\);/);
+  assert.match(rule[1], /background: var\(--selected-bg\);/);
+  // No card that can be selected keeps the old thick bar down its left side only.
+  for (const name of ["device-tab", "mode-card", "emu-device-tab"]) {
+    for (const m of css.matchAll(new RegExp(`\\.${name}[^{,]*\\{([^}]*)\\}`, "g"))) {
+      assert.doesNotMatch(m[1], /border-left:/, `.${name} still has a left bar`);
+    }
+  }
+});
