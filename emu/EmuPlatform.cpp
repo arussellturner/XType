@@ -881,6 +881,10 @@ void confirmWake() {}
 
 bool begin() {
   g_isPro = js_is_pro() != 0;
+  // The demo keyboard is paired from the start on every device. A real X4 Pro
+  // with no keyboard paired leaves Bluetooth off at boot, and in the browser
+  // that meant the computer's keys did nothing until "BLE Keyboard" was clicked.
+  initBleDefaults();
   std::memset(g_fb, 0xFF, sizeof(g_fb));
   g_store.powerState = "active";
   ensureLoaded();

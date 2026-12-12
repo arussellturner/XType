@@ -429,15 +429,22 @@ function scheduleRePresent() {
   });
 }
 
+// How far the screen greys while typing fast, at full stress. The buttons-only
+// devices grey to 40% of what they used to (0.14 / 0.12 before).
+const TYPING_GREY = {
+  pro: { brightness: 0.28, contrast: 0.24 },
+  other: { brightness: 0.056, contrast: 0.048 },
+};
+
 function applyEinkVisual(canvas, stress, settling) {
   canvas.style.transition = settling ? "filter 0.18s ease-out" : "filter 0.06s linear";
   if (stress <= 0.01) {
     canvas.style.filter = "none";
     return;
   }
-  const isPro = emu.device === "x4pro";
-  const brightness = 1 - stress * (isPro ? 0.28 : 0.14);
-  const contrast = 1 - stress * (isPro ? 0.24 : 0.12);
+  const grey = emu.device === "x4pro" ? TYPING_GREY.pro : TYPING_GREY.other;
+  const brightness = 1 - stress * grey.brightness;
+  const contrast = 1 - stress * grey.contrast;
   canvas.style.filter = `brightness(${brightness.toFixed(3)}) contrast(${contrast.toFixed(3)})`;
 }
 

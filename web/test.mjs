@@ -678,3 +678,17 @@ test("what is selected has a bold line all the way round and a green fill", () =
     }
   }
 });
+
+test("the emulator: every device takes typing from the start, and the buttons-only ones grey less", () => {
+  // The demo keyboard is paired before the firmware asks, so the X4 Pro (which
+  // leaves Bluetooth off when nothing is paired) starts with a keyboard too.
+  const emu = fs.readFileSync(path.join(__dirname, "..", "emu", "EmuPlatform.cpp"), "utf8");
+  const begin = /bool begin\(\) \{\s*g_isPro = js_is_pro\(\) != 0;([\s\S]*?)ensureLoaded\(\);/.exec(emu);
+  assert.ok(begin, "hw::begin() not found in emu/EmuPlatform.cpp");
+  assert.match(begin[1], /initBleDefaults\(\);/, "the demo keyboard is not paired at boot");
+
+  // 40% of the old 0.14 brightness / 0.12 contrast; the X4 Pro is unchanged.
+  const js = fs.readFileSync(path.join(__dirname, "emulator.js"), "utf8");
+  assert.match(js, /other: \{ brightness: 0\.056, contrast: 0\.048 \}/);
+  assert.match(js, /pro: \{ brightness: 0\.28, contrast: 0\.24 \}/);
+});
