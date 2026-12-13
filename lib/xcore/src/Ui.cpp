@@ -1526,7 +1526,7 @@ TextEntryActionsLayout drawTextEntryActions(Canvas& c, int y, const char* okLabe
   return layout;
 }
 
-int TextEntryListLayout::hitTestRow(int x, int y) const {
+int TextEntryListLayout::hitTestRow(int /*x*/, int y) const {
   for (const MenuRowHit& r : rows) {
     if (y >= r.y && y < r.y + r.h) return r.index;
   }
@@ -1540,39 +1540,32 @@ TextEntryListLayout drawTextEntryList(Canvas& c, int y, int selected, const char
   const TextArea area = controlArea(c, reserveButtonBar);
   const Font& f = uiFont();
   constexpr int kMarkerW = 5;
-  constexpr int kBoxX = 14;
-  constexpr int kBoxPad = 10;
-  constexpr int kRowPad = 10;
-  const int rowH = f.lineHeight + 2 * kRowPad;
+  constexpr int kLabelX = 14;
+  constexpr int kPad = 10;
+  constexpr int kTriW = 8;
+  constexpr int kTriHalfH = 5;
+  const int rowH = f.lineHeight + 2 * kPad;
 
-  // Row 0: Create (boxed, like primary actions in other list menus).
+  // Row 0: Create (plain row with right-pointing triangle, matching submenu rows).
   {
-    const int boxH = rowH + 6;
-    if (selected == 0) c.fillRect(area.x, y + 3, kMarkerW, boxH - 6);
-    const int x0 = area.x + kBoxX;
-    const int x1 = area.x + area.width - 1;
-    const int y0 = y + 2;
-    const int y1 = y + boxH - 3;
-    c.hline(x0, y0, x1 - x0 + 1);
-    c.hline(x0, y1, x1 - x0 + 1);
-    c.vline(x0, y0, y1 - y0 + 1);
-    c.vline(x1, y0, y1 - y0 + 1);
-    const int baseline = y + 3 + kRowPad + f.ascent;
+    if (selected == 0) c.fillRect(area.x, y + 3, kMarkerW, rowH - 6);
+    const int baseline = y + kPad + f.ascent;
+    drawTriangleRight(c, area.x + area.width - kTriW, baseline - (f.ascent * 2) / 5, kTriHalfH);
     const char* lbl = (okLabel && *okLabel) ? okLabel : "Create";
-    c.drawTextEllipsis(f, x0 + kBoxPad, baseline, lbl, area.width - kBoxX - 2 * kBoxPad);
-    layout.rows.push_back({0, y, boxH});
-    y += boxH + 4;
+    c.drawTextEllipsis(f, area.x + kLabelX, baseline, lbl, area.width - kLabelX - kTriW - 12);
+    layout.rows.push_back({0, y, rowH});
+    y += rowH;
   }
 
   // Row 1: File format | Rich Text (.rtf) / Markdown (.md)
   {
     if (selected == 1) c.fillRect(area.x, y + 3, kMarkerW, rowH - 6);
-    const int baseline = y + kRowPad + f.ascent;
+    const int baseline = y + kPad + f.ascent;
     const char* val = formatValue ? formatValue : "";
     const int valW = f.textWidth(val);
     const int valX = area.x + area.width - valW;
     if (*val) c.drawText(f, valX, baseline, val);
-    const int labelX = area.x + kBoxX;
+    const int labelX = area.x + kLabelX;
     const int maxLabelW = (valW > 0 ? valX - 16 : area.x + area.width) - labelX;
     c.drawTextEllipsis(f, labelX, baseline, formatLabel ? formatLabel : "File format", maxLabelW);
     layout.rows.push_back({1, y, rowH});
