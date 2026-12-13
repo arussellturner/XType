@@ -11,6 +11,7 @@
 #include "Hw.h"
 #include "Storage.h"
 #include "xcore/Editor.h"
+#include "xcore/ViMode.h"
 #include "xcore/HidKeyboard.h"
 #include "xcore/TextBuffer.h"
 #include "xcore/TouchKeyboard.h"
@@ -115,6 +116,7 @@ class App : private drive::Ui {
   storage::Settings settings_;
   xcore::TextBuffer buf_;
   xcore::Editor editor_;
+  xcore::ViMode vi_;
   xcore::ui::TouchKeyboard osk_;
   bool oskVisible_ = false;
   bool selBarVisible_ = false;  // the selection bar is up: the text area ends above it

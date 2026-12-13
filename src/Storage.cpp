@@ -822,6 +822,7 @@ Settings loadSettings() {
   s.keyboardLayout = xcore::keyLayoutIndex(layout) >= 0 ? layout : "us";
   s.markdownFormat = doc["markdownFormat"] | false;
   s.markdownRaw = doc["markdownRaw"] | false;
+  s.viMode = doc["viMode"] | false;
   g_defaultMarkdown = s.markdownFormat;
   return s;
 }
@@ -843,6 +844,7 @@ bool saveSettings(const Settings& s) {
   if (s.keyboardLayout != "us") doc["keyboardLayout"] = s.keyboardLayout;
   if (s.markdownFormat) doc["markdownFormat"] = true;
   if (s.markdownRaw) doc["markdownRaw"] = true;
+  if (s.viMode) doc["viMode"] = true;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

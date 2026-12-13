@@ -148,6 +148,8 @@ struct Settings {
   // When editing a Markdown (.md) note: false = Rendered view, true = Plain text
   // view showing raw Markdown syntax.
   bool markdownRaw = false;
+  // Vi modal editing mode (Normal / Insert / Visual).
+  bool viMode = false;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

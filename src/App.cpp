@@ -1445,6 +1445,19 @@ void App::editNote() {
         edited = sel && done;
         full = sel && !done && buf_.size() + 8 > buf_.capacity();
       };
+      if (settings_.viMode) {
+        const auto vr = vi_.handleKey(ev, editor_, clipboard_);
+        if (vr.handled) {
+          caretPeek_ = false;
+          if (vr.edited) {
+            edited = true;
+            lastEditMs_ = millis();
+          }
+          if (vr.full) warnNoteFull();
+          dirty = true;
+          continue;
+        }
+      }
       switch (ev.key) {
         case Key::Char:
           if (ev.ctrl || ev.alt) {
@@ -1738,7 +1751,13 @@ void App::editNote() {
                                        styleMask, halfPage > 0);
         } else {
           noteBar = {};
-          drawStatus(noteName_.c_str(), page, false, false, false, styleMask);
+          if (settings_.viMode && vi_.mode() == xcore::ViMode::Mode::Insert) {
+            char left[96];
+            snprintf(left, sizeof(left), "%s  --INSERT--", noteName_.c_str());
+            drawStatus(left, page, false, false, false, styleMask);
+          } else {
+            drawStatus(noteName_.c_str(), page, false, false, false, styleMask);
+          }
         }
       }
       // Three kinds of update. Arriving in the note (it was just opened, or a
@@ -2177,7 +2196,7 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, TypingRefresh };
+  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, ViMode, TypingRefresh };
   int selected = 0;
   hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
@@ -2197,6 +2216,7 @@ void App::settingsMenuText() {
     if (settings_.markdownFormat) {
       row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
     }
+    row(ViMode, "Vi mode", settings_.viMode ? "On" : "Off");
     // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
     // one (a single, longer refresh). The last row, and only on the X4 Pro, so
     // the rows above keep their places.
@@ -2241,6 +2261,11 @@ void App::settingsMenuText() {
         } else {
           settings_.markdownRaw = !settings_.markdownRaw;
         }
+        nextMode = hw::Refresh::Fast;
+        break;
+      case ViMode:
+        settings_.viMode = !settings_.viMode;
+        vi_.reset();
         nextMode = hw::Refresh::Fast;
         break;
       case TypingRefresh:
