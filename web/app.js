@@ -32,7 +32,68 @@ const state = {
   otadataBytes: null,
   localXtype: null,
   localCrosspoint: null,
+  flashCount: null,
 };
+
+const STATS_DOC_PATH = "projects/russells-writing/databases/(default)/documents/xtypeStats/flasher";
+const STATS_DOC_URL = `https://firestore.googleapis.com/v1/${STATS_DOC_PATH}`;
+const STATS_COMMIT_URL = "https://firestore.googleapis.com/v1/projects/russells-writing/databases/(default)/documents:commit";
+
+function setFlashCount(count) {
+  const el = $("flash-count-badge");
+  if (!el || !Number.isFinite(count) || count < 0) return;
+  const n = Math.floor(count);
+  state.flashCount = n;
+  el.textContent = `${n.toLocaleString()} ${n === 1 ? "flash" : "flashes"}`;
+  el.classList.remove("hidden");
+}
+
+async function loadFlashStats() {
+  try {
+    const res = await fetch(STATS_DOC_URL, { cache: "no-store" });
+    if (res.status === 404) {
+      setFlashCount(0);
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json();
+    const raw = data?.fields?.count?.integerValue;
+    if (raw !== undefined) setFlashCount(Number(raw));
+  } catch (_) {
+    // Stats are best-effort; never surface errors or block flashing.
+  }
+}
+
+async function recordFlashStart() {
+  try {
+    const res = await fetch(STATS_COMMIT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        writes: [
+          {
+            transform: {
+              document: STATS_DOC_PATH,
+              fieldTransforms: [
+                {
+                  fieldPath: "count",
+                  increment: { integerValue: "1" },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const raw = data?.writeResults?.[0]?.transformResults?.[0]?.integerValue;
+    if (raw !== undefined) setFlashCount(Number(raw));
+    else if (typeof state.flashCount === "number") setFlashCount(state.flashCount + 1);
+  } catch (_) {
+    // Stats are best-effort; never block or fail a flash.
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -643,6 +704,7 @@ async function runFlashMode(mode) {
     updateUI();
     showLog();
     logLine(`[flash] ${DEVICES[state.device].label}: getting the files…`);
+    void recordFlashStart();
     const images = await loadImagesForMode(mode);
     const plan = buildFlashPlan(mode, state.parsedTable, images);
     const totalBytes = plan.reduce((sum, seg) => sum + seg.data.length, 0);
@@ -997,6 +1059,10 @@ window.__xtypeFlasher = {
   updateUI,
   runFlashMode,
   runFullBackup,
+  loadFlashStats,
+  recordFlashStart,
+  STATS_DOC_URL,
+  STATS_COMMIT_URL,
   DEVICES,
   get celebrations() {
     return celebrations;
@@ -1006,3 +1072,4 @@ window.__xtypeFlasher = {
 initEvents();
 updateUI();
 loadManifest();
+loadFlashStats();

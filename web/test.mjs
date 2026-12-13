@@ -821,8 +821,31 @@ test("the flasher page works once a device is connected, and shows the log while
   globalThis.requestAnimationFrame = (fn) => fn();
   Object.defineProperty(globalThis, "navigator", { value: { serial: {} }, configurable: true });
   const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    const file = path.join(__dirname, String(url).replace(/^\.\//, ""));
+  let remoteCount = 41;
+  let statCommits = 0;
+  let failStats = false;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://firestore.googleapis.com/")) {
+      if (failStats) throw new Error("offline");
+      if (init?.method === "POST") {
+        statCommits += 1;
+        remoteCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            writeResults: [{ transformResults: [{ integerValue: String(remoteCount) }] }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ fields: { count: { integerValue: String(remoteCount) } } }),
+      };
+    }
+    const file = path.join(__dirname, u.replace(/^\.\//, ""));
     if (!fs.existsSync(file)) return { ok: false, status: 404 };
     const bytes = fs.readFileSync(file);
     return {
@@ -903,10 +926,14 @@ test("the flasher page works once a device is connected, and shows the log while
     }
 
     // Flashing the X4 v1 (USB-C) as Dual Boot, start to finish.
+    assert.equal(page.el("flash-count-badge").textContent, "41 flashes");
+    assert.equal(page.el("flash-count-badge").classList.contains("hidden"), false);
     connect("x4");
     state.mode = "dual";
     updateUI();
     await runFlashMode("dual");
+    assert.equal(statCommits, 1, "starting a flash did not increment the stats counter");
+    assert.equal(page.el("flash-count-badge").textContent, "42 flashes");
     assert.ok(wrote.length >= 3, "nothing was written");
     const files = state.manifest.devices.x4.files;
     assert.ok(wrote.some((w) => w.address === 0x10000 && w.size === files.xtype.size), "XType was not written to its slot");
@@ -925,13 +952,24 @@ test("the flasher page works once a device is connected, and shows the log while
     assert.equal(page.el("btn-connect").disabled, false, "Connect is not offered again");
 
     // A write that fails says so, and the page can be used again.
+    // Every flash started still counts, even if it fails mid-write.
     connect("x4", makeLoader(true));
     await runFlashMode("standalone");
+    assert.equal(statCommits, 2, "a failed flash start was not counted");
+    assert.equal(page.el("flash-count-badge").textContent, "43 flashes");
     assert.equal(state.busy, false);
     assert.match(page.el("status-err").textContent, /^Flashing failed: the cable was pulled/);
     assert.equal(flasher.celebrations, 1, "confetti for a flash that failed");
     assert.match(page.el("log-output").textContent, /\[error\] the cable was pulled/);
     assert.equal(page.el("btn-flash").disabled, false, "Flash cannot be tried again");
+
+    // If the stats endpoint is blocked or offline, flashing still succeeds cleanly.
+    failStats = true;
+    connect("x4");
+    await runFlashMode("standalone");
+    assert.match(page.el("status-ok").textContent, /^Done! XType Only/);
+    assert.equal(page.el("status-err").textContent, "");
+    failStats = false;
 
     // A fault in the page's own code is reported too, and never leaves it busy.
     connect("x4");
@@ -999,4 +1037,11 @@ test("the flasher goes: connect, select the device, select the firmware, flash",
   assert.ok(connect.includes('"connect-err"') && !connect.includes('"status-err"'));
   assert.match(connect, /finally \{\s*progressAt = "";/);
   assert.ok(!/selected above|tab above/.test(js), "the device is no longer chosen above the Connect button");
+});
+
+test("privacy policy discloses the anonymous flash counter", () => {
+  const privacy = fs.readFileSync(path.join(__dirname, "privacy.html"), "utf8");
+  assert.match(privacy, /anonymous.*counter/i);
+  assert.match(privacy, /Firestore/i);
+  assert.ok(!privacy.includes("stores nothing remotely"), "stale 'stores nothing remotely' claim still present");
 });

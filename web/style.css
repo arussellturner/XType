@@ -123,6 +123,12 @@ a:hover {
   color: var(--muted);
 }
 
+.pill-stat {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
 .banner {
   margin-top: 18px;
   padding: 13px 16px;

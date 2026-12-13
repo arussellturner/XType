@@ -47,9 +47,9 @@
 
         <h2>3. How Data Is Transmitted and Stored</h2>
         <ul>
-          <li><strong>No developer servers or telemetry:</strong> XType communicates directly over HTTPS between your X3 / X4 v1 (USB-C) / X4 v2 ("Classic") / X4 Pro device and Google's APIs (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>). The developer never operates a backend server and never collects, views, logs, sells, or receives your notes, Google credentials, or analytics.</li>
+          <li><strong>No developer servers or telemetry on the device:</strong> The XType firmware communicates directly over HTTPS between your X3 / X4 v1 (USB-C) / X4 v2 ("Classic") / X4 Pro device and Google's APIs (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>). The firmware never sends your notes, Google credentials, or usage analytics to the developer.</li>
           <li><strong>On-device storage:</strong> Your Google OAuth refresh token and Wi-Fi credentials are stored locally in your device's internal flash NVS partition solely so you can upload subsequent note edits without signing in every time. Note contents reside on your microSD card.</li>
-          <li><strong>Web Flasher:</strong> The static Web Flasher runs entirely in your browser over Web Serial and stores nothing remotely.</li>
+          <li><strong>Web Flasher &amp; anonymous flash counter:</strong> The static Web Flasher runs in your browser over Web Serial and never uploads your device's serial number, MAC address, settings, or notes. To display how many times the flasher has been used, the page reads a single aggregate counter from a Firebase Cloud Firestore database operated by the developer and sends an anonymous <code>+1</code> increment when a flash is started. No cookies, user identifiers, or personal data are stored.</li>
         </ul>
 
         <h2>4. Google API Services User Data Policy</h2>
@@ -72,7 +72,7 @@
           Questions or privacy inquiries may be submitted via GitHub Issues at
           <a href="https://github.com/arussellturner/XType/issues" target="_blank" rel="noopener">github.com/arussellturner/XType/issues</a>.
         </p>
-        <p class="subtitle">Last updated: November 29, 2026</p>
+        <p class="subtitle">Last updated: December 12, 2026</p>
       </section>
 
       <footer class="footer">
