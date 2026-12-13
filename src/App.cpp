@@ -2765,23 +2765,27 @@ void App::bluetoothMenu() {
         const std::string name = p.name[0] ? p.name : p.addr;
         if (!isConn || curAddr != p.addr) {
           m.add("Switch to " + name);
+          m.items.back().icon = ui::RowIcon::Switch;
           actions.push_back({BtAction::Kind::Switch, p.addr, name});
         }
       }
 
+      // The two rows that open something, each in a rectangle of its own;
+      // the saved keyboards are listed above (to switch to) and below (to forget).
       m.add("Pair a new keyboard", {}, false, {}, true);
-      m.items.back().ruleAbove = true;
+      m.items.back().boxed = true;
       actions.push_back({BtAction::Kind::Pair, {}, {}});
 
       // Which country's arrangement of the keys it has (also in Settings).
       m.add("Keyboard layout", xcore::keyLayout(keyboard::layout()).name, false, {}, true);
+      m.items.back().boxed = true;
       actions.push_back({BtAction::Kind::Layout, {}, {}});
 
       for (uint8_t k = 0; k < paired; ++k) {
         const auto& p = BleHid.paired(k);
         const std::string name = p.name[0] ? p.name : p.addr;
         m.add("Forget " + name);
-        if (k == 0) m.items.back().ruleAbove = true;
+        m.items.back().icon = ui::RowIcon::Trash;
         actions.push_back({BtAction::Kind::Forget, p.addr, name});
       }
 
@@ -3049,15 +3053,18 @@ void App::wifiMenu() {
       menu.badgeCheck = true;
       for (size_t k = 1; k < saved.size(); ++k) {
         menu.add("Switch to " + saved[k].ssid);
+        menu.items.back().icon = ui::RowIcon::Switch;
         actions.push_back({WifiAction::Kind::Switch, saved[k]});
       }
     }
+    // As on the Keyboard page: the row that opens something in a rectangle,
+    // the saved networks above it (to switch to) and below it (to forget).
     menu.add("Find a network", {}, false, {}, true);
-    menu.items.back().ruleAbove = true;
+    menu.items.back().boxed = true;
     actions.push_back({WifiAction::Kind::Find, {}});
     for (size_t k = 0; k < saved.size(); ++k) {
       menu.add("Forget " + saved[k].ssid);
-      if (k == 0) menu.items.back().ruleAbove = true;
+      menu.items.back().icon = ui::RowIcon::Trash;
       actions.push_back({WifiAction::Kind::Forget, saved[k]});
     }
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;

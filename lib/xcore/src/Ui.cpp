@@ -857,6 +857,40 @@ void drawHomeIcon(Canvas& c, int x, int y) {
   c.hline(x + 6, y + 10, 4);
 }
 
+constexpr int kRowIconW = 18;
+constexpr int kRowIconH = 18;
+
+// Two arrows passing each other, the upper one to the right and the lower one
+// to the left: change over.
+void drawSwitchIcon(Canvas& c, int x, int y) {
+  c.fillRect(x, y + 4, 16, 2);
+  c.fillRect(x + 2, y + 12, 16, 2);
+  for (int i = 0; i <= 3; ++i) {
+    c.hline(x + 16 - i, y + 4 - i, 2);   // the head of the upper arrow
+    c.hline(x + 16 - i, y + 5 + i, 2);
+    c.hline(x + i, y + 12 - i, 2);       // the head of the lower arrow
+    c.hline(x + i, y + 13 + i, 2);
+  }
+}
+
+// A bin with its lid and handle: forget, remove.
+void drawTrashIcon(Canvas& c, int x, int y) {
+  c.hline(x + 6, y, 6);           // handle
+  c.vline(x + 6, y, 3);
+  c.vline(x + 11, y, 3);
+  c.fillRect(x + 1, y + 3, 16, 2);  // lid
+  c.vline(x + 3, y + 5, 13);      // sides
+  c.vline(x + 14, y + 5, 13);
+  c.hline(x + 3, y + 17, 12);     // bottom
+  c.vline(x + 7, y + 8, 7);       // ribs
+  c.vline(x + 10, y + 8, 7);
+}
+
+void drawRowIcon(Canvas& c, RowIcon icon, int x, int y) {
+  if (icon == RowIcon::Switch) drawSwitchIcon(c, x, y);
+  if (icon == RowIcon::Trash) drawTrashIcon(c, x, y);
+}
+
 std::vector<std::string> wrapDetailLines(const Font& font, const std::string& detail, int maxWidth) {
   static const char kSep[] = " \xC2\xB7 ";
   if (detail.find(kSep) != std::string::npos) return wrapDetail(font, detail, maxWidth);
@@ -1016,6 +1050,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     if (it.stippleSelect) return (bubble ? area.x : area.x + kSyncBoxX) + 16;
     if (it.note && bubble) return area.x + kCardPadX + kNoteIconW + 10;
     if (it.note) return area.x + kNoteBoxX + kNoteBoxPad + kNoteIconW + 8;
+    if (it.boxed && !bubble) {
+      return area.x + kNoteBoxX + kNoteBoxPad + (it.icon != RowIcon::None ? kRowIconW + 8 : 0);
+    }
+    if (it.icon != RowIcon::None) return area.x + labelIndent + kRowIconW + 8;
     if (it.plus && !bubble) return area.x + labelIndent + kPlusW + 8;
     if (it.check) return area.x + labelIndent + kCheckIconW + 8;
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
@@ -1061,7 +1099,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     const MenuItem& it = items[static_cast<size_t>(i)];
     if (it.syncCard) return kSyncTopGap + syncCardHeightOf(i) + kSyncBottomGap;
     if (bubble && it.note) return cardHeightOf(i) + kCardShadow + kCardGap;
-    return rowH + detailRows[static_cast<size_t>(i)] * detailH + (it.note ? 2 * kNoteBoxGap : 0) +
+    return rowH + detailRows[static_cast<size_t>(i)] * detailH + ((it.note || it.boxed) ? 2 * kNoteBoxGap : 0) +
            (it.stippleSelect && it.ruleAbove ? kStippleRuleGap : 0);
   };
 
@@ -1297,8 +1335,18 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
         fillRoundedStipple(c, area.x + kSyncBoxX, rowTop + 2, area.width - kSyncBoxX, rowBodyH - 4, kSyncCardR);
       }
     }
-    const int textTop = rowTop + (it.note ? kNoteBoxGap : 0);
+    const bool boxed = it.boxed && !bubble && !it.note;
+    const int textTop = rowTop + ((it.note || boxed) ? kNoteBoxGap : 0);
     const int baseline = textTop + rowPad + f.ascent;
+    if (boxed) {
+      // A full rectangle round the row, as wide as a note's outline.
+      const int x0 = area.x + kNoteBoxX, x1 = area.x + area.width - 1;
+      const int y0 = y + 2, y1 = y + h - 3;
+      c.hline(x0, y0, x1 - x0 + 1);
+      c.hline(x0, y1, x1 - x0 + 1);
+      c.vline(x0, y0, y1 - y0 + 1);
+      c.vline(x1, y0, y1 - y0 + 1);
+    }
     if (it.note) {
       const int x0 = area.x + kNoteBoxX, x1 = area.x + area.width - 1;
       const int y0 = y + 2, y1 = y + h - 3;
@@ -1312,10 +1360,11 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     }
     const bool showSubmenu = it.submenu || it.value == ">";
     const bool hasValue = !it.value.empty() && it.value != ">";
-    int rightUsed = 0;
+    // Inside a rectangle, what is on the right keeps clear of its line.
+    int rightUsed = boxed ? kNoteBoxPad : 0;
     if (showSubmenu) {
-      drawTriangleRight(c, area.x + area.width - kTriW, baseline - (f.ascent * 2) / 5, kTriHalfH);
-      rightUsed = kTriW + 12;
+      drawTriangleRight(c, area.x + area.width - rightUsed - kTriW, baseline - (f.ascent * 2) / 5, kTriHalfH);
+      rightUsed += kTriW + 12;
     }
     if (hasValue) {
       const int valueW = f.textWidth(it.value.c_str());
@@ -1333,6 +1382,10 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     if (it.check) {
       const int cy = baseline - (f.ascent * 2) / 5;
       drawCheckIcon(c, area.x + labelIndent, cy - kCheckIconH / 2);
+    }
+    if (it.icon != RowIcon::None && !it.note) {
+      const int cy = baseline - (f.ascent * 2) / 5;
+      drawRowIcon(c, it.icon, labelX - kRowIconW - 8, cy - kRowIconH / 2);
     }
     c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
                        area.x + area.width - labelX - rightUsed - (it.note ? kNoteFold + 2 : 0));

@@ -185,8 +185,8 @@ An earlier, rounded look for the X4 Pro (round buttons with drop shadows, note c
 | *(three notes, with a note icon)* | The most recently opened notes. Under each name: its word count, when it was last saved, and when it was last synced, as `11/28/26 9:02 PM` (or "not synced"). The text takes a further line when it does not fit on one |
 | All notes | Lists every note in `/XType/notes` |
 | Settings | Font (Serif or Sans), Font size (XS to XXL), Orientation (defaults to **Landscape**), **Time zone** (23 global zones saved to `/XType/config.json`), **Keyboard layout** (US English, or one of 28 others for keyboards of other countries; see [Keyboard layouts](#keyboard-layouts)) and, on the X4 Pro, **Typing refresh**: **Two-step** (what is typed shows sooner, lighter, then darkens) or **One-step** (a single, longer refresh, as before) |
-| Keyboard | Upper-right connection status badge, **Switch to** saved keyboards, **Pair a new keyboard**, **Keyboard layout** (the same list as in Settings), and **Forget** rows |
-| Wi-Fi | Upper-right active network badge, **Switch to** saved networks, **Find a network** (up to four remembered for syncing), and **Forget** rows |
+| Keyboard | Upper-right connection status badge, **Switch to** saved keyboards (each with a two-arrows mark), **Pair a new keyboard** and **Keyboard layout** (the same list as in Settings), each in a rectangle of its own, and **Forget** rows (each with a bin mark) |
+| Wi-Fi | Upper-right active network badge, **Switch to** saved networks (two-arrows mark), **Find a network** in a rectangle (up to four remembered for syncing), and **Forget** rows (bin mark) |
 | Sync / Save | Upper-right Google Drive status badge, rounded Google Drive **Sync now** card (showing `Last synced:` and a 3rd `Wi-Fi:` active network row, with 3× clock handshake retries), and **Disconnect Google Drive** (forgets the sign-in without removing existing Drive files). If no saved network is in range, offers **Wi-Fi settings**, **Try again** or **Cancel**. Two more cards of the same kind, without Google: **Share by hotspot** (the device's own Wi-Fi network) and **Share over Wi-Fi** (a network it joins), each putting the notes and the card's books in a computer's browser; see [Sharing files over Wi-Fi](#sharing-files-over-wi-fi) |
 | Backlight (X4 Pro) | On/off, brightness and warmth. By keyboard: Up/Down choose a row, Left/Right change it, and **Done** closes the panel |
 | Exit to Launcher | Only when installed through Launcher: saves and returns to it |
@@ -592,16 +592,18 @@ so a button press stops sharing once that file is through.
   WASM; physical button mapping/hint order, panel orientation on
   `SSD1677`/`UC8179`/`UC8279` production batches, charge status, and power/wake
   behavior await confirmation on a physical X4 v2 ("Classic") unit.
-- **Version v2026.12.12.3 on the devices themselves.** The images of this
-  version (keyboard layouts, and typefaces grown by the letters of Central and
-  Eastern European languages, which makes each image about 0.9 MB larger, to
-  4.3 MB of the 6.25 MB slot) were built for all four devices, pass the host
-  tests, and run in the browser emulator; none was started on a device before
-  it was published.
+- **Version v2026.12.12.3 on the X3, X4 v2 ("Classic") and X4 Pro.** The
+  images of this version (keyboard layouts, and typefaces grown by the letters
+  of Central and Eastern European languages, which makes each image about
+  0.9 MB larger, to 4.3 MB of the 6.25 MB slot) were built for all four
+  devices, pass the host tests, and run in the browser emulator. Only the
+  X4 v1 (USB-C) has been flashed with it (from the web flasher) and used.
 - **Keyboard layouts other than US English.** Each is checked against what
   its keys should type by the host tests (`testKeyLayouts`), and French,
-  German and Romanian were typed in the browser emulator, but no layout has been used with
-  a physical keyboard of its own.
+  German and Romanian were typed in the browser emulator. On an X4 v1 (USB-C),
+  German and French key reports sent over the console (`xt hid`) typed what
+  they should (Y and Z changed over, AltGr+Q for `@`, a dead `^`). No layout
+  has been used with a physical keyboard of its own.
 - Keyboards that ask for a passkey when pairing (one keyboard has been paired,
   used for typing, and reconnected by itself after restarts).
 - The guard on auto-repeat doing its job in a real stall. The test keyboard

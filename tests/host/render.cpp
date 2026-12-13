@@ -236,17 +236,40 @@ int main(int argc, char** argv) {
         kbMenu.badge = "Keychron K3";
         kbMenu.badgeCheck = true;
         kbMenu.add("Switch to Cardputer BLE");
+        kbMenu.items.back().icon = ui::RowIcon::Switch;
         kbMenu.add("Pair a new keyboard", {}, false, {}, true);
-        kbMenu.items.back().ruleAbove = true;
+        kbMenu.items.back().boxed = true;
+        kbMenu.add("Keyboard layout", "US English", false, {}, true);
+        kbMenu.items.back().boxed = true;
         kbMenu.add("Forget Keychron K3");
-        kbMenu.items.back().ruleAbove = true;
+        kbMenu.items.back().icon = ui::RowIcon::Trash;
         kbMenu.add("Forget Cardputer BLE");
+        kbMenu.items.back().icon = ui::RowIcon::Trash;
         kbMenu.selected = 1;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
         kbMenu.draw(c, true, true);
         ui::drawButtonBar(c, icons);
         save(c, out + "/keyboard" + famTag + "_" + oc.tag + ".pbm");
+
+        ui::Menu wifiMenu;
+        wifiMenu.title = "Wi-Fi";
+        wifiMenu.badge = "HomeNet";
+        wifiMenu.badgeCheck = true;
+        wifiMenu.add("Switch to Studio Wi-Fi");
+        wifiMenu.items.back().icon = ui::RowIcon::Switch;
+        wifiMenu.add("Find a network", {}, false, {}, true);
+        wifiMenu.items.back().boxed = true;
+        wifiMenu.add("Forget HomeNet");
+        wifiMenu.items.back().icon = ui::RowIcon::Trash;
+        wifiMenu.add("Forget Studio Wi-Fi");
+        wifiMenu.items.back().icon = ui::RowIcon::Trash;
+        wifiMenu.selected = 0;
+        c.clear();
+        ui::drawStatusBar(c, "XType", "87%");
+        wifiMenu.draw(c, true, true);
+        ui::drawButtonBar(c, icons);
+        save(c, out + "/wifi" + famTag + "_" + oc.tag + ".pbm");
         ui::setPlainUi(true);
       }
 

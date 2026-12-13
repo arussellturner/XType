@@ -103,6 +103,13 @@ enum class CardIcon : uint8_t {
   HomeWifi,  // a house with a Wi-Fi fan in it: the network already there
 };
 
+// A small mark before a row's label that says what the row does.
+enum class RowIcon : uint8_t {
+  None,
+  Switch,  // two arrows passing each other: change over to this one
+  Trash,   // a bin: forget or remove this one
+};
+
 struct MenuItem {
   std::string label;
   std::string value;  // optional, right-aligned
@@ -115,6 +122,11 @@ struct MenuItem {
   bool plus = false;     // draw a + before the label (plain menus)
   bool check = false;    // draw a checkmark before the label
   bool ruleAbove = false;  // a hairline between this row and the one above
+  // A full rectangle round the row (plain menus): sets apart the rows that
+  // open something (Pair a new keyboard, Find a network) from the lists
+  // of saved things around them.
+  bool boxed = false;
+  RowIcon icon = RowIcon::None;  // a mark before the label
   bool syncCard = false;       // a card: mark, bold label, lines of detail, glyph; stipple highlight
   CardIcon cardIcon = CardIcon::Drive;  // the card's mark
   bool stippleSelect = false;  // fill selected row with CrossPoint 25% LightGray stipple

@@ -2442,6 +2442,62 @@ static void testSettingsScreen() {
   }
 }
 
+// Rows in a rectangle, and rows with a mark before their label (the Keyboard
+// and Wi-Fi pages).
+static void testMenuBoxesAndIcons() {
+  const bool wasPlain = ui::plainUi();
+  ui::setPlainUi(true);  // the look every device has
+  auto build = [](bool boxes, bool icons) {
+    ui::Menu m;
+    m.title = "Keyboard";
+    m.add("Switch to Cardputer BLE");
+    if (icons) m.items.back().icon = ui::RowIcon::Switch;
+    m.add("Pair a new keyboard", {}, false, {}, true);
+    m.items.back().boxed = boxes;
+    m.add("Keyboard layout", "US English", false, {}, true);
+    m.items.back().boxed = boxes;
+    m.add("Forget Keychron K3");
+    if (icons) m.items.back().icon = ui::RowIcon::Trash;
+    m.selected = 3;
+    return m;
+  };
+  for (const Orientation o : {Orientation::Landscape, Orientation::Portrait}) {
+    std::vector<uint8_t> fbPlain(Canvas::kBufferBytes, 0xFF), fbBoxed(Canvas::kBufferBytes, 0xFF),
+        fbIcons(Canvas::kBufferBytes, 0xFF);
+    Canvas cPlain(fbPlain.data()), cBoxed(fbBoxed.data()), cIcons(fbIcons.data());
+    for (Canvas* c : {&cPlain, &cBoxed, &cIcons}) {
+      c->setOrientation(o);
+      c->clear();
+    }
+    const ui::MenuLayout plain = build(false, false).draw(cPlain, true, true);
+    const ui::MenuLayout boxed = build(true, false).draw(cBoxed, true, true);
+    const ui::MenuLayout icons = build(true, true).draw(cIcons, true, true);
+    CHECK(plain.rows.size() == 4 && boxed.rows.size() == 4 && icons.rows.size() == 4);
+
+    // A rectangle makes its row a little taller, and leaves the others as they were.
+    CHECK(boxed.rows[0].h == plain.rows[0].h && boxed.rows[3].h == plain.rows[3].h);
+    CHECK(boxed.rows[1].h == plain.rows[1].h + 8 && boxed.rows[2].h == plain.rows[2].h + 8);
+    CHECK(boxed.rows[2].y == boxed.rows[1].y + boxed.rows[1].h);
+    CHECK(boxed.rows[3].y == plain.rows[3].y + 16);
+    // Two rectangles, each nearly the width of the list: four long lines and four short ones.
+    const size_t lines = countBlack(fbBoxed) - countBlack(fbPlain);
+    const size_t around = 2 * (2 * static_cast<size_t>(boxed.area.width - 12) + 2 * static_cast<size_t>(plain.rows[1].h));
+    CHECK(countBlack(fbBoxed) > countBlack(fbPlain));
+    CHECK(lines > around - around / 5 && lines < around + around / 5);
+
+    // The marks are small, and take no room from the rows.
+    CHECK(icons.rows[0].h == boxed.rows[0].h && icons.rows[3].y == boxed.rows[3].y);
+    const size_t marks = countBlack(fbIcons) - countBlack(fbBoxed);
+    CHECK(countBlack(fbIcons) > countBlack(fbBoxed));
+    CHECK(marks > 80 && marks < 400);
+    // Every row can still be chosen by touch, where it is drawn.
+    for (int i = 0; i < 4; ++i) {
+      CHECK(icons.hitTestRow(icons.area.x + 40, icons.rows[static_cast<size_t>(i)].y + 10) == i);
+    }
+  }
+  ui::setPlainUi(wasPlain);
+}
+
 static void testSelectionMenu() {
   std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
   Canvas c(fb.data());
@@ -4747,6 +4803,7 @@ int main() {
   testHomeScreen();
   testNoteSettingsScreen();
   testSettingsScreen();
+  testMenuBoxesAndIcons();
   testSelectionMenu();
   testTextEntryActions();
   testNoteTopBarAndPageNav();
