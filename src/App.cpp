@@ -2735,12 +2735,12 @@ void App::openNoteMenu() {
 
 void App::bluetoothMenu() {
   struct BtAction {
-    enum class Kind { Switch, Pair, Layout, Forget };
+    enum class Kind { Connected, Switch, Pair, Layout, Forget };
     Kind kind;
     std::string addr;
     std::string name;
   };
-  int selected = 0;
+  int selected = -1;  // -1: the first row that does something
   for (;;) {
     ui::Menu menu;
     menu.title = "Keyboard";
@@ -2748,6 +2748,7 @@ void App::bluetoothMenu() {
     bool lastConn = false;
     std::string lastAddr;
     std::string lastBadge;
+    int firstAction = 0;
 
     auto populate = [&](ui::Menu& m) {
       m.items.clear();
@@ -2757,8 +2758,20 @@ void App::bluetoothMenu() {
       const char* rawAddr = isConn ? BleHid.connectedAddr() : nullptr;
       const std::string curAddr = rawAddr ? rawAddr : "";
       const std::string status = bluetoothStatus();
-      m.badge = status;
-      m.badgeCheck = isConn;
+      // The keyboard in use heads the list, with a checkmark. With none
+      // connected, a line above the list says how things stand.
+      firstAction = 0;
+      m.body.clear();
+      if (isConn) {
+        m.add(status, "Connected");
+        m.items.back().check = true;
+        actions.push_back({BtAction::Kind::Connected, curAddr, status});
+        firstAction = 1;
+      } else if (status == "Searching...") {
+        m.body = "Searching for a paired keyboard...";
+      } else {
+        m.body = paired > 0 ? "Bluetooth is off." : "No keyboard is paired.";
+      }
 
       for (uint8_t k = 0; k < paired; ++k) {
         const auto& p = BleHid.paired(k);
@@ -2796,20 +2809,17 @@ void App::bluetoothMenu() {
     };
 
     populate(menu);
-    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    menu.selected = (selected >= 0 && selected < static_cast<int>(menu.items.size())) ? selected : firstAction;
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
       const bool conn = BleHid.isConnected();
       const char* rawAddr = conn ? BleHid.connectedAddr() : nullptr;
       const std::string addr = rawAddr ? rawAddr : "";
       const std::string status = bluetoothStatus();
-      if (conn != lastConn || addr != lastAddr) {
+      if (conn != lastConn || addr != lastAddr || status != lastBadge) {
+        // A keyboard came or went: the rows change, so the selection goes to
+        // the first one that does something.
         populate(m);
-        return true;
-      }
-      if (status != lastBadge) {
-        m.badge = status;
-        m.badgeCheck = conn;
-        lastBadge = status;
+        m.selected = firstAction;
         return true;
       }
       return false;
@@ -2818,13 +2828,15 @@ void App::bluetoothMenu() {
     selected = i;
     const BtAction& act = actions[static_cast<size_t>(i)];
     switch (act.kind) {
+      case BtAction::Kind::Connected:
+        break;  // the keyboard in use: nothing to do
       case BtAction::Kind::Switch:
         bluetoothSwitch(act.addr, act.name);
-        selected = 0;
+        selected = -1;
         break;
       case BtAction::Kind::Pair:
         bluetoothPair();
-        selected = 0;
+        selected = -1;
         break;
       case BtAction::Kind::Layout:
         keyboardLayoutMenu();
@@ -2836,7 +2848,7 @@ void App::bluetoothMenu() {
           if (hw::hasTouch() && BleHid.pairedCount() == 0) {
             for (int tries = 0; tries < 20 && !keyboard::end(); ++tries) delay(50);
           }
-          selected = 0;
+          selected = -1;
         }
         break;
     }
@@ -3038,19 +3050,23 @@ void App::bluetoothPair() {
 // The Wi-Fi page: active network, switching saved networks, forgetting one, and finding a new one.
 void App::wifiMenu() {
   struct WifiAction {
-    enum class Kind { Switch, Find, Forget };
+    enum class Kind { Active, Switch, Find, Forget };
     Kind kind;
     storage::WifiCredential cred;
   };
-  int selected = 0;
+  int selected = -1;  // -1: the first row that does something
   for (;;) {
     const std::vector<storage::WifiCredential> saved = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Wi-Fi";
     std::vector<WifiAction> actions;
+    int firstAction = 0;
     if (!saved.empty()) {
-      menu.badge = saved[0].ssid;
-      menu.badgeCheck = true;
+      // The network in use heads the list, with a checkmark.
+      menu.add(saved[0].ssid, "Active");
+      menu.items.back().check = true;
+      actions.push_back({WifiAction::Kind::Active, saved[0]});
+      firstAction = 1;
       for (size_t k = 1; k < saved.size(); ++k) {
         menu.add("Switch to " + saved[k].ssid);
         menu.items.back().icon = ui::RowIcon::Switch;
@@ -3067,7 +3083,7 @@ void App::wifiMenu() {
       menu.items.back().icon = ui::RowIcon::Trash;
       actions.push_back({WifiAction::Kind::Forget, saved[k]});
     }
-    menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
+    menu.selected = (selected >= 0 && selected < static_cast<int>(menu.items.size())) ? selected : firstAction;
     char note[72];
     if (saved.empty()) {
       snprintf(note, sizeof(note), "No network saved yet.");
@@ -3080,19 +3096,21 @@ void App::wifiMenu() {
     selected = i;
     const WifiAction& act = actions[static_cast<size_t>(i)];
     switch (act.kind) {
+      case WifiAction::Kind::Active:
+        break;  // the network in use: nothing to do
       case WifiAction::Kind::Switch:
         wifiSwitch(act.cred);
-        selected = 0;
+        selected = -1;
         break;
       case WifiAction::Kind::Find:
         wifiSetup();
-        selected = 0;
+        selected = -1;
         break;
       case WifiAction::Kind::Forget:
         if (confirmAction("Forget \"" + act.cred.ssid + "\"?", "Forget",
                           "Are you sure? Its password will be removed.")) {
           storage::forgetWifi(act.cred.ssid);
-          selected = 0;
+          selected = -1;
         }
         break;
     }
@@ -3252,8 +3270,6 @@ void App::syncMenu() {
     const std::vector<storage::WifiCredential> savedWifi = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Sync / Save";
-    menu.badge = signedIn ? "Google Drive" : "Not connected";
-    menu.badgeCheck = signedIn;
     std::vector<SyncAction> actions;
     std::string syncDetail;
     if (signedIn) {

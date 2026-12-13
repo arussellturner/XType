@@ -233,8 +233,8 @@ int main(int argc, char** argv) {
 
         ui::Menu kbMenu;
         kbMenu.title = "Keyboard";
-        kbMenu.badge = "Keychron K3";
-        kbMenu.badgeCheck = true;
+        kbMenu.add("Keychron K3", "Connected");
+        kbMenu.items.back().check = true;
         kbMenu.add("Switch to Cardputer BLE");
         kbMenu.items.back().icon = ui::RowIcon::Switch;
         kbMenu.add("Pair a new keyboard", {}, false, {}, true);
@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
         kbMenu.items.back().icon = ui::RowIcon::Trash;
         kbMenu.add("Forget Cardputer BLE");
         kbMenu.items.back().icon = ui::RowIcon::Trash;
-        kbMenu.selected = 1;
+        kbMenu.selected = 2;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
         kbMenu.draw(c, true, true);
@@ -254,8 +254,8 @@ int main(int argc, char** argv) {
 
         ui::Menu wifiMenu;
         wifiMenu.title = "Wi-Fi";
-        wifiMenu.badge = "HomeNet";
-        wifiMenu.badgeCheck = true;
+        wifiMenu.add("HomeNet", "Active");
+        wifiMenu.items.back().check = true;
         wifiMenu.add("Switch to Studio Wi-Fi");
         wifiMenu.items.back().icon = ui::RowIcon::Switch;
         wifiMenu.add("Find a network", {}, false, {}, true);
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
         wifiMenu.items.back().icon = ui::RowIcon::Trash;
         wifiMenu.add("Forget Studio Wi-Fi");
         wifiMenu.items.back().icon = ui::RowIcon::Trash;
-        wifiMenu.selected = 0;
+        wifiMenu.selected = 1;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");
         wifiMenu.draw(c, true, true);
@@ -350,8 +350,6 @@ int main(int argc, char** argv) {
       for (const bool touch : {false, true}) {
         ui::Menu sync;
         sync.title = "Sync / Save";
-        sync.badge = "Google Drive";
-        sync.badgeCheck = true;
         sync.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
         sync.items.back().syncCard = true;
         sync.add("Disconnect Google Drive");
