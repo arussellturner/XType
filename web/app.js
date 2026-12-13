@@ -44,7 +44,7 @@ function setFlashCount(count) {
   if (!el || !Number.isFinite(count) || count < 0) return;
   const n = Math.floor(count);
   state.flashCount = n;
-  el.textContent = `${n.toLocaleString()} ${n === 1 ? "flash" : "flashes"}`;
+  el.textContent = `Installed ${n.toLocaleString()} ${n === 1 ? "time" : "times"}`;
   el.classList.remove("hidden");
 }
 
@@ -851,18 +851,8 @@ async function loadManifest() {
     const res = await fetch("./firmware/manifest.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.manifest = await res.json();
-    const verLabel = state.manifest.version || (state.manifest.commit ? `Build ${state.manifest.commit}` : "Ready");
-    const dateLabel = state.manifest.updatedDate ? ` · Updated ${formatDate(state.manifest.updatedDate)}` : "";
-    $("build-badge").textContent = `${verLabel}${dateLabel}`;
-    $("build-badge").title = [
-      state.manifest.commit ? `Commit ${state.manifest.commit}` : "",
-      state.manifest.builtAt ? `Built ${state.manifest.builtAt}` : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
     setBanner("manifest-error", "");
   } catch (err) {
-    $("build-badge").textContent = "Manifest unavailable";
     setBanner(
       "manifest-error",
       `Could not load firmware manifest (./firmware/manifest.json: ${err?.message || err}). Run scripts/build_web.sh before serving.`

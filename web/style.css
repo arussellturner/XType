@@ -108,6 +108,7 @@ a:hover {
 .topbar-meta {
   display: flex;
   flex-wrap: wrap;
+  flex-basis: 100%;
   align-items: center;
   gap: 12px;
   font-size: 13px;
@@ -124,6 +125,7 @@ a:hover {
 }
 
 .pill-stat {
+  flex-shrink: 0;
   border-color: var(--ok-border);
   background: var(--ok-bg);
   color: var(--ok-ink);

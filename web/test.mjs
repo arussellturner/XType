@@ -926,14 +926,14 @@ test("the flasher page works once a device is connected, and shows the log while
     }
 
     // Flashing the X4 v1 (USB-C) as Dual Boot, start to finish.
-    assert.equal(page.el("flash-count-badge").textContent, "41 flashes");
+    assert.equal(page.el("flash-count-badge").textContent, "Installed 41 times");
     assert.equal(page.el("flash-count-badge").classList.contains("hidden"), false);
     connect("x4");
     state.mode = "dual";
     updateUI();
     await runFlashMode("dual");
     assert.equal(statCommits, 1, "starting a flash did not increment the stats counter");
-    assert.equal(page.el("flash-count-badge").textContent, "42 flashes");
+    assert.equal(page.el("flash-count-badge").textContent, "Installed 42 times");
     assert.ok(wrote.length >= 3, "nothing was written");
     const files = state.manifest.devices.x4.files;
     assert.ok(wrote.some((w) => w.address === 0x10000 && w.size === files.xtype.size), "XType was not written to its slot");
@@ -956,7 +956,7 @@ test("the flasher page works once a device is connected, and shows the log while
     connect("x4", makeLoader(true));
     await runFlashMode("standalone");
     assert.equal(statCommits, 2, "a failed flash start was not counted");
-    assert.equal(page.el("flash-count-badge").textContent, "43 flashes");
+    assert.equal(page.el("flash-count-badge").textContent, "Installed 43 times");
     assert.equal(state.busy, false);
     assert.match(page.el("status-err").textContent, /^Flashing failed: the cable was pulled/);
     assert.equal(flasher.celebrations, 1, "confetti for a flash that failed");
