@@ -949,12 +949,9 @@ bool begin() {
 bool hasTouch() { return g_isPro; }
 bool hasFrontlight() { return g_isPro; }
 bool hasFrontlightWarmth() { return g_isPro; }
-#ifdef XTYPE_EMU_X3
 bool launcherPresent() { return false; }
-#else
-bool launcherPresent() { return !g_isPro; }
-#endif
 bool otherAppPresent() { return true; }
+bool otherAppIsLauncher() { return false; }
 
 void setFrontlight(bool on, int brightness, int warmth) {
   g_flOn = on && g_isPro;

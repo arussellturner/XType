@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
         menu.add("Keyboard", "Connected");
         menu.add("Wi-Fi", "Not set up");
         menu.add("Sync / Save", ">");
-        menu.add("Exit to Launcher");
+        menu.add("Switch to CrossPoint");
         menu.selected = 2;
         c.clear();
         ui::drawStatusBar(c, "XType", "87%");

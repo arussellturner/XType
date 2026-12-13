@@ -2743,13 +2743,7 @@ void restart() {
   }
 }
 
-bool launcherPresent() {
-  // Launcher-X4 lives in an app partition of subtype "test"; XType alone is
-  // flashed with a table that has no such partition.
-  static const bool present =
-      esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_TEST, nullptr) != nullptr;
-  return present;
-}
+bool launcherPresent() { return false; }
 
 void exitToLauncher() {
   setPowerSaving(false);
@@ -2829,6 +2823,8 @@ const esp_partition_t* otherApp() {
 
 bool otherAppPresent() { return otherApp() != nullptr; }
 
+bool otherAppIsLauncher() { return false; }
+
 bool switchToOtherApp() {
   const esp_partition_t* dest = otherApp();
   const esp_partition_t* records = bootRecords();
@@ -2850,9 +2846,11 @@ bool switchToOtherApp() {
     }
   }
 
-  const uint32_t destIndex = dest->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1 ? 1 : 0;
+  const uint32_t numOta = std::max<uint32_t>(2u, esp_ota_get_app_partition_count());
+  const uint32_t destIndex =
+      static_cast<uint32_t>(dest->subtype) - static_cast<uint32_t>(ESP_PARTITION_SUBTYPE_APP_OTA_0);
   uint32_t sequence = activeSequence + 1;
-  while ((sequence - 1u) % 2u != destIndex) ++sequence;
+  while ((sequence - 1u) % numOta != destIndex) ++sequence;
 
   BootRecord next = {};
   next.sequence = sequence;

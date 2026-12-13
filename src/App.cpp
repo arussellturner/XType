@@ -1837,7 +1837,6 @@ void App::mainMenuText() {
     if (hw::hasFrontlight()) {
       add(Backlight, "Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
     }
-    if (hw::launcherPresent()) add(Launcher, "Exit to Launcher");
     if (hw::otherAppPresent()) add(OtherApp, "Switch to CrossPoint");
 
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
@@ -1947,8 +1946,9 @@ void App::mainMenu() {
     state.wifi = storage::loadWifi().empty() ? ui::ConnState::Disconnected : ui::ConnState::Connected;
     state.hasBacklight = hw::hasFrontlight();
     state.backlightOn = settings_.backlightOn && settings_.backlightBrightness > 0;
-    state.showLauncher = hw::launcherPresent();
+    state.showLauncher = false;
     state.showOtherApp = hw::otherAppPresent();
+    state.otherAppLabel = "Switch to CrossPoint";
     state.showFocus = showFocus;
 
     // Match the button/note/link order of drawHomeScreen so selection persists across submenu returns.
