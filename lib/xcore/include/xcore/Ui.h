@@ -257,6 +257,16 @@ struct TextEntryActionsLayout {
 TextEntryActionsLayout drawTextEntryActions(Canvas& c, int y, const char* okLabel, bool kbActive,
                                             bool reserveButtonBar = true);
 
+// List-like option rows drawn directly beneath a text-entry box (used by New note:
+// row 0 = "Create", row 1 = "File format" with its current value).
+struct TextEntryListLayout {
+  std::vector<MenuRowHit> rows;
+  int hitTestRow(int x, int y) const;
+};
+TextEntryListLayout drawTextEntryList(Canvas& c, int y, int selected, const char* okLabel,
+                                      const char* formatLabel, const char* formatValue,
+                                      bool reserveButtonBar = true);
+
 // Centered title with a wrapped body below it.
 void drawMessage(Canvas& c, const char* title, const char* body);
 

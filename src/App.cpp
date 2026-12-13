@@ -2717,71 +2717,165 @@ void App::newNote() {
     fallback = "Untitled " + std::to_string(n);
     if (!storage::noteExists(fallback)) break;
   }
+  char prompt[160];
+  snprintf(prompt, sizeof(prompt), "Type a name and press Enter. Leave it empty to use \"%s\".", fallback.c_str());
 
-  std::string name = fallback;
+  ui::TextField field;
+  field.maxLen = xcore::kMaxNoteNameLen;
   bool asMarkdown = settings_.markdownFormat;
-  enum Item { EditName, ToggleFormat, Create };
-  int selected = EditName;
-  hw::Refresh nextMode = hw::Refresh::Clean;
+  int selected = 0;  // 0 = Create (default), 1 = File format
 
-  for (;;) {
-    ui::Menu menu;
-    menu.title = "New note";
-    menu.add("Name", name);
-    menu.add("File format", asMarkdown ? "Markdown (.md)" : "Rich Text (.rtf)");
-    menu.add("Create note");
-    menu.items.back().boxed = true;
-    menu.items.back().plus = true;
-    menu.selected = selected;
+  xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
+  bool oskOpen = touch && !keyboard::connected();
+  ui::TouchKeyboard osk;
+  bool dirty = true;
+  hw::Refresh mode = hw::Refresh::Clean;
+  bool wasConnected = keyboard::connected();
+  ui::TextEntryLayout layout;
+  ui::TextEntryListLayout listLayout;
 
-    const int i = runMenu(menu, "Select", nullptr, {}, nullptr, nextMode);
-    if (i < 0) return;
-    selected = i;
-    if (i == EditName) {
-      char prompt[160];
-      snprintf(prompt, sizeof(prompt), "Type a name and press Enter. Leave it empty to use \"%s\".", fallback.c_str());
-      ui::TextField field;
-      field.maxLen = xcore::kMaxNoteNameLen;
-      if (name != fallback) field.text = name;
-      if (textEntry("Note name", prompt, field, "OK")) {
-        std::string typed = xcore::sanitizeNoteName(field.text);
-        if (field.text.empty()) {
-          name = fallback;
-          selected = Create;
-        } else if (typed.empty()) {
-          message("Name not usable", "Use letters, digits, spaces or simple punctuation in the name.");
-        } else if (storage::noteExists(typed)) {
-          message("Name already used", "A note with that name already exists. Pick another name, or open the existing "
-                                       "note from \"All notes\".");
-        } else {
-          name = std::move(typed);
-          selected = Create;
-        }
-      }
-      nextMode = hw::Refresh::Clean;
-      continue;
+  auto tryCreate = [&]() -> bool {
+    std::string name = xcore::sanitizeNoteName(field.text);
+    if (field.text.empty()) name = fallback;
+    if (name.empty()) {
+      message("Name not usable", "Use letters, digits, spaces or simple punctuation in the name.");
+      mode = hw::Refresh::Clean;
+      dirty = true;
+      return false;
     }
-    if (i == ToggleFormat) {
-      asMarkdown = !asMarkdown;
-      nextMode = hw::Refresh::Fast;
-      continue;
-    }
-    // Create
     if (storage::noteExists(name)) {
       message("Name already used", "A note with that name already exists. Pick another name, or open the existing "
                                    "note from \"All notes\".");
-      selected = EditName;
-      nextMode = hw::Refresh::Clean;
-      continue;
+      mode = hw::Refresh::Clean;
+      dirty = true;
+      return false;
     }
-    if (!closeNoteSafely()) return;
+    if (!closeNoteSafely()) return true;  // exit New note if current note could not be saved
     if (!storage::createNote(name, asMarkdown)) {
       message("Could not create note", "Writing to the SD card failed. Check that the card is seated and not full.");
-      return;
+      return true;
     }
     storage::recordSaved(name, 0, storage::now());
     wantEditor_ = openNote(name, 0);
-    return;
+    return true;
+  };
+
+  for (;;) {
+    if (keyboard::connected() != wasConnected) {
+      wasConnected = keyboard::connected();
+      dirty = true;
+    }
+    if (dirty) {
+      c.clear();
+      drawStatus("New note", nullptr, touch, oskOpen, touch);
+      layout = ui::drawTextEntry(c, nullptr, prompt, field, nullptr, !touch);
+      const char* fmtVal = asMarkdown ? "Markdown (.md)" : "Rich Text (.rtf)";
+      listLayout = ui::drawTextEntryList(c, layout.actionsY, selected, "Create", "File format", fmtVal, !touch);
+      if (touch) {
+        if (oskOpen) osk.draw(c);
+      } else {
+        drawControls("Cancel", selected == 0 ? "Create" : "Change", true, nullptr);
+      }
+      hw::show(mode);
+      mode = hw::Refresh::Fast;
+      dirty = false;
+    }
+    KeyEvent ev;
+    hw::TouchEvent tev;
+    uint32_t wait = 100;
+    while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
+      wait = 0;
+      if (ev.key == Key::None && touch) {
+        if (tev.holdMove || tev.holdEnd || tev.swipe) continue;
+        int tx = 0, ty = 0;
+        c.mapTouch(tev.nx, tev.ny, tx, ty);
+        if (ty < ui::statusBarHeight()) {
+          if (ui::hitTestKeyboardToggle(c, tx, ty)) {
+            oskOpen = !oskOpen;
+            mode = hw::Refresh::Page;
+            dirty = true;
+          } else if (tx < 80) {
+            return;
+          }
+          continue;
+        }
+        if (oskOpen && ty >= osk.top(c)) {
+          const ui::OskResult res = osk.hitTest(c, tx, ty);
+          if (res.action == ui::OskAction::Char) {
+            dirty = field.insert(res.ch) || dirty;
+          } else if (res.action == ui::OskAction::Backspace) {
+            dirty = field.backspace() || dirty;
+          } else if (res.action == ui::OskAction::Enter) {
+            if (selected == 1) {
+              asMarkdown = !asMarkdown;
+              dirty = true;
+            } else if (tryCreate()) {
+              return;
+            }
+          } else if (res.action == ui::OskAction::Tab) {
+            dirty = field.insert(' ') || dirty;
+          } else if (res.action == ui::OskAction::StateChanged) {
+            mode = hw::Refresh::Page;
+            dirty = true;
+          }
+          continue;
+        }
+        const int hitRow = listLayout.hitTestRow(tx, ty);
+        if (hitRow == 0) {
+          selected = 0;
+          if (tryCreate()) return;
+          continue;
+        }
+        if (hitRow == 1) {
+          selected = 1;
+          asMarkdown = !asMarkdown;
+          dirty = true;
+          continue;
+        }
+        if (!oskOpen && tx >= layout.boxX && tx < layout.boxX + layout.boxW && ty >= layout.boxY &&
+            ty < layout.boxY + layout.boxH) {
+          oskOpen = true;
+          mode = hw::Refresh::Page;
+          dirty = true;
+        }
+        continue;
+      }
+      if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
+        if (ev.ch) {
+          dirty = field.insert(ev.ch) || dirty;
+        } else {
+          char plain[2];
+          const size_t n = xcore::asciiFold(ev.cp, plain);
+          for (size_t k = 0; k < n; ++k) dirty = field.insert(plain[k]) || dirty;
+        }
+      } else if (ev.key == Key::Backspace) {
+        dirty = field.backspace() || dirty;
+      } else if (isDown(ev)) {
+        if (selected != 1) {
+          selected = 1;
+          dirty = true;
+        }
+      } else if (isUp(ev)) {
+        if (selected != 0) {
+          selected = 0;
+          dirty = true;
+        }
+      } else if (isSelect(ev) && !ev.repeat) {
+        if (selected == 1) {
+          asMarkdown = !asMarkdown;
+          dirty = true;
+        } else if (tryCreate()) {
+          return;
+        }
+      } else if (isBack(ev) && !ev.repeat) {
+        return;
+      } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+        rotateOrientation();
+        mode = hw::Refresh::Clean;
+        dirty = true;
+      }
+    }
   }
 }
 
