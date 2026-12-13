@@ -3289,7 +3289,6 @@ void App::syncMenu() {
     actions.push_back(SyncAction::SyncNow);
     if (signedIn) {
       menu.add("Disconnect Google Drive");
-      menu.items.back().ruleAbove = true;
       menu.items.back().stippleSelect = true;
       actions.push_back(SyncAction::Disconnect);
     }

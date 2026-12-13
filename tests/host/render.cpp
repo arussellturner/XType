@@ -353,7 +353,6 @@ int main(int argc, char** argv) {
         sync.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
         sync.items.back().syncCard = true;
         sync.add("Disconnect Google Drive");
-        sync.items.back().ruleAbove = true;
         sync.items.back().stippleSelect = true;
         sync.add("Share by hotspot", {}, false, "Wi-Fi: XType-2D90\nYour computer joins it");
         sync.items.back().syncCard = true;

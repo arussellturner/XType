@@ -1038,9 +1038,14 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kSyncLogoGap = 16;
   constexpr int kSyncGlyphR = 11;
   constexpr int kSyncGlyphRight = 34;   // glyph center distance from card right edge
-  constexpr int kSyncPadY = 16;
-  constexpr int kSyncTopGap = 4;
-  constexpr int kSyncBottomGap = 12;
+  // The cards of Sync / Save are set close: three of them, and a row between,
+  // fit on one page of the smallest screen held sideways (480 pixels high).
+  constexpr int kSyncPadY = 5;
+  constexpr int kSyncTopGap = 1;
+  constexpr int kSyncBottomGap = 2;
+  const int syncTitleAsc = (tf.px * 4) / 5;  // a card's padding to the baseline of its title
+  const int syncLineStep = df.px + 5;        // one line of a card to the next
+  const int syncDescent = (df.px * 3) / 10;  // room under the last line
   constexpr int kStippleRuleGap = 10;   // vertical gap below ruleAbove before stipple row
   constexpr int kBodyGap = 14;          // vertical gap below Menu::body before items
   const int cardW = area.width - kCardShadow;
@@ -1091,8 +1096,8 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   };
   auto syncCardHeightOf = [&](int i) {
     const int lines = detailRows[static_cast<size_t>(i)];
-    int ch = kSyncPadY + tf.lineHeight + (lines > 0 ? (6 + lines * detailH) : 0) + kSyncPadY;
-    if (ch < 96) ch = 96;
+    int ch = 2 * kSyncPadY + syncTitleAsc + lines * syncLineStep + syncDescent;
+    if (ch < kSyncLogoSize + 8) ch = kSyncLogoSize + 8;  // never less than its mark
     return ch;
   };
   auto heightOf = [&](int i) {
@@ -1301,16 +1306,13 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const int labelX = labelXOf(it);
       const int maxTextW = (boxX + boxW - (kSyncGlyphRight + kSyncGlyphR + 14)) - labelX;
       const std::vector<std::string> detailLines = it.detail.empty() ? std::vector<std::string>{} : detailOf(it);
-      const int textBlockH = tf.lineHeight +
-                             (detailLines.empty() ? 0 : (6 + static_cast<int>(detailLines.size()) * detailH));
-      const int textStartY = boxY + (ch - textBlockH) / 2;
-      c.drawTextEllipsis(tf, labelX, textStartY + tf.ascent, it.label.c_str(), maxTextW);
-      if (!detailLines.empty()) {
-        int detailBase = textStartY + tf.lineHeight + 6 + df.ascent;
-        for (const std::string& line : detailLines) {
-          c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), maxTextW);
-          detailBase += detailH;
-        }
+      const int textBlockH = syncTitleAsc + static_cast<int>(detailLines.size()) * syncLineStep + syncDescent;
+      const int titleBase = boxY + (ch - textBlockH) / 2 + syncTitleAsc;
+      c.drawTextEllipsis(tf, labelX, titleBase, it.label.c_str(), maxTextW);
+      int detailBase = titleBase;
+      for (const std::string& line : detailLines) {
+        detailBase += syncLineStep;
+        c.drawTextEllipsis(df, labelX, detailBase, line.c_str(), maxTextW);
       }
       if (it.cardIcon == CardIcon::Drive) {
         drawSyncGlyph(c, boxX + boxW - kSyncGlyphRight, boxY + ch / 2, kSyncGlyphR);

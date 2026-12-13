@@ -2498,6 +2498,61 @@ static void testMenuBoxesAndIcons() {
   ui::setPlainUi(wasPlain);
 }
 
+// Sync / Save: its three cards, and the row to disconnect Google Drive, are all
+// on one page on the smallest screen held sideways, in either typeface, with
+// the button boxes or (by touch) without.
+static void testSyncPageFitsOnePage() {
+  const bool wasPlain = ui::plainUi();
+  const int wasFamily = fontFamily();
+  ui::setPlainUi(true);
+  for (int family = 0; family < fontFamilyCount(); ++family) {
+    setFontFamily(family);
+    for (const Orientation o : {Orientation::Landscape, Orientation::LandscapeFlipped, Orientation::Portrait}) {
+      for (const bool touch : {false, true}) {
+        for (const bool signedIn : {true, false}) {
+          std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
+          Canvas c(fb.data());
+          c.setOrientation(o);
+          c.clear();
+          ui::Menu sync;
+          sync.title = "Sync / Save";
+          sync.add("Sync now", {}, false, "Last synced: 12/03/26 10:02 PM\nWi-Fi: HomeNet");
+          sync.items.back().syncCard = true;
+          if (signedIn) {
+            sync.add("Disconnect Google Drive");
+            sync.items.back().stippleSelect = true;
+          }
+          sync.add("Share by hotspot", {}, false, "Wi-Fi: XType-2D90\nYour computer joins it");
+          sync.items.back().syncCard = true;
+          sync.items.back().cardIcon = ui::CardIcon::Hotspot;
+          sync.add("Share over Wi-Fi", {}, false, "Wi-Fi: Google-Guest-Legacy\nThe device joins it");
+          sync.items.back().syncCard = true;
+          sync.items.back().cardIcon = ui::CardIcon::HomeWifi;
+          const size_t count = sync.items.size();
+          for (int selected = 0; selected < static_cast<int>(count); ++selected) {
+            sync.selected = selected;
+            c.clear();
+            const ui::MenuLayout l = sync.draw(c, !touch, true);
+            CHECK(l.pages == 1);
+            CHECK(l.rows.size() == count);
+            if (l.rows.size() != count) continue;
+            // Every row is inside the list's space, one under the other.
+            for (size_t k = 0; k < count; ++k) {
+              CHECK(l.rows[k].y >= l.area.y && l.rows[k].y + l.rows[k].h <= l.area.y + l.area.height);
+              if (k > 0) CHECK(l.rows[k].y >= l.rows[k - 1].y + l.rows[k - 1].h);
+            }
+            // A card is tall enough for its mark and its three lines of text.
+            CHECK(l.rows[0].h >= 56 && l.rows[0].h <= 96);
+            CHECK(l.rows[count - 1].h == l.rows[0].h);
+          }
+        }
+      }
+    }
+  }
+  setFontFamily(wasFamily);
+  ui::setPlainUi(wasPlain);
+}
+
 static void testSelectionMenu() {
   std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xFF);
   Canvas c(fb.data());
@@ -3975,7 +4030,7 @@ static void testSyncCardMenu() {
     c.clear();
     const ui::MenuLayout ml0 = menu.draw(c, /*reserveButtonBar=*/true, /*showBackChevron=*/true);
     CHECK(ml0.rows.size() == 2u);
-    CHECK(ml0.rows[0].h >= 96);
+    CHECK(ml0.rows[0].h >= 56);  // taller than its 48-pixel mark
     CHECK(ml0.rows[0].h > twoRowH);
     CHECK(ml0.hitTestRow(ml0.area.x + 60, ml0.rows[0].y + ml0.rows[0].h / 2) == 0);
     CHECK(ml0.hitTestRow(ml0.area.x + 60, ml0.rows[1].y + ml0.rows[1].h / 2) == 1);
@@ -4704,7 +4759,7 @@ static void testShareCards() {
   const ui::MenuLayout lay = menu.draw(c, /*reserveButtonBar=*/false, /*showBackChevron=*/true);
   CHECK(lay.rows.size() == 3u);
   if (lay.rows.size() == 3u) {
-    CHECK(lay.rows[0].h == lay.rows[1].h && lay.rows[1].h == lay.rows[2].h && lay.rows[0].h >= 96);
+    CHECK(lay.rows[0].h == lay.rows[1].h && lay.rows[1].h == lay.rows[2].h && lay.rows[0].h >= 56);
     CHECK(lay.rows[0].y < lay.rows[1].y && lay.rows[1].y + lay.rows[1].h <= lay.rows[2].y);
     // Each card's mark sits in the same place and is a different drawing; the
     // two sharing cards carry the same glyph at the right, the sync card its own.
@@ -4804,6 +4859,7 @@ int main() {
   testNoteSettingsScreen();
   testSettingsScreen();
   testMenuBoxesAndIcons();
+  testSyncPageFitsOnePage();
   testSelectionMenu();
   testTextEntryActions();
   testNoteTopBarAndPageNav();
