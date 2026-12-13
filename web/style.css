@@ -642,6 +642,11 @@ a:hover {
   margin-bottom: 10px;
 }
 
+/* The log inside the Connect & Flash box, under the button and the progress bar. */
+.log-inline {
+  margin-top: 16px;
+}
+
 .log-output {
   margin: 0;
   padding: 12px;

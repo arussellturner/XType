@@ -232,6 +232,17 @@
 
           <div class="banner banner-ok hidden" id="status-ok" role="status"></div>
           <div class="banner banner-err hidden" id="status-err" role="alert"></div>
+
+          <details class="accordion log-inline" id="log-accordion">
+            <summary>Flasher log</summary>
+            <div class="accordion-body">
+              <div class="log-header">
+                <span class="subtitle">Everything happens locally in your browser via Web Serial + esptool-js.</span>
+                <button type="button" class="btn-link" id="btn-copy-log">Copy log</button>
+              </div>
+              <pre class="log-output" id="log-output"></pre>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -281,17 +292,6 @@
               </div>
             </div>
           </div>
-        </div>
-      </details>
-
-      <details class="accordion" id="log-accordion">
-        <summary>Flasher log</summary>
-        <div class="accordion-body">
-          <div class="log-header">
-            <span class="subtitle">Everything happens locally in your browser via Web Serial + esptool-js.</span>
-            <button type="button" class="btn-link" id="btn-copy-log">Copy log</button>
-          </div>
-          <pre class="log-output" id="log-output"></pre>
         </div>
       </details>
 

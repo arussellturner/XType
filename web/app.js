@@ -49,6 +49,13 @@ function logLine(line) {
   appendLog(`${line}\n`);
 }
 
+// The log sits right under the Flash button. It opens by itself when work on
+// the device starts, so that what is happening can be read as it happens.
+function showLog() {
+  const log = $("log-accordion");
+  if (log) log.open = true;
+}
+
 function formatMB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
@@ -328,7 +335,7 @@ function updateUI() {
     badge.className = "badge";
     info.classList.add("hidden");
   } else {
-    badge.textContent = safety.ok ? `${devLabel} connected` : "Check device warning";
+    badge.textContent = safety.ok ? `${DEVICES[state.device].label} connected` : "Check device warning";
     badge.className = safety.ok ? "badge badge-ok" : "badge badge-err";
     info.classList.remove("hidden");
     $("info-chip").textContent = state.connectedDesc || state.connectedChip || "Unknown";
@@ -444,8 +451,6 @@ async function connectDevice(useFilters) {
   }
 
   state.busy = true;
-  updateUI();
-  await disconnectDevice();
 
   let capturedMac = "";
   const terminal = {
@@ -463,6 +468,8 @@ async function connectDevice(useFilters) {
   };
 
   try {
+    updateUI();
+    await disconnectDevice();
     setProgress(true, "Connecting to bootloader…", 5, "Holding reset lines stable at 115200 baud…");
     const transport = new Transport(port, false);
     const loader = new ESPLoader({
@@ -522,7 +529,7 @@ async function connectDevice(useFilters) {
   } catch (err) {
     const errText = String(err?.message || err).replace(/\.+$/, "");
     logLine(`[error] ${errText}`);
-    $("log-accordion").open = true;
+    showLog();
     await disconnectDevice();
     setProgress(false);
     setBanner(
@@ -539,9 +546,11 @@ async function runFlashMode(mode) {
   if (!state.esploader) return;
   clearFeedback();
   state.busy = true;
-  updateUI();
 
   try {
+    updateUI();
+    showLog();
+    logLine(`[flash] ${DEVICES[state.device].label}: getting the files…`);
     const images = await loadImagesForMode(mode);
     const plan = buildFlashPlan(mode, state.parsedTable, images);
     const totalBytes = plan.reduce((sum, seg) => sum + seg.data.length, 0);
@@ -595,6 +604,7 @@ async function runFlashMode(mode) {
     }
     await disconnectDevice();
     setProgress(false);
+    logLine("[flash] Done. The device is restarting.");
 
     if (mode === "dual") {
       setBanner(
@@ -613,7 +623,7 @@ async function runFlashMode(mode) {
     }
   } catch (err) {
     logLine(`[error] ${err?.message || err}`);
-    $("log-accordion").open = true;
+    showLog();
     setProgress(false);
     setBanner("status-err", `Flashing failed: ${err?.message || err}`);
   } finally {
@@ -626,10 +636,12 @@ async function runFullBackup() {
   if (!state.esploader) return;
   clearFeedback();
   state.busy = true;
-  updateUI();
 
   const totalSize = 16 * 1024 * 1024;
   try {
+    updateUI();
+    showLog();
+    logLine("[backup] Reading all 16 MB of flash…");
     const chunkSize = 64 * 1024;
     const data = new Uint8Array(totalSize);
     setProgress(true, "Reading 16 MB flash backup…", 0, "Do not unplug USB while reading.");
@@ -658,7 +670,7 @@ async function runFullBackup() {
     logLine(`[backup] Downloaded ${filename} (${data.length} bytes)`);
   } catch (err) {
     logLine(`[error] Backup failed: ${err?.message || err}`);
-    $("log-accordion").open = true;
+    showLog();
     setProgress(false);
     setBanner("status-err", `Backup failed: ${err?.message || err}`);
   } finally {
@@ -859,6 +871,35 @@ function initEvents() {
     openPageAccordion(location.hash.slice(1));
   }
 }
+
+// A fault in this page's own code must never pass in silence (it once left the
+// page looking busy for good, with nothing said): it is shown, and logged.
+function reportPageFault(what) {
+  try {
+    state.busy = false;
+    logLine(`[error] This page ran into a fault: ${what}`);
+    showLog();
+    setProgress(false);
+    setBanner("status-err", `This page ran into a fault (${what}). Reload it and try again; if it happens again, please report it on GitHub.`);
+    updateUI();
+  } catch (_) {
+    // nothing more can be done here
+  }
+}
+window.addEventListener("error", (e) => {
+  // Faults of this script only: not of the emulator, or of a browser extension.
+  if (e.filename && !/\/app\.js(\?|$)/.test(e.filename)) return;
+  reportPageFault(e.message || "unknown error");
+});
+window.addEventListener("unhandledrejection", (e) => {
+  const stack = String(e.reason?.stack || "");
+  if (stack && !stack.includes("/app.js")) return;
+  reportPageFault(e.reason?.message || String(e.reason));
+});
+
+// For the tests (web/test.mjs): the state and the steps, so that connecting
+// and flashing can be gone through with a stand-in for the device.
+window.__xtypeFlasher = { state, updateUI, runFlashMode, runFullBackup, DEVICES };
 
 initEvents();
 updateUI();

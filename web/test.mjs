@@ -734,3 +734,225 @@ test("keyboard layouts: the list is what the site says, and the emulator reads k
   const emu = fs.readFileSync(path.join(__dirname, "..", "emu", "EmuPlatform.cpp"), "utf8");
   assert.match(emu, /g_hid\.feed\(down, sizeof\(down\), now\);\s*g_hid\.feed\(up, sizeof\(up\), now\);/);
 });
+
+// --- The flasher page itself, gone through with a stand-in for the device ---------
+//
+// app.js is loaded here with a stand-in for the page (every element it asks
+// for, by id) and for the device (an ESPLoader that takes the writes and says
+// they went well). What is checked is what no check of the files alone can
+// see: that the page still works once a device is connected. A slip there
+// (a name used that no longer existed) once left the published page stuck,
+// looking busy, the moment a device was connected and Flash was pressed.
+
+function makeStandInPage() {
+  const asked = new Set();
+  const elements = new Map();
+  const makeEl = (id = "") => {
+    const classes = new Set();
+    const el = {
+      id,
+      textContent: "",
+      className: "",
+      disabled: false,
+      open: false,
+      title: "",
+      href: "",
+      download: "",
+      dataset: {},
+      style: {},
+      listeners: {},
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+        toggle: (c, on) => {
+          const want = on === undefined ? !classes.has(c) : Boolean(on);
+          if (want) classes.add(c);
+          else classes.delete(c);
+          return want;
+        },
+      },
+      addEventListener(type, fn) {
+        (el.listeners[type] ||= []).push(fn);
+      },
+      setAttribute() {},
+      getAttribute: () => null,
+      replaceChildren(...nodes) {
+        el.textContent = nodes.map((n) => (typeof n === "string" ? n : n.textContent)).join("");
+      },
+      appendChild() {},
+      remove() {},
+      click() {},
+      focus() {},
+      scrollIntoView() {},
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return el;
+  };
+  const document = {
+    getElementById(id) {
+      if (!id) return null;
+      asked.add(id);
+      if (!elements.has(id)) elements.set(id, makeEl(id));
+      return elements.get(id);
+    },
+    createElement: () => makeEl(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    body: makeEl("body"),
+  };
+  return { document, asked, el: (id) => document.getElementById(id) };
+}
+
+test("the flasher page works once a device is connected, and shows the log while it flashes", async () => {
+  const page = makeStandInPage();
+  const faults = [];
+  globalThis.document = page.document;
+  globalThis.window = { addEventListener() {}, dispatchEvent() {} };
+  globalThis.location = { hash: "" };
+  globalThis.history = { replaceState() {} };
+  globalThis.requestAnimationFrame = (fn) => fn();
+  Object.defineProperty(globalThis, "navigator", { value: { serial: {} }, configurable: true });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const file = path.join(__dirname, String(url).replace(/^\.\//, ""));
+    if (!fs.existsSync(file)) return { ok: false, status: 404 };
+    const bytes = fs.readFileSync(file);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(bytes.toString("utf8")),
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    };
+  };
+
+  try {
+    await import("./app.js");
+    const flasher = globalThis.window.__xtypeFlasher;
+    assert.ok(flasher, "app.js does not hand its state and steps to the tests");
+    const { state, updateUI, runFlashMode, DEVICES } = flasher;
+    for (let i = 0; i < 200 && !state.manifest; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(state.manifest, "the manifest was not loaded");
+
+    // Every element the script asks for by id is on the page.
+    const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    for (const id of page.asked) assert.ok(html.includes(`id="${id}"`), `app.js asks for #${id}, which index.html does not have`);
+
+    // Not connected: nothing to flash yet.
+    updateUI();
+    assert.equal(page.el("btn-flash").disabled, true);
+    assert.equal(page.el("connection-badge").textContent, "Not connected");
+    assert.equal(page.el("log-accordion").open, false, "the log starts closed");
+
+    // A device, as connecting leaves it: every device and both setups.
+    const dualTable = parsePartitionTable(new Uint8Array(fs.readFileSync(path.join(FIRMWARE_DIR, "partitions_dual.bin"))));
+    const wrote = [];
+    const makeLoader = (fail) => ({
+      async writeFlash({ fileArray, reportProgress }) {
+        // While the device is written to: busy, the log open, the progress bar shown.
+        assert.equal(state.busy, true);
+        assert.equal(page.el("log-accordion").open, true, "the log is not opened when flashing starts");
+        assert.equal(page.el("progress-wrap").classList.contains("hidden"), false, "the progress bar is not shown");
+        assert.equal(page.el("btn-flash").disabled, true);
+        fileArray.forEach((f, i) => {
+          reportProgress(i, f.data.length / 2, f.data.length);
+          wrote.push({ address: f.address, size: f.data.length });
+          reportProgress(i, f.data.length, f.data.length);
+        });
+        if (fail) throw new Error("the cable was pulled");
+      },
+      usesUsbOtg: async () => false,
+      after: async () => {},
+    });
+    const connect = (device, loader = makeLoader(false)) => {
+      Object.assign(state, {
+        device,
+        esploader: loader,
+        transport: { disconnect: async () => {} },
+        port: { close: async () => {} },
+        connectedChip: DEVICES[device].chip,
+        connectedDeviceId: device,
+        connectedDesc: `${DEVICES[device].chip} (stand-in)`,
+        flashSize: "16MB",
+        mac: "00:11:22:33:44:55",
+        parsedTable: dualTable,
+        layout: classifyLayout(dualTable),
+        otadataBytes: null,
+      });
+    };
+    for (const device of Object.keys(DEVICES)) {
+      for (const mode of ["dual", "standalone"]) {
+        connect(device);
+        state.mode = mode;
+        updateUI(); // the published page threw here, and stayed busy for good
+        assert.equal(page.el("connection-badge").textContent, `${DEVICES[device].label} connected`);
+        assert.equal(page.el("btn-flash").disabled, false, `${device}/${mode}: Flash is not offered`);
+        assert.equal(
+          page.el("btn-flash").textContent,
+          `Flash my ${DEVICES[device].short} with ${mode === "dual" ? "Dual Boot: XType + CrossPoint" : "XType Only"}`
+        );
+        assert.equal(page.el("btn-disconnect").classList.contains("hidden"), false);
+      }
+    }
+
+    // Flashing the X4 v1 (USB-C) as Dual Boot, start to finish.
+    connect("x4");
+    state.mode = "dual";
+    updateUI();
+    await runFlashMode("dual");
+    assert.ok(wrote.length >= 3, "nothing was written");
+    const files = state.manifest.devices.x4.files;
+    assert.ok(wrote.some((w) => w.address === 0x10000 && w.size === files.xtype.size), "XType was not written to its slot");
+    assert.ok(wrote.some((w) => w.address === 0x650000 && w.size === files.crosspoint.size), "CrossPoint was not written to its slot");
+    assert.equal(state.busy, false, "the page is left busy after flashing");
+    assert.equal(state.esploader, null, "the device is not let go after flashing");
+    assert.match(page.el("status-ok").textContent, /^Done! Dual Boot/);
+    assert.equal(page.el("status-err").textContent, "");
+    assert.equal(page.el("progress-wrap").classList.contains("hidden"), true);
+    assert.equal(page.el("log-accordion").open, true, "the log stays open to be read");
+    const log = page.el("log-output").textContent;
+    assert.match(log, /\[flash\] Starting mode=dual for Xteink X4 v1 \(USB-C\)/);
+    assert.match(log, /\[verify\] XType firmware: \d+ bytes/);
+    assert.match(log, /\[flash\] Done\. The device is restarting\./);
+    assert.equal(page.el("btn-connect").disabled, false, "Connect is not offered again");
+
+    // A write that fails says so, and the page can be used again.
+    connect("x4", makeLoader(true));
+    await runFlashMode("standalone");
+    assert.equal(state.busy, false);
+    assert.match(page.el("status-err").textContent, /^Flashing failed: the cable was pulled/);
+    assert.match(page.el("log-output").textContent, /\[error\] the cable was pulled/);
+    assert.equal(page.el("btn-flash").disabled, false, "Flash cannot be tried again");
+
+    // A fault in the page's own code is reported too, and never leaves it busy.
+    connect("x4");
+    state.device = "no-such-device";
+    await runFlashMode("dual").catch((err) => faults.push(err));
+    assert.equal(state.busy, false, "a fault left the page busy");
+    assert.match(page.el("status-err").textContent, /^Flashing failed: /);
+    state.device = "x4";
+    state.esploader = null;
+    updateUI();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the flasher log is in the Connect & Flash box, under the Flash button and the progress bar", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const button = html.indexOf('id="btn-flash"');
+  const progress = html.indexOf('id="progress-wrap"');
+  const log = html.indexOf('<details class="accordion log-inline" id="log-accordion">');
+  const boxEnd = html.indexOf("</section>", button);
+  const moreTools = html.indexOf('id="more-tools"');
+  assert.ok(button >= 0 && progress > button && log > progress, "the order is: Flash button, progress bar, log");
+  assert.ok(log < boxEnd && boxEnd < moreTools, "the log is inside the Connect & Flash box, above More tools");
+  assert.equal(html.split('id="log-accordion"').length, 2, "one log on the page");
+  assert.ok(html.indexOf('id="log-output"') > log && html.indexOf('id="btn-copy-log"') > log);
+  // It starts closed, and is opened by the script when work on the device starts.
+  const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.match(js, /async function runFlashMode\(mode\) \{[\s\S]*?try \{\s*updateUI\(\);\s*showLog\(\);/);
+  assert.match(js, /async function runFullBackup\(\) \{[\s\S]*?try \{\s*updateUI\(\);\s*showLog\(\);/);
+});
