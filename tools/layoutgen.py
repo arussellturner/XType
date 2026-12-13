@@ -59,6 +59,14 @@ LAYOUTS = [
     ("us-intl", "en-t-k0-windows-extended", "US International"),
 ]
 
+# Extra AltGr characters (from XKB / Linux) for layouts where Windows leaves
+# those AltGr slots empty, so writers can type guillemets and em-dashes without
+# a numpad or Compose key. Only applied when the CLDR table has 0 at that slot.
+ALTGR_EXTRAS = {
+    "es": {"B01": "\u00AB", "B02": "\u00BB", "B08": "\u2014"},     # Z: «, X: », ,: —
+    "latam": {"B01": "\u00AB", "B02": "\u00BB", "B08": "\u2014"},  # Z: «, X: », ,: —
+}
+
 # Where each key is (ISO 9995 position, as CLDR names it) -> the HID usage a
 # keyboard reports for it.
 _ROW_D = [0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13]  # Q W E R T Y U I O P
@@ -182,6 +190,12 @@ def build(report=False):
                     table[key_index(ISO_TO_USAGE[iso])][li] = value
                     if li >= 4:
                         has_altgr = True
+        # Fill in documented AltGr extras where the Windows CLDR table has none.
+        for iso, ch in ALTGR_EXTRAS.get(lid, {}).items():
+            idx = key_index(ISO_TO_USAGE[iso])
+            if table[idx][4] == 0 and ord(ch) in ok:
+                table[idx][4] = ord(ch)
+                has_altgr = True
         # The key some keyboards report as "non-US #" (0x32) is the key at C12.
         table[key_index(0x32)] = list(table[key_index(0x31)])
         layouts.append({"id": lid, "name": name, "table": table, "altgr": has_altgr})

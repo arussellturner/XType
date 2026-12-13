@@ -172,9 +172,12 @@ bool HidKeyboard::pop(KeyEvent& out) {
 
 bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev, uint16_t* deadOut) const {
   if (deadOut) *deadOut = 0;
+  const KeyLayout& lay = keyLayout(layout_);
   ev = KeyEvent{};
   ev.ctrl = mods & (kModCtrl | kModGui);
-  ev.alt = mods & kModAlt;
+  // On layouts with AltGr, Right Alt is the third-level shift, never a
+  // shortcut modifier (Left Alt remains a shortcut modifier).
+  ev.alt = mods & (lay.altGr ? kModLeftAlt : kModAlt);
   ev.shift = mods & kModShift;
   switch (usage) {
     case 0x28:
@@ -222,25 +225,23 @@ bool HidKeyboard::translate(uint8_t usage, uint8_t mods, KeyEvent& ev, uint16_t*
   }
   const int row = layoutKeyIndex(usage);
   if (row >= 0) {
-    const KeyLayout& lay = keyLayout(layout_);
     const uint16_t* cells = lay.keys[row];
-    // AltGr is Right Alt, or Ctrl and Alt together (as Windows has it). It
-    // types the key's third-level character when the layout gives it one;
-    // where it gives none, the keys held are a shortcut as before.
+    // AltGr is Right Alt, or Ctrl and Alt together (as Windows has it). On
+    // layouts with AltGr it selects the third-level character and never falls
+    // through to fire a Ctrl/Alt shortcut when a key has no third character.
     const bool rightAlt = mods & kModRightAlt;
     const bool ctrlAlt = (mods & kModCtrl) && (mods & kModLeftAlt);
     if (lay.altGr && (rightAlt || ctrlAlt) && !(mods & kModGui)) {
       const uint16_t cell = cells[ev.shift ? kLevelAltGrShift : kLevelAltGr];
-      if (cell) {
-        ev.ctrl = false;
-        ev.alt = false;
-        if (isDeadKey(cell)) {
-          if (deadOut) *deadOut = cell;
-          return false;
-        }
-        setChar(ev, cell);
-        return true;
+      if (!cell) return false;
+      ev.ctrl = false;
+      ev.alt = false;
+      if (isDeadKey(cell)) {
+        if (deadOut) *deadOut = cell;
+        return false;
       }
+      setChar(ev, cell);
+      return true;
     }
     if (ev.ctrl || ev.alt) {
       // Shortcuts are matched on the unshifted key so Ctrl+S works with Caps Lock on.

@@ -1596,9 +1596,11 @@ static void testKeyLayouts() {
     CHECK(tap(fr, CTRL, {k1, k7}) == "^1^7" && tap(fr, CTRL | SHIFT, {k1, k7}) == "^1^7");
     // A key that types an accented letter counts as the US key in its place.
     CHECK(tap(fr, CTRL, {kQuote}) == "^'");
-    // AltGr on a key with no third character, and Alt on any, is a shortcut.
-    CHECK(tap(fr, ALTGR, {kQ}) == "@a" && tap(fr, LALT, {k0}) == "@0" && tap(fr, ALTGR, {kLeft}) == "<@L>");
-    CHECK(tap(fr, ALTGR | GUI, {k0}) == "^@0");
+    // AltGr on a key with no third character never fires a Ctrl/Alt shortcut;
+    // Left Alt still works as a shortcut modifier.
+    CHECK(tap(fr, ALTGR, {kQ}) == "" && tap(fr, CTRL | LALT, {kQ}) == "" && tap(fr, CTRL | ALTGR, {kQ}) == "");
+    CHECK(tap(fr, LALT, {k0}) == "@0" && tap(fr, ALTGR, {kLeft}) == "<L>" && tap(fr, LALT, {kLeft}) == "<@L>");
+    CHECK(tap(fr, ALTGR | GUI, {k0}) == "^0");
   }
 
   // German (QWERTZ): Y and Z change places; umlauts and ß; the ISO key.
@@ -1628,9 +1630,15 @@ static void testKeyLayouts() {
     CHECK(tap(es, 0, {kQuote, kA}) == "\xC3\xA1" && tap(es, 0, {kQuote, kN}) == "\xC2\xB4n");
     CHECK(tap(es, SHIFT, {kQuote}) + tap(es, 0, {kU}) == "\xC3\xBC");
     CHECK(tap(es, ALTGR, {k2, kE}) == "@\xE2\x82\xAC" && tap(es, SHIFT, {k1}) == "!" && tap(es, 0, {kEqual}) == "\xC2\xA1");
+    // Issue #6: AltGr+, types em-dash, AltGr+Z/X type guillemets, unmapped AltGr keys
+    // never trigger Ctrl shortcuts, while Ctrl+, and Ctrl+Z remain shortcuts.
+    CHECK(tap(es, ALTGR, {kZ, 0x1B, kComma}) == "\xC2\xAB\xC2\xBB\xE2\x80\x94");
+    CHECK(tap(es, CTRL | ALTGR, {kZ, kComma}) == "\xC2\xAB\xE2\x80\x94");
+    CHECK(tap(es, ALTGR, {0x16, kA}) == "");  // AltGr+S / AltGr+A: unmapped, never Ctrl+S / Ctrl+A
+    CHECK(tap(es, CTRL, {kZ, kComma}) == "^z^,");
     HidKeyboard latam = layoutKb("latam");
     CHECK(tap(latam, 0, {kSemi}) == "\xC3\xB1" && tap(latam, 0, {kLBracket, kE}) == "\xC3\xA9");
-    CHECK(tap(latam, ALTGR, {kQ}) == "@");
+    CHECK(tap(latam, ALTGR, {kQ, kZ, 0x1B, kComma}) == "@\xC2\xAB\xC2\xBB\xE2\x80\x94");
   }
 
   // Portuguese: ç; ~ and ´ are dead keys (ã, õ, é).
