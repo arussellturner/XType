@@ -49,6 +49,90 @@ function logLine(line) {
   appendLog(`${line}\n`);
 }
 
+// Confetti when a flash has gone through: it bursts out of the "Done!" box and
+// falls down the page. Nothing is drawn for a reader who has asked for reduced
+// motion, and nothing here can stop the page: any fault is swallowed.
+let celebrations = 0;
+
+function celebrate(fromEl) {
+  celebrations += 1;
+  try {
+    if (!fromEl || typeof fromEl.getBoundingClientRect !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext?.("2d");
+    if (!ctx) return;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.className = "confetti";
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.appendChild(canvas);
+    ctx.scale(dpr, dpr);
+
+    const box = fromEl.getBoundingClientRect();
+    const colors = ["#1e5c3a", "#2c9e62", "#8fd4a8", "#ffdd00", "#f2a03d", "#e4572e", "#3a86c8", "#111111"];
+    const pieces = [];
+    for (let i = 0; i < 260; i++) {
+      // Out of the box: upwards and to both sides, some thrown much harder than others.
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.25;
+      const speed = 6 + Math.random() * 17;
+      pieces.push({
+        x: box.left + Math.random() * box.width,
+        y: box.top + Math.random() * box.height,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        w: 6 + Math.random() * 7,
+        h: 3 + Math.random() * 5,
+        turn: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 0.5,
+        sway: Math.random() * Math.PI * 2,
+        color: colors[i % colors.length],
+      });
+    }
+
+    const lastsMs = 5000;
+    const start = performance.now();
+    let last = start;
+    const frame = (now) => {
+      const step = Math.min(50, now - last) / 16.67;
+      last = now;
+      const age = now - start;
+      ctx.clearRect(0, 0, width, height);
+      let seen = 0;
+      for (const p of pieces) {
+        p.vy += 0.32 * step; // falls
+        p.vx *= Math.pow(0.985, step); // and slows in the air
+        p.vy = Math.min(p.vy, 7.5);
+        p.sway += 0.08 * step;
+        p.x += (p.vx + Math.sin(p.sway) * 0.9) * step;
+        p.y += p.vy * step;
+        p.turn += p.spin * step;
+        if (p.y > height + 20) continue;
+        seen += 1;
+        ctx.save();
+        ctx.globalAlpha = age > lastsMs - 900 ? Math.max(0, (lastsMs - age) / 900) : 1;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.turn);
+        ctx.fillStyle = p.color;
+        // A paper piece turning over: its height comes and goes.
+        ctx.fillRect(-p.w / 2, (-p.h / 2) * Math.cos(p.sway), p.w, p.h * Math.cos(p.sway));
+        ctx.restore();
+      }
+      if (age < lastsMs && seen > 0) {
+        requestAnimationFrame(frame);
+      } else {
+        canvas.remove();
+      }
+    };
+    requestAnimationFrame(frame);
+  } catch (_) {
+    // decoration only
+  }
+}
+
 // The log sits right under the Flash button. It opens by itself when work on
 // the device starts, so that what is happening can be read as it happens.
 function showLog() {
@@ -629,6 +713,7 @@ async function runFlashMode(mode) {
     } else if (mode === "reset_otadata") {
       setBanner("status-ok", `Done! Boot selection points to XType and your ${DEVICES[state.device].label} is restarting into XType.`);
     }
+    celebrate($("status-ok"));
   } catch (err) {
     logLine(`[error] ${err?.message || err}`);
     showLog();
@@ -907,7 +992,16 @@ window.addEventListener("unhandledrejection", (e) => {
 
 // For the tests (web/test.mjs): the state and the steps, so that connecting
 // and flashing can be gone through with a stand-in for the device.
-window.__xtypeFlasher = { state, updateUI, runFlashMode, runFullBackup, DEVICES };
+window.__xtypeFlasher = {
+  state,
+  updateUI,
+  runFlashMode,
+  runFullBackup,
+  DEVICES,
+  get celebrations() {
+    return celebrations;
+  },
+};
 
 initEvents();
 updateUI();

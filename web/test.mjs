@@ -668,8 +668,13 @@ test("what is selected has a bold line all the way round and a green fill", () =
   const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
   const rule = /\.device-tab\.selected,\s*\.mode-card\.selected,\s*\.emu-device-tab\.selected \{([^}]*)\}/.exec(css);
   assert.ok(rule, "one rule for every selected card");
-  assert.match(rule[1], /border-color: var\(--ink\);/);
-  assert.match(rule[1], /outline: 2px solid var\(--ink\);/);
+  assert.match(rule[1], /border-color: var\(--green\);/);
+  assert.match(rule[1], /outline: 2px solid var\(--green\);/);
+  // Connect and Flash are filled with that same green.
+  assert.match(css, /\.btn\.btn-go:not\(:disabled\) \{\s*background: var\(--green\);\s*border-color: var\(--green\);/);
+  const page = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.match(page, /class="btn btn-primary btn-go" id="btn-connect"/);
+  assert.match(page, /class="btn btn-primary btn-go btn-flash" id="btn-flash"/);
   assert.match(rule[1], /background: var\(--selected-bg\);/);
   // No card that can be selected keeps the old thick bar down its left side only.
   for (const name of ["device-tab", "mode-card", "emu-device-tab"]) {
@@ -909,6 +914,7 @@ test("the flasher page works once a device is connected, and shows the log while
     assert.equal(state.busy, false, "the page is left busy after flashing");
     assert.equal(state.esploader, null, "the device is not let go after flashing");
     assert.match(page.el("status-ok").textContent, /^Done! Dual Boot/);
+    assert.equal(flasher.celebrations, 1, "no confetti for a flash that went through");
     assert.equal(page.el("status-err").textContent, "");
     assert.equal(page.el("progress-wrap").classList.contains("hidden"), true);
     assert.equal(page.el("log-accordion").open, true, "the log stays open to be read");
@@ -923,6 +929,7 @@ test("the flasher page works once a device is connected, and shows the log while
     await runFlashMode("standalone");
     assert.equal(state.busy, false);
     assert.match(page.el("status-err").textContent, /^Flashing failed: the cable was pulled/);
+    assert.equal(flasher.celebrations, 1, "confetti for a flash that failed");
     assert.match(page.el("log-output").textContent, /\[error\] the cable was pulled/);
     assert.equal(page.el("btn-flash").disabled, false, "Flash cannot be tried again");
 

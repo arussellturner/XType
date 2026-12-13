@@ -16,6 +16,9 @@
   --ok-border: #2c6e49;
   --ok-ink: #17462c;
   --selected-bg: #d9f0df;
+  /* The dark green of what is chosen and of the two buttons that do the work:
+     the line round the selected cards, Connect, and Flash. */
+  --green: #1e5c3a;
   --serif: ui-serif, Georgia, "Iowan Old Style", "Times New Roman", serif;
   --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -198,8 +201,8 @@ a:hover {
 .device-tab.selected,
 .mode-card.selected,
 .emu-device-tab.selected {
-  border-color: var(--ink);
-  outline: 2px solid var(--ink);
+  border-color: var(--green);
+  outline: 2px solid var(--green);
   outline-offset: 0;
   background: var(--selected-bg);
 }
@@ -412,8 +415,30 @@ a:hover {
   cursor: not-allowed;
 }
 
+/* Connect and Flash: the same dark green as the line round what is selected. */
+.btn.btn-go:not(:disabled) {
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--surface);
+}
+
+.btn.btn-go:hover:not(:disabled) {
+  background: var(--green);
+  opacity: 0.88;
+}
+
+/* Confetti over the page when a flash has gone through (drawn by app.js). */
+.confetti {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1000;
+}
+
 /* The flash button says what it will do: the device and the setup chosen
-   above, each in a white box on the button's black. Before a device is
+   above, each in a white box on the button's green. Before a device is
    connected the button is grey, not faded, so the boxes still read. */
 .btn-flash {
   line-height: 1.9;
