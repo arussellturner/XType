@@ -15,6 +15,7 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/KeyLayout.h"
+#include "xcore/Rtf.h"
 #include "xcore/Util.h"
 
 using xcore::Key;
@@ -171,17 +172,6 @@ void App::begin() {
     if (now == 0) return {};
     return wantTime ? storage::formatTime12(now) : storage::formatDate(now);
   });
-
-  if (storage::hasMarkdownNotes()) {
-    // Notes written by earlier versions: made into Rich Text once.
-    progress("Updating your notes", "Converting notes to the new format. This happens once.", hw::Refresh::Clean);
-    if (buf_.capacity() == 0) {
-      buf_.allocate(kNoteCapMax);
-      buf_.setGrowGuard(heapAllowsAnotherBlock);
-    }
-    const int converted = storage::convertMarkdownNotes(buf_);
-    Serial.printf("[notes] %d converted to Rich Text\n", converted);
-  }
 
   // Keep BLE off at boot on an unpaired X4 Pro (uses touch / OSK); X4 or paired devices start it immediately.
   if (!hw::hasTouch() || keyboard::hasPairedDevices()) {
@@ -897,7 +887,30 @@ void App::applyLayout(bool viewOnly) {
     editor_.resizeView(rows < 1 ? 1 : rows, area.height);
     return;
   }
-  editor_.setLiveLayout(settings_.fontSize, area.width, area.height);
+  if (rawMarkdownView()) {
+    editor_.setLayout(&font, area.width, rows < 1 ? 1 : rows);
+  } else {
+    editor_.setLiveLayout(settings_.fontSize, area.width, area.height);
+  }
+}
+
+bool App::toggleMarkdownView() {
+  if (!noteIsMarkdown_) return false;
+  const size_t oldCursor = editor_.cursor();
+  const bool wasUnsaved = buf_.revision() != savedRevision_;
+  if (!settings_.markdownRaw) {
+    if (!xcore::exportMarkdown(buf_)) return false;
+    settings_.markdownRaw = true;
+  } else {
+    xcore::importMarkdown(buf_);
+    settings_.markdownRaw = false;
+  }
+  if (!wasUnsaved) savedRevision_ = buf_.revision();
+  storage::saveSettings(settings_);
+  editor_.clearUndo();
+  applyLayout();
+  editor_.reset(oldCursor < buf_.size() ? oldCursor : buf_.size());
+  return true;
 }
 
 void App::rotateOrientation() {
@@ -912,7 +925,8 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
     buf_.allocate(kNoteCapMax);
     buf_.setGrowGuard(heapAllowsAnotherBlock);
   }
-  const storage::LoadResult r = storage::loadNote(name, buf_);
+  noteIsMarkdown_ = storage::noteIsMarkdown(name);
+  const storage::LoadResult r = storage::loadNote(name, buf_, rawMarkdownView());
   if (r != storage::LoadResult::Ok) {
     char body[200];
     if (r == storage::LoadResult::TooLarge) {
@@ -924,6 +938,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
     }
     buf_.release();
     noteName_.clear();
+    noteIsMarkdown_ = false;
     message("Could not open note", body);
     return false;
   }
@@ -945,6 +960,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
 
 void App::closeNote() {
   noteName_.clear();
+  noteIsMarkdown_ = false;
   buf_.release();
   dirtySinceMs_ = 0;
 }
@@ -1450,22 +1466,28 @@ void App::editNote() {
               const bool showing = !caretHidden_ || caretPeek_;
               caretHidden_ = showing;
               caretPeek_ = false;
+            } else if (cmd == 't' && ev.shift && !ev.repeat) {
+              // Cmd/Ctrl+Shift+T: toggle between rendered and plain-text Markdown view.
+              if (toggleMarkdownView()) {
+                relaid = true;
+                forceClean = true;
+              }
             } else if (cmd == 'z') {
               // Undo; with Shift, redo. Held down, it steps on through the history.
               caretPeek_ = false;
               edited = ev.shift ? editor_.redo() : editor_.undo();
             } else if (cmd == 'a' && !ev.repeat) {
               editor_.selectAll();
-            } else if (cmd == 'b' && !ev.repeat) {
+            } else if (cmd == 'b' && !ev.repeat && !rawMarkdownView()) {
               style(xcore::rt::kBold);
-            } else if (cmd == 'i' && !ev.repeat) {
+            } else if (cmd == 'i' && !ev.repeat && !rawMarkdownView()) {
               style(xcore::rt::kItalic);
-            } else if (cmd == 'u' && !ev.repeat) {
+            } else if (cmd == 'u' && !ev.repeat && !rawMarkdownView()) {
               style(xcore::rt::kUnderline);
-            } else if (ev.shift && cmd >= '1' && cmd <= '3' && !ev.repeat) {
+            } else if (ev.shift && cmd >= '1' && cmd <= '3' && !ev.repeat && !rawMarkdownView()) {
               edited = editor_.toggleHeading(cmd - '0');
               full = !edited && buf_.size() + 4 > buf_.capacity();
-            } else if (ev.shift && (cmd == '7' || cmd == '8') && !ev.repeat) {
+            } else if (ev.shift && (cmd == '7' || cmd == '8') && !ev.repeat && !rawMarkdownView()) {
               edited = editor_.toggleList(cmd == '7');  // 7: numbered, 8: bullets
               full = !edited && buf_.size() + 4 > buf_.capacity();
             } else if (cmd == 'c' && !ev.repeat) {
@@ -2155,27 +2177,37 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Item { Typeface, Size, Orient, Zone, Layout, TypingRefresh };
-  int selected = Typeface;
+  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, TypingRefresh };
+  int selected = 0;
   hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
     ui::Menu menu;
+    std::vector<Action> actions;
+    auto row = [&](Action a, const char* label, const char* value) {
+      menu.add(label, value);
+      actions.push_back(a);
+    };
     menu.title = "Settings";
-    menu.add("Font", xcore::fontFamilyName(settings_.fontFamily));
-    menu.add("Font size", kSizeNames[settings_.fontSize]);
-    menu.add("Orientation", xcore::orientationName(settings_.orientation));
-    menu.add("Time zone", timezoneShortName(storage::timezone()));
-    menu.add("Keyboard layout", xcore::keyLayout(keyboard::layout()).name);
+    row(Typeface, "Font", xcore::fontFamilyName(settings_.fontFamily));
+    row(Size, "Font size", kSizeNames[settings_.fontSize]);
+    row(Orient, "Orientation", xcore::orientationName(settings_.orientation));
+    row(Zone, "Time zone", timezoneShortName(storage::timezone()).c_str());
+    row(Layout, "Keyboard layout", xcore::keyLayout(keyboard::layout()).name);
+    row(Format, "File format", settings_.markdownFormat ? "Markdown" : "Rich Text");
+    if (settings_.markdownFormat) {
+      row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
+    }
     // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
     // one (a single, longer refresh). The last row, and only on the X4 Pro, so
     // the rows above keep their places.
-    if (hw::scanModeAvailable()) menu.add("Typing refresh", hw::scanMode() ? "Two-step" : "One-step");
+    if (hw::scanModeAvailable()) row(TypingRefresh, "Typing refresh", hw::scanMode() ? "Two-step" : "One-step");
+    if (selected >= static_cast<int>(actions.size())) selected = static_cast<int>(actions.size()) - 1;
     menu.selected = selected;
 
     const int i = runMenu(menu, "Select", nullptr, {}, nullptr, nextMode);
     if (i < 0) return;
     selected = i;
-    switch (i) {
+    switch (actions[i]) {
       case Typeface:
         settings_.fontFamily = (settings_.fontFamily + 1) % xcore::fontFamilyCount();
         xcore::setFontFamily(settings_.fontFamily);
@@ -2199,6 +2231,18 @@ void App::settingsMenuText() {
         keyboardLayoutMenu();
         nextMode = hw::Refresh::Clean;
         continue;
+      case Format:
+        settings_.markdownFormat = !settings_.markdownFormat;
+        nextMode = hw::Refresh::Fast;
+        break;
+      case MdView:
+        if (!noteName_.empty() && noteIsMarkdown_) {
+          toggleMarkdownView();
+        } else {
+          settings_.markdownRaw = !settings_.markdownRaw;
+        }
+        nextMode = hw::Refresh::Fast;
+        break;
       case TypingRefresh:
         hw::setScanMode(!hw::scanMode());
         settings_.typingRefresh = hw::scanMode() ? 1 : 0;
@@ -3660,19 +3704,6 @@ void App::shareFiles(bool hotspot) {
   }
   logHeap("share: stopped");
 
-  // Notes that arrived as Markdown or plain text become notes now. (Not with
-  // a note still open, which happens only when it could not be saved: its text
-  // is in the buffer the conversion works in. The next start converts them.)
-  if (done.markdownAdded && noteName_.empty() && storage::hasMarkdownNotes()) {
-    progress("Updating your notes", "Turning the text files you added into notes...");
-    if (buf_.capacity() == 0) {
-      buf_.allocate(kNoteCapMax);
-      buf_.setGrowGuard(heapAllowsAnotherBlock);
-    }
-    const int converted = storage::convertMarkdownNotes(buf_);
-    Serial.printf("[notes] %d converted to Rich Text\n", converted);
-    buf_.release();
-  }
   if (restartBt && !keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
   // The note that was open may have been deleted from the browser.
   if (!suspendedName_.empty() && !storage::noteExists(suspendedName_)) suspendedName_.clear();

@@ -37,17 +37,19 @@ struct SelfTest {
 SelfTest selfTest(int cycles);
 
 // --- Notes -------------------------------------------------------------------
-std::vector<std::string> listNotes();  // names without ".rtf", sorted
+std::vector<std::string> listNotes();  // names without ".rtf"/".md", sorted
 std::string notePath(const std::string& name);
 bool noteExists(const std::string& name);
+bool noteIsMarkdown(const std::string& name);
 
 enum class LoadResult { Ok, NotFound, TooLarge, ReadError };
-// Replaces the buffer's contents with the note, read from its Rich Text file
-// (the text with its formatting codes, see xcore/RichText.h). On any failure
-// the buffer is left empty.
-LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf);
-// Writes the note as Rich Text, via a temporary file so a power cut cannot leave
-// a half-written note in place of the previous version.
+// Replaces the buffer's contents with the note, read from its Rich Text (.rtf)
+// or Markdown (.md) file. For Markdown files, rawMarkdown=false imports
+// formatting codes for rendered editing; rawMarkdown=true keeps raw Markdown
+// text verbatim. On any failure the buffer is left empty.
+LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown = false);
+// Writes the note as Rich Text (.rtf) or Markdown (.md) via a temporary file so
+// a power cut cannot leave a half-written note in place of the previous version.
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
 // Words in a note file.
 uint32_t countWordsInFile(const std::string& path);
@@ -138,6 +140,11 @@ struct Settings {
   // The layout of the Bluetooth keyboard: the id of an xcore::KeyLayout ("us",
   // "fr", "de", ...). An id this version does not know is read as "us".
   std::string keyboardLayout = "us";
+  // Default format for new notes: false = Rich Text (.rtf), true = Markdown (.md).
+  bool markdownFormat = false;
+  // When editing a Markdown (.md) note: false = Rendered view, true = Plain text
+  // view showing raw Markdown syntax.
+  bool markdownRaw = false;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

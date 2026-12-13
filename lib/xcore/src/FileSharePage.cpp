@@ -107,7 +107,7 @@ function show(){
     $('mvgo').disabled=dir===moving.d||dir===moving.p||dir.indexOf(moving.p+'/')===0
   }
   $('hint').textContent=tab==='notes'
-    ?'Your notes, as Rich Text (.rtf) files, which word processors open. Upload .rtf, .md or .txt files to add notes.'
+    ?'Your notes, as Rich Text (.rtf) and Markdown (.md) files. Upload .rtf, .md or .txt files to add notes.'
     :'Everything else on the card: the books and folders CrossPoint reads.';
   var w=$('where');w.textContent='';
   if(tab==='notes'){w.appendChild(el('span','','Notes'))}
@@ -135,7 +135,7 @@ function show(){
         if(moving&&moving.p===p)f.disabled=true;
         li.appendChild(f)
       }else{
-        if(tab==='notes'&&/\.rtf$/i.test(e.n)){var o=el('button','n o',e.n);o.title='Open';o.onclick=function(){edit(p,e)};li.appendChild(o)}
+        if(tab==='notes'&&/\.(rtf|md)$/i.test(e.n)){var o=el('button','n o',e.n);o.title='Open';o.onclick=function(){edit(p,e)};li.appendChild(o)}
         else li.appendChild(el('span','n',e.n));
         li.appendChild(el('span','s',size(e.s)))
       }
@@ -254,7 +254,7 @@ function view(){
   var on=!!note;
   $('lv').hidden=on;$('list').hidden=on;$('ev').hidden=!on;doc.hidden=!on;
   $('tn').disabled=on||!!moving;$('tc').disabled=on;
-  if(on){$('en').textContent=note.n.replace(/\.rtf$/i,'');$('es').className=dirty?'on':''}
+  if(on){$('en').textContent=note.n.replace(/\.(rtf|md)$/i,'');$('es').className=dirty?'on':''}
 }
 function edit(p,e){
   if(busy)return;

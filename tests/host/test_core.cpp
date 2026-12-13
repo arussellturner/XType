@@ -3998,6 +3998,32 @@ static void testImportMarkdown() {
   CHECK(b.insert(0, plain.data(), plain.size()));
   importMarkdown(b);
   CHECK(contents(b) == plain);
+
+  // writeMarkdown / exportMarkdown: round-trips rich-text formatting back to
+  // standard Markdown, and passes plain/raw Markdown text through verbatim.
+  const std::string canonical =
+      "# Title\n## Sub *it*\n### Third\n> quote *em*\n---\n- item **b**\n1. first\n2. second\n"
+      "plain *it* and **bold** and <u>under</u> and ***both*** and `code`\n";
+  TextBuffer rtBuf;
+  CHECK(rtBuf.allocate(canonical.size() + 128));
+  CHECK(rtBuf.insert(0, canonical.data(), canonical.size()));
+  importMarkdown(rtBuf);
+  const std::string internal = contents(rtBuf);
+  CHECK(exportMarkdown(rtBuf));
+  CHECK(contents(rtBuf) == canonical);
+  // Importing again yields the exact same internal rich-text representation.
+  importMarkdown(rtBuf);
+  CHECK(contents(rtBuf) == internal);
+  // Raw Markdown / source code with underscores, asterisks, dashes passes through writeMarkdown verbatim.
+  const std::string rawCode = "int a_b_c = 2 * 3 - 1;\n# not converted\n- raw bullet\n";
+  rtBuf.clear();
+  CHECK(rtBuf.insert(0, rawCode.data(), rawCode.size()));
+  std::string written;
+  writeMarkdown(
+      rtBuf,
+      [](void* p, const char* data, size_t len) { static_cast<std::string*>(p)->append(data, len); },
+      &written);
+  CHECK(written == rawCode);
 }
 
 static void testSyncCardMenu() {

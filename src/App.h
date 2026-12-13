@@ -99,6 +99,8 @@ class App : private drive::Ui {
   // viewOnly: only the height in view changed (the selection bar came or
   // went); the view stays where it is if the cursor is still in it.
   void applyLayout(bool viewOnly = false);
+  bool rawMarkdownView() const { return noteIsMarkdown_ && settings_.markdownRaw; }
+  bool toggleMarkdownView();
   void rotateOrientation();
   // Free the note's memory for radio-heavy work, and bring it back afterwards.
   void suspendNote();
@@ -120,6 +122,7 @@ class App : private drive::Ui {
   std::string clipboard_;
 
   std::string noteName_;        // empty: no note open
+  bool noteIsMarkdown_ = false; // true when the open note is a .md file
   bool wantEditor_ = false;     // run() shows the editor rather than the menu
   uint32_t savedRevision_ = 0;  // buffer revision last written to the card
   uint32_t lastEditMs_ = 0;

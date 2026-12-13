@@ -908,7 +908,7 @@ function sendPhysicalKey(e, activeEl) {
   const meta = e.metaKey;
   if (ctrl || meta) {
     const c = mapCtrlChar(e);
-    if (["t", "w", "n", "q"].includes(c) || (e.shiftKey && ["i", "j", "c"].includes(c))) return true;
+    if ((c === "t" && !e.shiftKey) || ["w", "n", "q"].includes(c) || (e.shiftKey && ["i", "j", "c"].includes(c))) return true;
     if ((c === "l" || c === "r") && activeEl !== $("emu-screen-wrap")) return true;
     if (isCharUsage(usage) && !ALLOWED_CTRL.includes(c)) return true;
   }
@@ -920,7 +920,7 @@ function sendPhysicalKey(e, activeEl) {
 }
 
 const ALLOWED_CTRL = [
-  "b", "i", "u", "f", "h", "l", "m", "o", "r", "s", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
+  "b", "i", "u", "f", "h", "l", "m", "o", "r", "s", "t", "z", "a", "c", "x", "v", ",", "=", "-", "1", "2", "3", "7", "8",
 ];
 
 function onKeyDown(e) {
@@ -960,7 +960,7 @@ function onKeyDown(e) {
   if (ctrl) {
     const c = mapCtrlChar(e);
     // Keep standard browser navigation/dev shortcuts intact unless inside focused canvas.
-    if (["t", "w", "n", "q"].includes(c) || (shift && ["i", "j", "c"].includes(c))) {
+    if ((c === "t" && !shift) || ["w", "n", "q"].includes(c) || (shift && ["i", "j", "c"].includes(c))) {
       return;
     }
     if ((c === "l" || c === "r") && activeEl !== $("emu-screen-wrap")) {

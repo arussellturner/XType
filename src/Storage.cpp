@@ -207,12 +207,16 @@ void rtfFileSink(void* ctx, const char* data, size_t len) {
   w->ok = writeAll(*w->f, data, len);
 }
 
-bool writeNoteVerified(const std::string& path, const xcore::TextBuffer& buf) {
+bool writeNoteVerified(const std::string& path, const xcore::TextBuffer& buf, bool asMarkdown) {
   const std::string tmp = path + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;
   RtfFile w{&f};
-  xcore::rtf::write(buf, rtfFileSink, &w);
+  if (asMarkdown) {
+    xcore::writeMarkdown(buf, rtfFileSink, &w);
+  } else {
+    xcore::rtf::write(buf, rtfFileSink, &w);
+  }
   bool ok = w.ok && f.sync();
   ok = f.close() && ok;
   uint32_t got = 0;
@@ -224,6 +228,8 @@ bool writeNoteVerified(const std::string& path, const xcore::TextBuffer& buf) {
   }
   return SdMan.replaceFile(tmp.c_str(), path.c_str());
 }
+
+bool g_defaultMarkdown = false;
 
 struct LoadCtx {
   xcore::TextBuffer* buf;
@@ -501,7 +507,10 @@ bool recordSynced(const std::vector<SyncRecord>& records) {
 }
 
 bool renameNote(const std::string& from, const std::string& to) {
-  if (!SdMan.rename(notePath(from).c_str(), notePath(to).c_str())) return false;
+  const char* ext = noteIsMarkdown(from) ? kOldExt : kExt;
+  const std::string fromPath = std::string(kNotesDir) + "/" + from + ext;
+  const std::string toPath = std::string(kNotesDir) + "/" + to + ext;
+  if (!SdMan.rename(fromPath.c_str(), toPath.c_str())) return false;
   updateIndex([&](JsonObject notes) {
     JsonObject old = notes[from.c_str()].as<JsonObject>();
     if (old.isNull()) return false;
@@ -568,21 +577,42 @@ uint32_t countWordsInFile(const std::string& path) {
   FsFile f = SdMan.open(path.c_str(), O_RDONLY);
   if (!f) return 0;
   WordCounter w;
+  const bool isMd = endsWith(path, kOldExt);
   xcore::rtf::Reader reader(countSink, &w);
   char chunk[512];
   for (;;) {
     const int n = f.read(chunk, sizeof(chunk));
     if (n <= 0) break;
-    reader.feed(chunk, static_cast<size_t>(n));
+    if (isMd) {
+      countWords(w, chunk, static_cast<size_t>(n));
+    } else {
+      reader.feed(chunk, static_cast<size_t>(n));
+    }
   }
-  reader.finish();
+  if (!isMd) reader.finish();
   f.close();
   return w.words;
 }
 
-std::string notePath(const std::string& name) { return std::string(kNotesDir) + "/" + name + kExt; }
+bool noteIsMarkdown(const std::string& name) {
+  const std::string mdPath = std::string(kNotesDir) + "/" + name + kOldExt;
+  const std::string rtfPath = std::string(kNotesDir) + "/" + name + kExt;
+  const bool hasMd = SdMan.exists(mdPath.c_str());
+  const bool hasRtf = SdMan.exists(rtfPath.c_str());
+  if (hasMd && !hasRtf) return true;
+  if (hasRtf && !hasMd) return false;
+  return g_defaultMarkdown;
+}
 
-bool noteExists(const std::string& name) { return SdMan.exists(notePath(name).c_str()); }
+std::string notePath(const std::string& name) {
+  return std::string(kNotesDir) + "/" + name + (noteIsMarkdown(name) ? kOldExt : kExt);
+}
+
+bool noteExists(const std::string& name) {
+  const std::string rtfPath = std::string(kNotesDir) + "/" + name + kExt;
+  const std::string mdPath = std::string(kNotesDir) + "/" + name + kOldExt;
+  return SdMan.exists(rtfPath.c_str()) || SdMan.exists(mdPath.c_str());
+}
 
 std::vector<std::string> listNotes() {
   std::vector<std::string> names;
@@ -596,26 +626,55 @@ std::vector<std::string> listNotes() {
     f.close();
     if (isDir || len == 0 || name[0] == '.') continue;
     std::string s(name);
-    if (!endsWith(s, kExt)) continue;  // skips .tmp/.bak leftovers and other files
-    s.resize(s.size() - strlen(kExt));
+    if (endsWith(s, kExt)) {
+      s.resize(s.size() - strlen(kExt));
+    } else if (endsWith(s, kOldExt)) {
+      s.resize(s.size() - strlen(kOldExt));
+    } else {
+      continue;  // skips .tmp/.bak leftovers and other files
+    }
     if (!s.empty()) names.push_back(std::move(s));
   }
   dir.close();
   std::sort(names.begin(), names.end(), xcore::nameLess);
+  names.erase(std::unique(names.begin(), names.end()), names.end());
   return names;
 }
 
-LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
+LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown) {
   buf.clear();
-  const std::string path = notePath(name);
+  const bool isMd = noteIsMarkdown(name);
+  const std::string path = std::string(kNotesDir) + "/" + name + (isMd ? kOldExt : kExt);
   // Finish (or undo) a save that was interrupted by a power cut.
   SdMan.recoverWrittenFile(path.c_str());
   FsFile f = SdMan.open(path.c_str(), O_RDONLY);
   if (!f) return LoadResult::NotFound;
-  LoadCtx ctx{&buf};
-  xcore::rtf::Reader reader(loadSink, &ctx);
   char chunk[512];
   LoadResult result = LoadResult::Ok;
+  if (isMd) {
+    for (;;) {
+      const int n = f.read(chunk, sizeof(chunk));
+      if (n < 0) {
+        result = LoadResult::ReadError;
+        break;
+      }
+      if (n == 0) break;
+      int kept = 0;
+      for (int i = 0; i < n; ++i) {
+        if (chunk[i] != '\r' && chunk[i] != '\0') chunk[kept++] = chunk[i];
+      }
+      if (kept > 0 && !buf.insert(buf.size(), chunk, static_cast<size_t>(kept))) {
+        result = LoadResult::TooLarge;
+        break;
+      }
+    }
+    f.close();
+    if (result == LoadResult::Ok && !rawMarkdown) xcore::importMarkdown(buf);
+    if (result != LoadResult::Ok) buf.clear();
+    return result;
+  }
+  LoadCtx ctx{&buf};
+  xcore::rtf::Reader reader(loadSink, &ctx);
   for (;;) {
     const int n = f.read(chunk, sizeof(chunk));
     if (n < 0) {
@@ -635,10 +694,11 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
 }
 
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
-  const std::string path = notePath(name);
+  const bool isMd = noteIsMarkdown(name);
+  const std::string path = std::string(kNotesDir) + "/" + name + (isMd ? kOldExt : kExt);
   // One immediate retry: card errors on this shared bus are usually transient.
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (writeNoteVerified(path, buf)) return true;
+    if (writeNoteVerified(path, buf, isMd)) return true;
     Serial.printf("[sd] saving %s failed (attempt %d)\n", path.c_str(), attempt + 1);
   }
   return false;
@@ -749,10 +809,14 @@ Settings loadSettings() {
   if (typing == 0 || typing == 1) s.typingRefresh = typing;
   const char* layout = doc["keyboardLayout"] | "us";
   s.keyboardLayout = xcore::keyLayoutIndex(layout) >= 0 ? layout : "us";
+  s.markdownFormat = doc["markdownFormat"] | false;
+  s.markdownRaw = doc["markdownRaw"] | false;
+  g_defaultMarkdown = s.markdownFormat;
   return s;
 }
 
 bool saveSettings(const Settings& s) {
+  g_defaultMarkdown = s.markdownFormat;
   JsonDocument doc;
   doc["fontSize"] = s.fontSize;
   doc["orientation"] = static_cast<int>(s.orientation);
@@ -766,6 +830,8 @@ bool saveSettings(const Settings& s) {
   doc["backlightWarmth"] = s.backlightWarmth;
   if (s.typingRefresh >= 0) doc["typingRefresh"] = s.typingRefresh;
   if (s.keyboardLayout != "us") doc["keyboardLayout"] = s.keyboardLayout;
+  if (s.markdownFormat) doc["markdownFormat"] = true;
+  if (s.markdownRaw) doc["markdownRaw"] = true;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

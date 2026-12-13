@@ -347,7 +347,7 @@ test("a note's name opens it; other files in the notes do not open", async () =>
   const env = makeEnv();
   await settle();
   assert.equal(rowOf(env, "Morning pages").children[0].tag, "button");
-  assert.equal(rowOf(env, "ideas.md").children[0].tag, "span", "a .md waiting to be converted is not opened");
+  assert.equal(rowOf(env, "ideas.md").children[0].tag, "button", "a .md note opens in the editor");
   env.document.ids.tc.click();
   await settle();
   assert.equal(rowOf(env, "Dune.epub").children[0].tag, "span", "a book is not opened");

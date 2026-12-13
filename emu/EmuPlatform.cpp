@@ -219,7 +219,8 @@ EM_JS(void, js_log_line, (const char* msgPtr), {
 
 struct StoredNote {
   std::string name;
-  std::string rtf;
+  std::string rtf;  // RTF bytes when !markdown, raw UTF-8 Markdown when markdown
+  bool markdown = false;
   uint32_t words = 0;
   uint32_t savedAt = 0;
   uint32_t syncedAt = 0;
@@ -341,6 +342,8 @@ void saveStore() {
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
   out += "typingRefresh=" + std::to_string(g_store.settings.typingRefresh) + "\n";
   out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
+  out += "markdownFormat=" + std::to_string(g_store.settings.markdownFormat ? 1 : 0) + "\n";
+  out += "markdownRaw=" + std::to_string(g_store.settings.markdownRaw ? 1 : 0) + "\n";
   out += "tz=" + hexEncode(g_store.tz) + "\n";
   out += "driveSignedIn=" + std::to_string(g_store.driveSignedIn ? 1 : 0) + "\n";
   out += "driveLastSyncedAt=" + std::to_string(g_store.driveLastSyncedAt) + "\n";
@@ -352,7 +355,8 @@ void saveStore() {
   }
   for (const auto& n : g_store.notes) {
     out += "note=" + hexEncode(n.name) + "|" + hexEncode(n.rtf) + "|" + std::to_string(n.words) + "|" +
-           std::to_string(n.savedAt) + "|" + std::to_string(n.syncedAt) + "|" + std::to_string(n.syncedWords) + "\n";
+           std::to_string(n.savedAt) + "|" + std::to_string(n.syncedAt) + "|" + std::to_string(n.syncedWords) + "|" +
+           std::to_string(n.markdown ? 1 : 0) + "\n";
   }
   js_save_state_str(out.c_str());
 }
@@ -509,6 +513,10 @@ void ensureLoaded() {
       g_store.settings.typingRefresh = (typing == 0 || typing == 1) ? typing : -1;
     } else if (k == "keyboardLayout") {
       g_store.settings.keyboardLayout = xcore::keyLayoutIndex(v.c_str()) >= 0 ? v : "us";
+    } else if (k == "markdownFormat") {
+      g_store.settings.markdownFormat = std::atoi(v.c_str()) != 0;
+    } else if (k == "markdownRaw") {
+      g_store.settings.markdownRaw = std::atoi(v.c_str()) != 0;
     } else if (k == "tz") {
       const std::string decoded = hexDecode(v);
       if (!decoded.empty()) g_store.tz = decoded;
@@ -543,6 +551,7 @@ void ensureLoaded() {
         n.savedAt = static_cast<uint32_t>(std::strtoul(parts[3].c_str(), nullptr, 10));
         n.syncedAt = static_cast<uint32_t>(std::strtoul(parts[4].c_str(), nullptr, 10));
         n.syncedWords = static_cast<uint32_t>(std::strtoul(parts[5].c_str(), nullptr, 10));
+        n.markdown = parts.size() >= 7 && std::atoi(parts[6].c_str()) != 0;
         if (!n.name.empty()) g_store.notes.push_back(std::move(n));
       }
     }
@@ -1114,6 +1123,11 @@ SelfTest selfTest(int) { return {}; }
 
 bool noteExists(const std::string& name) { return findNote(name) != nullptr; }
 
+bool noteIsMarkdown(const std::string& name) {
+  if (const StoredNote* n = findNote(name)) return n->markdown;
+  return g_store.settings.markdownFormat;
+}
+
 std::vector<std::string> listNotes() {
   ensureLoaded();
   std::vector<std::string> names;
@@ -1123,10 +1137,21 @@ std::vector<std::string> listNotes() {
   return names;
 }
 
-LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
+LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown) {
   buf.clear();
   const StoredNote* n = findNote(name);
   if (!n) return LoadResult::NotFound;
+
+  if (n->markdown) {
+    if (!n->rtf.empty() && !buf.insert(0, n->rtf.data(), n->rtf.size())) {
+      buf.clear();
+      return LoadResult::TooLarge;
+    }
+    if (!rawMarkdown) xcore::importMarkdown(buf);
+    g_store.settings.lastNote = name;
+    pushStateToJs();
+    return LoadResult::Ok;
+  }
 
   struct Ctx {
     xcore::TextBuffer* buf;
@@ -1151,16 +1176,30 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf) {
 
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   ensureLoaded();
-  std::string rtf = serializeRtf(buf);
-  const uint32_t words = countWordsInRtf(rtf);
   StoredNote* n = findNote(name);
+  const bool isMd = n ? n->markdown : g_store.settings.markdownFormat;
+  std::string body;
+  uint32_t words = 0;
+  if (isMd) {
+    xcore::writeMarkdown(
+        buf,
+        [](void* p, const char* data, size_t len) { static_cast<std::string*>(p)->append(data, len); },
+        &body);
+    WordCounter w;
+    countWords(w, body.data(), body.size());
+    words = w.words;
+  } else {
+    body = serializeRtf(buf);
+    words = countWordsInRtf(body);
+  }
   if (n) {
-    n->rtf = std::move(rtf);
+    n->rtf = std::move(body);
     n->words = words;
   } else {
     StoredNote created;
     created.name = name;
-    created.rtf = std::move(rtf);
+    created.rtf = std::move(body);
+    created.markdown = isMd;
     created.words = words;
     g_store.notes.push_back(std::move(created));
   }

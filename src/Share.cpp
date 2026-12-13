@@ -333,14 +333,7 @@ void beginUpload(const String& sentName) {
     name = xs::noteUploadName(name);
     if (name.empty()) return failUpload(400, "Notes are .rtf, .md or .txt files, with a name in plain letters.");
     const std::string base = xs::noteBaseName(name);
-    if (endsWithNoCase(name, ".md")) {
-      // It becomes a note of that name; one that exists is not replaced by a
-      // conversion.
-      if (storage::noteExists(base)) return failUpload(409, "There is already a note of that name.");
-      g_up.markdown = true;
-    } else {
-      g_up.noteBase = base;
-    }
+    g_up.noteBase = base;
   }
   FsFile d = SdMan.open(dir.c_str());
   const bool dirOk = d && d.isDirectory();
@@ -416,7 +409,10 @@ void handleUploadData() {
 // The path of a note's file named by a request, if it is one.
 bool notePathArg(std::string* path, std::string* name) {
   xs::Area area;
-  if (!pathArg("path", path, &area) || area != xs::Area::Notes || !endsWithNoCase(*path, ".rtf")) return false;
+  if (!pathArg("path", path, &area) || area != xs::Area::Notes ||
+      !(endsWithNoCase(*path, ".rtf") || endsWithNoCase(*path, ".md"))) {
+    return false;
+  }
   if (equalsNoCase(xs::parentOf(*path), xs::kNotesDir) == false) return false;
   *name = xs::noteBaseName(xs::nameOf(*path));
   return !name->empty();
@@ -462,6 +458,23 @@ void handleNoteGet() {
     return reply(404, "That note is no longer on the card.");
   }
   NoteOut o;
+  if (endsWithNoCase(path, ".md")) {
+    f.close();
+    xcore::TextBuffer tmp;
+    if (!tmp.allocate(96 * 1024) || storage::loadNote(name, tmp, false) != storage::LoadResult::Ok) {
+      return reply(500, "Could not read note.");
+    }
+    for (size_t pos = 0;;) {
+      const xcore::TextBuffer::Span sp = tmp.span(pos);
+      if (sp.len == 0) break;
+      noteSink(&o, sp.data, sp.len);
+      pos += sp.len;
+    }
+    noteFlush(o);
+    g_server->sendContent("");
+    ++g_act.sent;
+    return;
+  }
   xcore::rtf::Reader reader(noteSink, &o);
   char chunk[512];
   bool first = true;

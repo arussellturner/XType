@@ -84,4 +84,12 @@ namespace xcore {
 // formatting; everything else stays as the text it is.
 void importMarkdown(TextBuffer& buf);
 
+// Writes a note (internal rich-text format, or already-plain Markdown) as
+// standard Markdown text.
+void writeMarkdown(const TextBuffer& buf, rtf::Sink sink, void* ctx);
+
+// Converts an internal rich-text note to raw Markdown text in place. Returns
+// false (leaving buf unchanged) if the Markdown text does not fit in buf.
+bool exportMarkdown(TextBuffer& buf);
+
 }  // namespace xcore

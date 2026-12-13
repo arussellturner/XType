@@ -629,4 +629,118 @@ void importMarkdown(TextBuffer& buf) {
   }
 }
 
+void writeMarkdown(const TextBuffer& buf, rtf::Sink sink, void* ctx) {
+  auto emitStr = [&](const char* s, size_t n) {
+    if (n > 0) sink(ctx, s, n);
+  };
+  auto emitLit = [&](const char* s) { emitStr(s, std::strlen(s)); };
+  auto closeStyles = [&](uint8_t mask) {
+    if (mask & rt::kCode) emitLit("`");
+    if (mask & rt::kUnderline) emitLit("</u>");
+    if (mask & rt::kItalic) emitLit("*");
+    if (mask & rt::kBold) emitLit("**");
+  };
+  auto openStyles = [&](uint8_t mask) {
+    if (mask & rt::kBold) emitLit("**");
+    if (mask & rt::kItalic) emitLit("*");
+    if (mask & rt::kUnderline) emitLit("<u>");
+    if (mask & rt::kCode) emitLit("`");
+  };
+
+  const size_t n = buf.size();
+  size_t pos = 0;
+  int numbered = 0;
+  while (pos < n) {
+    size_t end = pos;
+    while (end < n && buf.at(end) != '\n') ++end;
+
+    size_t i = pos;
+    bool skipBody = false;
+    if (i < end && rt::isKindCode(buf.at(i))) {
+      const auto kind = static_cast<rt::Kind>(buf.at(i));
+      ++i;
+      if (kind != rt::Kind::Numbered) numbered = 0;
+      switch (kind) {
+        case rt::Kind::Heading1:
+          emitLit("# ");
+          break;
+        case rt::Kind::Heading2:
+          emitLit("## ");
+          break;
+        case rt::Kind::Heading3:
+          emitLit("### ");
+          break;
+        case rt::Kind::Bullet:
+          emitLit("- ");
+          break;
+        case rt::Kind::Numbered: {
+          char num[16];
+          const int len = snprintf(num, sizeof(num), "%d. ", ++numbered);
+          if (len > 0) emitStr(num, static_cast<size_t>(len));
+          break;
+        }
+        case rt::Kind::Quote:
+          emitLit("> ");
+          break;
+        case rt::Kind::Rule:
+          emitLit("---");
+          skipBody = true;
+          break;
+        default:
+          break;
+      }
+    } else {
+      numbered = 0;
+    }
+
+    if (!skipBody) {
+      uint8_t curStyle = 0;
+      char chunk[128];
+      size_t chunkLen = 0;
+      auto flush = [&]() {
+        if (chunkLen > 0) {
+          emitStr(chunk, chunkLen);
+          chunkLen = 0;
+        }
+      };
+      for (; i < end; ++i) {
+        const char c = buf.at(i);
+        if (rt::isStyleCode(c)) {
+          flush();
+          const uint8_t next = rt::styleBits(c);
+          closeStyles(static_cast<uint8_t>(curStyle & ~next));
+          openStyles(static_cast<uint8_t>(next & ~curStyle));
+          curStyle = next;
+          continue;
+        }
+        if (rt::isKindCode(c)) continue;
+        chunk[chunkLen++] = c;
+        if (chunkLen == sizeof(chunk)) flush();
+      }
+      flush();
+      closeStyles(curStyle);
+    }
+
+    if (end < n) {
+      emitLit("\n");
+      pos = end + 1;
+    } else {
+      pos = end;
+    }
+  }
+}
+
+bool exportMarkdown(TextBuffer& buf) {
+  std::string out;
+  out.reserve(buf.size() + 64);
+  writeMarkdown(
+      buf,
+      [](void* p, const char* data, size_t len) { static_cast<std::string*>(p)->append(data, len); },
+      &out);
+  if (out.size() > buf.capacity()) return false;
+  buf.clear();
+  if (!out.empty() && !buf.insert(0, out.data(), out.size())) return false;
+  return true;
+}
+
 }  // namespace xcore

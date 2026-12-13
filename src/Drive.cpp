@@ -30,6 +30,7 @@ constexpr const char* kUploadUrl = "https://www.googleapis.com/upload/drive/v3/f
 constexpr const char* kFolderName = "XType";
 constexpr const char* kFolderMime = "application/vnd.google-apps.folder";
 constexpr const char* kNoteMime = "application/rtf";
+constexpr const char* kMarkdownMime = "text/markdown";
 constexpr const char* kNoteFormat = "rtf";  // what the files recorded in the manifest hold
 constexpr const char* kForm = "application/x-www-form-urlencoded";
 constexpr const char* kJson = "application/json; charset=UTF-8";
@@ -362,12 +363,12 @@ net::Response api(Session& s, const char* method, const String& url, const char*
   return r;
 }
 
-net::Response apiUpload(Session& s, const String& url, FsFile& file, size_t size) {
-  net::Response r = net::upload("PATCH", url, s.accessToken, kNoteMime, file, size);
+net::Response apiUpload(Session& s, const String& url, const char* mime, FsFile& file, size_t size) {
+  net::Response r = net::upload("PATCH", url, s.accessToken, mime, file, size);
   if (r.status == 401) {
     ErrorInfo ignored;
     if (refreshAccess(s, ignored) == RefreshOutcome::Ok && file.seekSet(0)) {
-      r = net::upload("PATCH", url, s.accessToken, kNoteMime, file, size);
+      r = net::upload("PATCH", url, s.accessToken, mime, file, size);
     }
   }
   return r;
@@ -492,7 +493,9 @@ void loadManifest(JsonDocument& manifest) {
 // Uploads one note. Returns true on success and records it in the manifest.
 bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, const std::string& name, uint32_t crc,
                 uint32_t size, ErrorInfo& err) {
-  const String driveName = String(name.c_str()) + ".rtf";
+  const bool isMd = storage::noteIsMarkdown(name);
+  const char* mime = isMd ? kMarkdownMime : kNoteMime;
+  const String driveName = String(name.c_str()) + (isMd ? ".md" : ".rtf");
   JsonObject files = manifest["files"].as<JsonObject>();
   String id = files[name.c_str()]["id"] | "";
 
@@ -521,7 +524,7 @@ bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, cons
                            " in parents and trashed = false";
       id = findOne(s, query, ok, err);
       if (!ok) return false;
-      if (!id.length()) id = createFile(s, driveName, kNoteMime, folderId, err);
+      if (!id.length()) id = createFile(s, driveName, mime, folderId, err);
       if (!id.length()) return false;
     }
     FsFile f = SdMan.open(storage::notePath(name).c_str(), O_RDONLY);
@@ -531,7 +534,7 @@ bool uploadNote(Session& s, JsonDocument& manifest, const String& folderId, cons
       return false;
     }
     const String url = String(kUploadUrl) + "/" + enc(id) + "?uploadType=media&fields=id";
-    const net::Response r = apiUpload(s, url, f, size);
+    const net::Response r = apiUpload(s, url, mime, f, size);
     f.close();
     if (r.ok()) {
       JsonObject entry = files[name.c_str()].to<JsonObject>();  // also clears a pending rename
