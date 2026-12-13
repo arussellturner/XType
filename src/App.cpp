@@ -1824,7 +1824,7 @@ void App::mainMenuText() {
       entries.push_back({Recent, name});
       // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
       // moves parts to a further line when they do not fit on one.
-      menu.add(name, {}, true, formatNoteDetail(info));
+      menu.add(name, storage::noteIsMarkdown(name) ? ".md" : ".rtf", true, formatNoteDetail(info));
     }
     add(AllNotes, "All notes", ">");
     add(FontSettings, "Settings", ">");
@@ -2717,32 +2717,68 @@ void App::newNote() {
     fallback = "Untitled " + std::to_string(n);
     if (!storage::noteExists(fallback)) break;
   }
-  char prompt[160];
-  snprintf(prompt, sizeof(prompt), "Type a name and press Enter. Leave it empty to use \"%s\".", fallback.c_str());
 
-  ui::TextField field;
-  field.maxLen = xcore::kMaxNoteNameLen;
+  std::string name = fallback;
+  bool asMarkdown = settings_.markdownFormat;
+  enum Item { EditName, ToggleFormat, Create };
+  int selected = EditName;
+  hw::Refresh nextMode = hw::Refresh::Clean;
+
   for (;;) {
-    if (!textEntry("New note", prompt, field, "Create")) return;
-    std::string name = xcore::sanitizeNoteName(field.text);
-    if (field.text.empty()) name = fallback;
-    if (name.empty()) {
-      message("Name not usable", "Use letters, digits, spaces or simple punctuation in the name.");
+    ui::Menu menu;
+    menu.title = "New note";
+    menu.add("Name", name);
+    menu.add("File format", asMarkdown ? "Markdown (.md)" : "Rich Text (.rtf)");
+    menu.add("Create note");
+    menu.items.back().boxed = true;
+    menu.items.back().plus = true;
+    menu.selected = selected;
+
+    const int i = runMenu(menu, "Select", nullptr, {}, nullptr, nextMode);
+    if (i < 0) return;
+    selected = i;
+    if (i == EditName) {
+      char prompt[160];
+      snprintf(prompt, sizeof(prompt), "Type a name and press Enter. Leave it empty to use \"%s\".", fallback.c_str());
+      ui::TextField field;
+      field.maxLen = xcore::kMaxNoteNameLen;
+      if (name != fallback) field.text = name;
+      if (textEntry("Note name", prompt, field, "OK")) {
+        std::string typed = xcore::sanitizeNoteName(field.text);
+        if (field.text.empty()) {
+          name = fallback;
+          selected = Create;
+        } else if (typed.empty()) {
+          message("Name not usable", "Use letters, digits, spaces or simple punctuation in the name.");
+        } else if (storage::noteExists(typed)) {
+          message("Name already used", "A note with that name already exists. Pick another name, or open the existing "
+                                       "note from \"All notes\".");
+        } else {
+          name = std::move(typed);
+          selected = Create;
+        }
+      }
+      nextMode = hw::Refresh::Clean;
       continue;
     }
+    if (i == ToggleFormat) {
+      asMarkdown = !asMarkdown;
+      nextMode = hw::Refresh::Fast;
+      continue;
+    }
+    // Create
     if (storage::noteExists(name)) {
       message("Name already used", "A note with that name already exists. Pick another name, or open the existing "
                                    "note from \"All notes\".");
+      selected = EditName;
+      nextMode = hw::Refresh::Clean;
       continue;
     }
     if (!closeNoteSafely()) return;
-    // Create the (empty) file right away so the note exists even if nothing is typed.
-    xcore::TextBuffer empty;
-    if (!empty.allocate(16) || !storage::saveNote(name, empty)) {
+    if (!storage::createNote(name, asMarkdown)) {
       message("Could not create note", "Writing to the SD card failed. Check that the card is seated and not full.");
       return;
     }
-    empty.release();
     storage::recordSaved(name, 0, storage::now());
     wantEditor_ = openNote(name, 0);
     return;
@@ -2761,7 +2797,7 @@ void App::openNoteMenu() {
   for (size_t k = 0; k < names.size(); ++k) {
     storage::NoteInfo info = infos[k];
     if (names[k] == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());
-    menu.add(names[k], {}, true, formatNoteDetail(info));
+    menu.add(names[k], storage::noteIsMarkdown(names[k]) ? ".md" : ".rtf", true, formatNoteDetail(info));
     if (names[k] == noteName_) menu.selected = static_cast<int>(k);
   }
   const int i = runMenu(menu, "Open");

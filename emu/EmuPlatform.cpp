@@ -1207,6 +1207,22 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   return true;
 }
 
+bool createNote(const std::string& name, bool asMarkdown) {
+  ensureLoaded();
+  if (findNote(name)) return false;
+  xcore::TextBuffer empty;
+  if (!empty.allocate(16)) return false;
+  StoredNote created;
+  created.name = name;
+  created.markdown = asMarkdown;
+  created.rtf = asMarkdown ? std::string() : serializeRtf(empty);
+  created.words = 0;
+  g_store.notes.push_back(std::move(created));
+  saveStore();
+  pushStateToJs();
+  return true;
+}
+
 bool hasMarkdownNotes() { return false; }
 int convertMarkdownNotes(xcore::TextBuffer&) { return 0; }
 

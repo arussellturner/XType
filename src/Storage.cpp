@@ -704,6 +704,17 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   return false;
 }
 
+bool createNote(const std::string& name, bool asMarkdown) {
+  const std::string path = std::string(kNotesDir) + "/" + name + (asMarkdown ? kOldExt : kExt);
+  xcore::TextBuffer empty;
+  if (!empty.allocate(16)) return false;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (writeNoteVerified(path, empty, asMarkdown)) return true;
+    Serial.printf("[sd] creating %s failed (attempt %d)\n", path.c_str(), attempt + 1);
+  }
+  return false;
+}
+
 namespace {
 std::vector<std::string> listMarkdownNotes() {
   std::vector<std::string> names;

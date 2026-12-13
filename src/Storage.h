@@ -51,6 +51,9 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMar
 // Writes the note as Rich Text (.rtf) or Markdown (.md) via a temporary file so
 // a power cut cannot leave a half-written note in place of the previous version.
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
+// Creates a new empty note explicitly in Markdown (.md) or Rich Text (.rtf),
+// independent of the global default setting.
+bool createNote(const std::string& name, bool asMarkdown);
 // Words in a note file.
 uint32_t countWordsInFile(const std::string& path);
 // Notes of earlier versions were Markdown (.md) files. Converts each to Rich

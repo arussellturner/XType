@@ -1273,7 +1273,13 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const int maxTextW = area.x + cardW - kCardPadX - labelX;
       const int baseline = y + kCardPadY + f.ascent;
       drawNoteIcon(c, area.x + kCardPadX, baseline - kNoteIconH, fg);
-      c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), maxTextW, fg);
+      int titleMaxW = maxTextW;
+      if (!it.value.empty() && it.value != ">") {
+        const int tagW = df.textWidth(it.value.c_str());
+        c.drawText(df, area.x + cardW - kCardPadX - tagW, baseline, it.value.c_str(), fg);
+        titleMaxW -= tagW + 10;
+      }
+      c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), titleMaxW, fg);
       if (!it.detail.empty()) {
         int detailBase = y + kCardPadY + f.lineHeight + 4 + df.ascent;
         for (const std::string& line : detailOf(it)) {
@@ -1369,9 +1375,19 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       rightUsed += kTriW + 12;
     }
     if (hasValue) {
-      const int valueW = f.textWidth(it.value.c_str());
-      c.drawText(f, area.x + area.width - rightUsed - valueW, baseline, it.value.c_str());
-      rightUsed += valueW + 16;
+      if (it.note) {
+        // Small file-format tag (e.g. ".rtf" / ".md") tucked into the upper right
+        // of the note card, just left of the dog-eared corner fold.
+        const int tagW = df.textWidth(it.value.c_str());
+        const int tagX = area.x + area.width - 1 - kNoteFold - 6 - tagW;
+        const int tagY = (y + 2) + 4 + df.ascent;
+        c.drawText(df, tagX, tagY, it.value.c_str());
+        rightUsed = kNoteFold + 6 + tagW + 10;
+      } else {
+        const int valueW = f.textWidth(it.value.c_str());
+        c.drawText(f, area.x + area.width - rightUsed - valueW, baseline, it.value.c_str());
+        rightUsed += valueW + 16;
+      }
     }
     const int labelX = labelXOf(it);
     if (it.home) drawHomeIcon(c, area.x + labelIndent, baseline - kHomeIconH + 1);
@@ -1390,7 +1406,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       drawRowIcon(c, it.icon, labelX - kRowIconW - 8, cy - kRowIconH / 2);
     }
     c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
-                       area.x + area.width - labelX - rightUsed - (it.note ? kNoteFold + 2 : 0));
+                       area.x + area.width - labelX - (it.note && hasValue ? rightUsed : rightUsed + (it.note ? kNoteFold + 2 : 0)));
     if (!it.detail.empty()) {
       int detailBase = textTop + rowH - rowPad + 2 + df.ascent;
       const int detailRight = area.x + area.width - (it.note ? kNoteBoxPad : 0);
