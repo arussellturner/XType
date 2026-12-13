@@ -940,7 +940,7 @@ test("the flasher page works once a device is connected, and shows the log while
   }
 });
 
-test("the flasher log is in the Connect & Flash box, under the Flash button and the progress bar", () => {
+test("the flasher log is in the Flash box, under the Flash button and the progress bar", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const button = html.indexOf('id="btn-flash"');
   const progress = html.indexOf('id="progress-wrap"');
@@ -948,11 +948,48 @@ test("the flasher log is in the Connect & Flash box, under the Flash button and 
   const boxEnd = html.indexOf("</section>", button);
   const moreTools = html.indexOf('id="more-tools"');
   assert.ok(button >= 0 && progress > button && log > progress, "the order is: Flash button, progress bar, log");
-  assert.ok(log < boxEnd && boxEnd < moreTools, "the log is inside the Connect & Flash box, above More tools");
+  assert.ok(log < boxEnd && boxEnd < moreTools, "the log is inside the Flash box, above More tools");
   assert.equal(html.split('id="log-accordion"').length, 2, "one log on the page");
   assert.ok(html.indexOf('id="log-output"') > log && html.indexOf('id="btn-copy-log"') > log);
   // It starts closed, and is opened by the script when work on the device starts.
   const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   assert.match(js, /async function runFlashMode\(mode\) \{[\s\S]*?try \{\s*updateUI\(\);\s*showLog\(\);/);
   assert.match(js, /async function runFullBackup\(\) \{[\s\S]*?try \{\s*updateUI\(\);\s*showLog\(\);/);
+});
+
+test("the flasher goes: connect, select the device, select the firmware, flash", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const at = (needle) => {
+    const i = html.indexOf(needle);
+    assert.ok(i >= 0, `missing ${needle}`);
+    return i;
+  };
+  const steps = [
+    at('<h2 id="step-connect-heading">1. Connect your device</h2>'),
+    at('id="btn-connect"'),
+    at('id="device-info"'),
+    at('id="connect-progress-wrap"'),
+    at('id="connect-err"'),
+    at('<h2 id="step-device-heading">2. Select the device you just connected</h2>'),
+    at('id="tab-x3"'),
+    at('id="tab-x4pro"'),
+    at('<h2 id="step-mode-heading">3. Select the firmware you want</h2>'),
+    at('id="mode-dual"'),
+    at('id="mode-standalone"'),
+    at('<h2 id="step-flash-heading">4. Flash my device</h2>'),
+    at('id="btn-flash"'),
+    at('id="progress-wrap"'),
+    at('id="status-ok"'),
+    at('id="log-accordion"'),
+    at('id="more-tools"'),
+  ];
+  for (let i = 1; i < steps.length; i++) assert.ok(steps[i] > steps[i - 1], `out of order at item ${i}`);
+  assert.ok(at('id="connection-badge"') < at('id="btn-connect"'), "whether a device is connected is said in step 1");
+  // What connecting has to say is said in step 1; what flashing has to say, in step 4.
+  const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  const connect = /async function connectDevice\(useFilters\) \{[\s\S]*?\n\}\n/.exec(js)[0];
+  assert.match(connect, /progressAt = "connect-";/);
+  assert.ok(connect.includes('"connect-err"') && !connect.includes('"status-err"'));
+  assert.match(connect, /finally \{\s*progressAt = "";/);
+  assert.ok(!/selected above|tab above/.test(js), "the device is no longer chosen above the Connect button");
 });

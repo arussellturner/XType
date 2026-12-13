@@ -488,6 +488,11 @@ a:hover {
   word-break: break-word;
 }
 
+/* Step 4's box starts with the Flash button. */
+.panel > .flash-actions:first-child {
+  margin-top: 0;
+}
+
 .flash-actions {
   margin-top: 18px;
   display: flex;

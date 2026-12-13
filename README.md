@@ -71,13 +71,13 @@ few edge cases not yet exercised.
 
 Open **[https://xtype.aboutrussell.com/](https://xtype.aboutrussell.com/)**:
 
-1. Choose **Xteink X3**, **Xteink X4 v1 (USB-C)**, **Xteink X4 v2 ("Classic")** *(Beta — not device tested)*, or **Xteink X4 Pro**. *(Before flashing
+1. **Connect your device**: plug it in via USB (USB-C, or the magnetic pogo adapter on X4 v2 ("Classic"); hold power ~1 s if asleep), click **Connect via
+   USB**, and verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout.
+2. **Select the device you just connected**: **Xteink X3**, **Xteink X4 v1 (USB-C)**, **Xteink X4 v2 ("Classic")** *(Beta — not device tested)*, or **Xteink X4 Pro**. *(Before flashing
    an X3, X4 v2 ("Classic"), or X4 Pro for the first time, expand **More tools** and download
    a **16 MB flash backup** first.)*
-2. Choose **Dual Boot: XType + CrossPoint** (recommended) or **XType Only**.
-3. Plug your device in via USB (USB-C, or the magnetic pogo adapter on X4 v2 ("Classic"); hold power ~1 s if asleep), click **Connect via
-   USB**, verify the detected chip (`ESP32-C3` or `ESP32-S3`) and layout, and
-   click **Flash**.
+3. **Select the firmware you want**: **Dual Boot: XType + CrossPoint** (recommended) or **XType Only**.
+4. **Flash my device**: click the **Flash my … with …** button. The log under it opens and shows each step.
 
 All firmware binaries are verified with SHA-256 before flashing and checked by
 on-chip MD5 after writing; existing SD card files and NVS settings (Wi-Fi,

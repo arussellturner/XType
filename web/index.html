@@ -57,9 +57,60 @@
 
       <div class="banner banner-err hidden" id="manifest-error" role="alert"></div>
 
+      <section class="section" aria-labelledby="step-connect-heading">
+        <div class="section-header">
+          <h2 id="step-connect-heading">1. Connect your device</h2>
+          <span class="badge" id="connection-badge">Not connected</span>
+        </div>
+
+        <div class="panel">
+          <div class="connect-row">
+            <button type="button" class="btn btn-primary" id="btn-connect">Connect via USB</button>
+            <button type="button" class="btn hidden" id="btn-disconnect">Disconnect</button>
+            <button type="button" class="btn-link" id="btn-connect-all">Port not listed? Show all serial ports</button>
+          </div>
+          <p class="help-hint">
+            Plug the device into your computer with a USB data cable (USB-C, or the magnetic pogo adapter on X4 v2 ("Classic")).
+            If it is asleep, hold the power button for about 1 second to wake it before clicking Connect.
+          </p>
+
+          <div class="device-info hidden" id="device-info">
+            <div>
+              <div class="kv-label">Detected Chip</div>
+              <div class="kv-value" id="info-chip">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Flash &amp; MAC</div>
+              <div class="kv-value" id="info-flash">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Current Partition Layout</div>
+              <div class="kv-value" id="info-layout">—</div>
+            </div>
+            <div>
+              <div class="kv-label">Safety Check</div>
+              <div class="kv-value" id="info-safety">—</div>
+            </div>
+          </div>
+
+          <div class="progress-wrap hidden" id="connect-progress-wrap">
+            <div class="progress-top">
+              <strong id="connect-progress-label">Connecting…</strong>
+              <span class="progress-pct" id="connect-progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="connect-progress-fill"></div>
+            </div>
+            <div class="progress-detail" id="connect-progress-detail"></div>
+          </div>
+
+          <div class="banner banner-err hidden" id="connect-err" role="alert"></div>
+        </div>
+      </section>
+
       <section class="section" aria-labelledby="step-device-heading">
         <div class="section-header">
-          <h2 id="step-device-heading">1. Select Device</h2>
+          <h2 id="step-device-heading">2. Select the device you just connected</h2>
         </div>
         <div class="device-tabs" role="tablist" aria-label="Device model">
           <button type="button" class="device-tab" id="tab-x3" data-device="x3" role="tab" aria-selected="false">
@@ -136,7 +187,7 @@
 
       <section class="section" aria-labelledby="step-mode-heading">
         <div class="section-header">
-          <h2 id="step-mode-heading">2. Choose Firmware Setup</h2>
+          <h2 id="step-mode-heading">3. Select the firmware you want</h2>
         </div>
         <div class="mode-grid">
           <button type="button" class="mode-card selected" id="mode-dual" data-mode="dual">
@@ -179,40 +230,10 @@
 
       <section class="section" aria-labelledby="step-flash-heading">
         <div class="section-header">
-          <h2 id="step-flash-heading">3. Connect &amp; Flash</h2>
-          <span class="badge" id="connection-badge">Not connected</span>
+          <h2 id="step-flash-heading">4. Flash my device</h2>
         </div>
 
         <div class="panel">
-          <div class="connect-row">
-            <button type="button" class="btn btn-primary" id="btn-connect">Connect via USB</button>
-            <button type="button" class="btn hidden" id="btn-disconnect">Disconnect</button>
-            <button type="button" class="btn-link" id="btn-connect-all">Port not listed? Show all serial ports</button>
-          </div>
-          <p class="help-hint">
-            Plug the device into your computer with a USB data cable (USB-C, or the magnetic pogo adapter on X4 v2 ("Classic")).
-            If it is asleep, hold the power button for about 1 second to wake it before clicking Connect.
-          </p>
-
-          <div class="device-info hidden" id="device-info">
-            <div>
-              <div class="kv-label">Detected Chip</div>
-              <div class="kv-value" id="info-chip">—</div>
-            </div>
-            <div>
-              <div class="kv-label">Flash &amp; MAC</div>
-              <div class="kv-value" id="info-flash">—</div>
-            </div>
-            <div>
-              <div class="kv-label">Current Partition Layout</div>
-              <div class="kv-value" id="info-layout">—</div>
-            </div>
-            <div>
-              <div class="kv-label">Safety Check</div>
-              <div class="kv-value" id="info-safety">—</div>
-            </div>
-          </div>
-
           <div class="flash-actions">
             <button type="button" class="btn btn-primary btn-flash" id="btn-flash" disabled>
               Flash my <span class="flash-chip">X4 v1 (USB-C)</span> with <span class="flash-chip">Dual Boot: XType + CrossPoint</span>

@@ -160,20 +160,25 @@ function setBanner(id, message) {
 function clearFeedback() {
   setBanner("status-ok", "");
   setBanner("status-err", "");
+  setBanner("connect-err", "");
 }
 
+// Progress is shown where the work was started: in step 1 while connecting,
+// in step 4 (under the Flash button) for everything else.
+let progressAt = "";
+
 function setProgress(active, label = "", pct = 0, detail = "") {
-  const wrap = $("progress-wrap");
   if (!active) {
-    wrap.classList.add("hidden");
+    $("progress-wrap").classList.add("hidden");
+    $("connect-progress-wrap").classList.add("hidden");
     return;
   }
-  wrap.classList.remove("hidden");
-  $("progress-label").textContent = label;
+  $(`${progressAt}progress-wrap`).classList.remove("hidden");
+  $(`${progressAt}progress-label`).textContent = label;
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  $("progress-pct").textContent = `${clamped}%`;
-  $("progress-fill").style.width = `${clamped}%`;
-  $("progress-detail").textContent = detail;
+  $(`${progressAt}progress-pct`).textContent = `${clamped}%`;
+  $(`${progressAt}progress-fill`).style.width = `${clamped}%`;
+  $(`${progressAt}progress-detail`).textContent = detail;
 }
 
 function updateSizes() {
@@ -226,7 +231,7 @@ function safetyAssessment() {
   if (state.connectedChip !== expected.chip) {
     return {
       ok: false,
-      text: `Device mismatch: connected board is ${DEVICES[state.connectedDeviceId].label} (${state.connectedChip}), but ${expected.label} is selected above.`,
+      text: `Device mismatch: connected board is ${DEVICES[state.connectedDeviceId].label} (${state.connectedChip}), but ${expected.label} is selected in step 2.`,
     };
   }
   if (state.flashSize !== ESP32C3_EXPECTED_FLASH_SIZE) {
@@ -239,25 +244,25 @@ function safetyAssessment() {
   if (state.device === "x3" && layoutId === "launcher") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected above.",
+      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected in step 2.",
     };
   }
   if (state.device === "x4" && layoutId === "stock_x3") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected above.",
+      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected in step 2.",
     };
   }
   if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "launcher") {
     return {
       ok: true,
-      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 vs X4 v1 (USB-C) tab above)`,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 or X4 v1 (USB-C) in step 2)`,
     };
   }
   if (state.connectedChip === "ESP32-S3") {
     return {
       ok: true,
-      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X4 v2 ("Classic") vs X4 Pro tab above)`,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X4 v2 ("Classic") or X4 Pro in step 2)`,
     };
   }
   return { ok: true, text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize})` };
@@ -291,7 +296,7 @@ function updateUI() {
   updateSizes();
   updateDirectDownloads();
 
-  // "Flash my [device] with [setup]": what was chosen above, each in a box of its own.
+  // "Flash my [device] with [setup]": what was chosen in steps 2 and 3, each in a box of its own.
   const flashButton = $("btn-flash");
   const chip = (text) => {
     const el = document.createElement("span");
@@ -436,6 +441,7 @@ async function disconnectDevice() {
 
 async function connectDevice(useFilters) {
   clearFeedback();
+  progressAt = "connect-";
   setProgress(true, "Waiting for USB serial permission…", 0, "Select your device in the browser dialog.");
   let port;
   try {
@@ -444,8 +450,9 @@ async function connectDevice(useFilters) {
       : await navigator.serial.requestPort();
   } catch (err) {
     setProgress(false);
+    progressAt = "";
     if (err?.name !== "NotFoundError") {
-      setBanner("status-err", err?.message || String(err));
+      setBanner("connect-err", err?.message || String(err));
     }
     return;
   }
@@ -533,10 +540,11 @@ async function connectDevice(useFilters) {
     await disconnectDevice();
     setProgress(false);
     setBanner(
-      "status-err",
+      "connect-err",
       `Could not connect: ${errText}. Make sure the device is awake and no other serial monitor is open.`
     );
   } finally {
+    progressAt = "";
     state.busy = false;
     updateUI();
   }
