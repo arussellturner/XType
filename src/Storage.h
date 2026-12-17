@@ -148,6 +148,10 @@ struct Settings {
   // When editing a Markdown (.md) note: false = Rendered view, true = Plain text
   // view showing raw Markdown syntax.
   bool markdownRaw = false;
+  // Auto deep-sleep after inactivity, in minutes (2, 5, 10, 15, or 0 = Never).
+  int autoSleepMin = 5;
+  // X4 Pro: turn off the frontlight after inactivity, in minutes (1, 2, 3, or 0 = Never).
+  int backlightTimeoutMin = 2;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

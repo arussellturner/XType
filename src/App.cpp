@@ -24,7 +24,7 @@ namespace ui = xcore::ui;
 
 namespace {
 
-constexpr uint32_t kIdleSleepMs = 10UL * 60UL * 1000UL;
+constexpr uint32_t kBleIdleOffMs = 2UL * 60UL * 1000UL;  // turn BLE radio off if no keyboard connects for 2 min
 constexpr uint32_t kClockCheckpointMs = 10UL * 60UL * 1000UL;
 constexpr uint32_t kAutosaveIdleMs = 2500;   // save this long after the last keystroke
 constexpr uint32_t kAutosaveMaxMs = 20000;   // ...or this long into continuous typing
@@ -206,6 +206,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     }
     if (keyboard::pop(ev)) {
       hw::setPowerSaving(false);
+      wakeBacklight();
       lastInputMs_ = millis();
       if (isCmdChar(ev, 'r')) {
         if (!ev.repeat) hw::show(hw::Refresh::Clean);
@@ -216,6 +217,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     hw::TouchEvent tev;
     if (hw::pollTouch(tev)) {
       hw::setPowerSaving(false);
+      wakeBacklight();
       lastInputMs_ = millis();
       keyboard::cancelRepeat();
       if (hw::hasFrontlight() && !inBacklight_ && (tev.swipe || tev.holdEnd)) {
@@ -243,6 +245,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     }
     if (hw::pollButton(ev) || console::poll(ev)) {
       hw::setPowerSaving(false);
+      wakeBacklight();
       lastInputMs_ = millis();
       keyboard::cancelRepeat();
       if (ev.key == Key::BtnLight && hw::hasFrontlight() && !inBacklight_) {
@@ -261,7 +264,27 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
       }
       return true;
     }
-    if (millis() - lastInputMs_ > kIdleSleepMs) sleep(false);
+    if (settings_.autoSleepMin > 0 &&
+        millis() - lastInputMs_ > static_cast<uint32_t>(settings_.autoSleepMin) * 60UL * 1000UL) {
+      sleep(false);
+    }
+    if (!inBluetoothMenu_ && keyboard::running() && !keyboard::connected()) {
+      if (bleDisconnectedSinceMs_ == 0) bleDisconnectedSinceMs_ = millis() ? millis() : 1;
+      if (millis() - bleDisconnectedSinceMs_ >= kBleIdleOffMs) {
+        if (keyboard::end()) {
+          Serial.println("[bt] no keyboard after 2 min: radio off");
+          bleDisconnectedSinceMs_ = 0;
+        }
+      }
+    } else {
+      bleDisconnectedSinceMs_ = 0;
+    }
+    if (hw::hasFrontlight() && !inBacklight_ && !backlightAutoOff_ && settings_.backlightOn &&
+        settings_.backlightBrightness > 0 && settings_.backlightTimeoutMin > 0 &&
+        millis() - lastInputMs_ >= static_cast<uint32_t>(settings_.backlightTimeoutMin) * 60UL * 1000UL) {
+      hw::setFrontlight(false, settings_.backlightBrightness, settings_.backlightWarmth);
+      backlightAutoOff_ = true;
+    }
     if (millis() - start >= waitMs) return false;
     hw::idle();
     if (millis() - lastClockCheckpointMs_ > kClockCheckpointMs) {
@@ -294,8 +317,17 @@ void App::drawStatus(const char* left, const char* page, bool kbButton, bool kbA
   ui::drawStatusBar(hw::canvas(), left, battery, notices, page, kbButton, kbActive, backArrow, styleMask);
 }
 
+void App::wakeBacklight() {
+  if (!backlightAutoOff_) return;
+  backlightAutoOff_ = false;
+  if (hw::hasFrontlight()) {
+    hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
+  }
+}
+
 void App::backlightOverlay() {
   if (!hw::hasFrontlight() || inBacklight_) return;
+  wakeBacklight();
   inBacklight_ = true;
   Serial.println("[light] open");
   std::vector<uint8_t> saved;
@@ -2177,13 +2209,25 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, TypingRefresh };
+  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, AutoSleep, BacklightTimeout, TypingRefresh };
+  static const int kAutoSleepSteps[] = {2, 5, 10, 15, 0};
+  static const int kBacklightTimeoutSteps[] = {1, 2, 3, 0};
+  auto formatMinutes = [](int m) -> std::string {
+    if (m <= 0) return "Never";
+    return std::to_string(m) + " min";
+  };
+  auto nextIn = [](int cur, const int* arr, size_t n) {
+    for (size_t k = 0; k < n; ++k) {
+      if (arr[k] == cur) return arr[(k + 1) % n];
+    }
+    return arr[0];
+  };
   int selected = 0;
   hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
     ui::Menu menu;
     std::vector<Action> actions;
-    auto row = [&](Action a, const char* label, const char* value) {
+    auto row = [&](Action a, const char* label, const std::string& value) {
       menu.add(label, value);
       actions.push_back(a);
     };
@@ -2191,11 +2235,15 @@ void App::settingsMenuText() {
     row(Typeface, "Font", xcore::fontFamilyName(settings_.fontFamily));
     row(Size, "Font size", kSizeNames[settings_.fontSize]);
     row(Orient, "Orientation", xcore::orientationName(settings_.orientation));
-    row(Zone, "Time zone", timezoneShortName(storage::timezone()).c_str());
+    row(Zone, "Time zone", timezoneShortName(storage::timezone()));
     row(Layout, "Keyboard layout", xcore::keyLayout(keyboard::layout()).name);
     row(Format, "File format", settings_.markdownFormat ? "Markdown" : "Rich Text");
     if (settings_.markdownFormat) {
       row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
+    }
+    row(AutoSleep, "Auto-sleep", formatMinutes(settings_.autoSleepMin));
+    if (hw::hasFrontlight()) {
+      row(BacklightTimeout, "Backlight auto-off", formatMinutes(settings_.backlightTimeoutMin));
     }
     // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
     // one (a single, longer refresh). The last row, and only on the X4 Pro, so
@@ -2241,6 +2289,16 @@ void App::settingsMenuText() {
         } else {
           settings_.markdownRaw = !settings_.markdownRaw;
         }
+        nextMode = hw::Refresh::Fast;
+        break;
+      case AutoSleep:
+        settings_.autoSleepMin = nextIn(settings_.autoSleepMin, kAutoSleepSteps, sizeof(kAutoSleepSteps) / sizeof(int));
+        nextMode = hw::Refresh::Fast;
+        break;
+      case BacklightTimeout:
+        settings_.backlightTimeoutMin =
+            nextIn(settings_.backlightTimeoutMin, kBacklightTimeoutSteps, sizeof(kBacklightTimeoutSteps) / sizeof(int));
+        wakeBacklight();
         nextMode = hw::Refresh::Fast;
         break;
       case TypingRefresh:
@@ -2908,6 +2966,14 @@ void App::openNoteMenu() {
 // --- Bluetooth ---------------------------------------------------------------------------
 
 void App::bluetoothMenu() {
+  struct BtGuard {
+    bool& flag;
+    BtGuard(bool& f) : flag(f) { flag = true; }
+    ~BtGuard() { flag = false; }
+  } guard(inBluetoothMenu_);
+  if (!keyboard::running() && keyboard::hasPairedDevices()) {
+    keyboard::begin();
+  }
   struct BtAction {
     enum class Kind { Connected, Switch, Pair, Layout, Forget };
     Kind kind;

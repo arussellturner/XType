@@ -106,6 +106,7 @@ class App : private drive::Ui {
   void suspendNote();
   void resumeNote();
   void backlightOverlay();
+  void wakeBacklight();
 
   // --- drive::Ui -------------------------------------------------------------------
   void status(const char* line) override;
@@ -119,6 +120,9 @@ class App : private drive::Ui {
   bool oskVisible_ = false;
   bool selBarVisible_ = false;  // the selection bar is up: the text area ends above it
   bool inBacklight_ = false;
+  bool backlightAutoOff_ = false;
+  bool inBluetoothMenu_ = false;
+  uint32_t bleDisconnectedSinceMs_ = 0;
   std::string clipboard_;
 
   std::string noteName_;        // empty: no note open

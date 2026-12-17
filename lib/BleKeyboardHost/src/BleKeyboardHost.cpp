@@ -754,7 +754,9 @@ bool BleKeyboardHost::begin(const char* hostName) {
   // interval 1.25ms, timeout 10ms) so a slow page render can't sever the connection.
   // Peripheral-initiated updates are still rejected (see onConnParamsUpdateRequest), so
   // these host-chosen params hold for the life of the link.
-  g_client->setConnectionParams(/*minInterval=*/12, /*maxInterval=*/24, /*latency=*/0, /*timeout=*/800);
+  // Latency 4 lets the keyboard skip empty polls while idle (saving battery)
+  // while still delivering keypresses on the next 15-30 ms interval.
+  g_client->setConnectionParams(/*minInterval=*/12, /*maxInterval=*/24, /*latency=*/4, /*timeout=*/800);
   g_client->setClientCallbacks(&g_clientCb, false);
 
   xTaskCreate(connTaskFn, "ble-conn", 4096, nullptr, 3, &g_connTask);

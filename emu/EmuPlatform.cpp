@@ -344,6 +344,8 @@ void saveStore() {
   out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
   out += "markdownFormat=" + std::to_string(g_store.settings.markdownFormat ? 1 : 0) + "\n";
   out += "markdownRaw=" + std::to_string(g_store.settings.markdownRaw ? 1 : 0) + "\n";
+  out += "autoSleepMin=" + std::to_string(g_store.settings.autoSleepMin) + "\n";
+  out += "backlightTimeoutMin=" + std::to_string(g_store.settings.backlightTimeoutMin) + "\n";
   out += "tz=" + hexEncode(g_store.tz) + "\n";
   out += "driveSignedIn=" + std::to_string(g_store.driveSignedIn ? 1 : 0) + "\n";
   out += "driveLastSyncedAt=" + std::to_string(g_store.driveLastSyncedAt) + "\n";
@@ -517,6 +519,12 @@ void ensureLoaded() {
       g_store.settings.markdownFormat = std::atoi(v.c_str()) != 0;
     } else if (k == "markdownRaw") {
       g_store.settings.markdownRaw = std::atoi(v.c_str()) != 0;
+    } else if (k == "autoSleepMin") {
+      const int m = std::atoi(v.c_str());
+      if (m == 0 || m == 2 || m == 5 || m == 10 || m == 15) g_store.settings.autoSleepMin = m;
+    } else if (k == "backlightTimeoutMin") {
+      const int m = std::atoi(v.c_str());
+      if (m == 0 || m == 1 || m == 2 || m == 3) g_store.settings.backlightTimeoutMin = m;
     } else if (k == "tz") {
       const std::string decoded = hexDecode(v);
       if (!decoded.empty()) g_store.tz = decoded;

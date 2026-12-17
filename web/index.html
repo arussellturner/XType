@@ -884,6 +884,15 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
         <div class="accordion-body">
           <p class="kb-intro">Newest first. Updates from before December 10 are listed by their date.</p>
           <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.16</strong> &middot; December 16, 2026 &middot; for every device</h3>
+            <ul class="news-list">
+              <li><strong>Longer battery life with Auto-sleep.</strong> Under <strong>Settings</strong>, <strong>Auto-sleep</strong> now defaults to 5 minutes (you can pick 2, 5, 10, 15 minutes, or Never).</li>
+              <li><strong>Smarter Bluetooth power.</strong> If no keyboard connects after 2 minutes, Bluetooth turns off automatically to save power (opening <strong>Keyboard</strong> wakes it back up). Connected keyboards also use less power between keystrokes.</li>
+              <li><strong>X4 Pro backlight timer.</strong> Under <strong>Settings</strong> on the X4 Pro, <strong>Backlight auto-off</strong> lets you turn off the screen light after 1, 2, or 3 minutes of pause (or Never); the next tap or keypress turns it right back on.</li>
+            </ul>
+            <p class="kb-foot">Checked by automated tests across all devices; not yet tried on a real device.</p>
+          </div>
+          <div class="news-version">
             <h3 class="news-title"><strong>Version v2026.12.13.6</strong> &middot; December 13, 2026 &middot; for every device</h3>
             <ul class="news-list">
               <li><strong>Removed &ldquo;Exit to Launcher&rdquo;.</strong> The home menu now only shows <strong>Switch to CrossPoint</strong> (when dual boot is installed), matching CrossPoint&rsquo;s <strong>Switch to XType</strong>.</li>

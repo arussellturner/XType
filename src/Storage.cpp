@@ -822,6 +822,14 @@ Settings loadSettings() {
   s.keyboardLayout = xcore::keyLayoutIndex(layout) >= 0 ? layout : "us";
   s.markdownFormat = doc["markdownFormat"] | false;
   s.markdownRaw = doc["markdownRaw"] | false;
+  const int autoSleep = doc["autoSleepMin"] | s.autoSleepMin;
+  if (autoSleep == 0 || autoSleep == 2 || autoSleep == 5 || autoSleep == 10 || autoSleep == 15) {
+    s.autoSleepMin = autoSleep;
+  }
+  const int blTimeout = doc["backlightTimeoutMin"] | s.backlightTimeoutMin;
+  if (blTimeout == 0 || blTimeout == 1 || blTimeout == 2 || blTimeout == 3) {
+    s.backlightTimeoutMin = blTimeout;
+  }
   g_defaultMarkdown = s.markdownFormat;
   return s;
 }
@@ -843,6 +851,8 @@ bool saveSettings(const Settings& s) {
   if (s.keyboardLayout != "us") doc["keyboardLayout"] = s.keyboardLayout;
   if (s.markdownFormat) doc["markdownFormat"] = true;
   if (s.markdownRaw) doc["markdownRaw"] = true;
+  if (s.autoSleepMin != 5) doc["autoSleepMin"] = s.autoSleepMin;
+  if (s.backlightTimeoutMin != 2) doc["backlightTimeoutMin"] = s.backlightTimeoutMin;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;
