@@ -1986,7 +1986,6 @@ void App::mainMenu() {
     state.backlightOn = settings_.backlightOn && settings_.backlightBrightness > 0;
     state.showLauncher = false;
     state.showOtherApp = hw::otherAppPresent();
-    state.otherAppLabel = "Switch to CrossPoint";
     state.showFocus = showFocus;
 
     // Match the button/note/link order of drawHomeScreen so selection persists across submenu returns.

@@ -367,7 +367,6 @@ struct HomeState {
   bool backlightOn = false;
   bool showLauncher = false;
   bool showOtherApp = false;
-  const char* otherAppLabel = "Switch to CrossPoint";
   int selected = 0;
   bool showFocus = false;  // true on X4 button nav or after keyboard nav on X4 Pro
 };

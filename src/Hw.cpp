@@ -2823,8 +2823,6 @@ const esp_partition_t* otherApp() {
 
 bool otherAppPresent() { return otherApp() != nullptr; }
 
-bool otherAppIsLauncher() { return false; }
-
 bool switchToOtherApp() {
   const esp_partition_t* dest = otherApp();
   const esp_partition_t* records = bootRecords();

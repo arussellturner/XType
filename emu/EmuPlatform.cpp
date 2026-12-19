@@ -959,7 +959,6 @@ bool hasFrontlight() { return g_isPro; }
 bool hasFrontlightWarmth() { return g_isPro; }
 bool launcherPresent() { return false; }
 bool otherAppPresent() { return true; }
-bool otherAppIsLauncher() { return false; }
 
 void setFrontlight(bool on, int brightness, int warmth) {
   g_flOn = on && g_isPro;
