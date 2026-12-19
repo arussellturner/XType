@@ -81,6 +81,7 @@ constexpr NamedKey kKeys[] = {
     {"shift-end", Key::End, 0, false, true},         {"shift-pgup", Key::PageUp, 0, false, true},
     {"shift-pgdn", Key::PageDown, 0, false, true},   {"shift-ctrl-left", Key::Left, 0, true, true},
     {"shift-ctrl-right", Key::Right, 0, true, true}, {"ctrl-home", Key::Home, 0, true, false},
+    {"ctrl-shift-down", Key::Down, 0, true, true},   {"shift-ctrl-down", Key::Down, 0, true, true},
     {"ctrl-end", Key::End, 0, true, false},          {"ctrl-left", Key::Left, 0, true, false},
     {"ctrl-right", Key::Right, 0, true, false},      {"ctrl-bksp", Key::Backspace, 0, true, false},
     {"ctrl-s", Key::Char, 's', true, false},         {"ctrl-r", Key::Char, 'r', true, false},

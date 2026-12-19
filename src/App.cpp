@@ -1587,7 +1587,13 @@ void App::editNote() {
           break;
         case Key::Down:
           if (caretHidden_) caretPeek_ = true;
-          editor_.down(ev.shift);
+          if (ev.ctrl && ev.shift) {
+            // Cmd/Ctrl+Shift+Down: the caret goes to the end of the note, with
+            // nothing highlighted, so a long note can be picked up where it ends.
+            editor_.docEnd(false);
+          } else {
+            editor_.down(ev.shift);
+          }
           break;
         case Key::Home:
           if (caretHidden_) caretPeek_ = true;

@@ -232,6 +232,7 @@ landscape and their flipped versions.
 | Arrows, Home, End, Page Up/Down | Move |
 | Cmd/Ctrl+Left/Right, Cmd/Ctrl+Backspace | Move / delete by word (Alt works too) |
 | Cmd/Ctrl+Home / Cmd/Ctrl+End | Start / end of the note |
+| Cmd/Ctrl+Shift+Down | Jump to the end of the note (nothing is highlighted), for keyboards with no End key |
 | Side and Left/Right buttons | Half a page up / down |
 
 `Cmd` and `Ctrl` work identically for every keyboard shortcut across multi-OS BLE keyboards (including keyboards whose physical `⌘ / Alt` key emits HID `Alt` or modifier usages in key slots).
