@@ -722,7 +722,7 @@ test("keyboard layouts: the list is what the site says, and the emulator reads k
   // The site gives the number there is, and says the others are Beta.
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const others = layouts.length - 1;
-  assert.ok(html.includes(`There are ${others} to pick from`), `What's new does not say there are ${others} layouts`);
+  // (What's new gives the number there was in the version it tells of, and is left as it was written.)
   assert.ok(html.includes(`offers ${others} layouts besides US English (Beta)`), "the emulator's notes give another number");
   assert.match(html, /Every layout but US English is marked <strong>Beta<\/strong>/);
   assert.ok(html.includes('id="emu-layout-indicator"'));

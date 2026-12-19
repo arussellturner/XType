@@ -54,6 +54,7 @@ LAYOUTS = [
     ("se", "sv-t-k0-windows", "Swedish"),
     ("ch-fr", "fr-CH-t-k0-windows", "Swiss French"),
     ("ch-de", "de-CH-t-k0-windows", "Swiss German"),
+    ("tr", "tr-t-k0-windows", "Turkish"),
     ("uk", "en-GB-t-k0-windows", "UK English"),
     ("us-dvorak", "en-t-k0-windows-dvorak", "US Dvorak"),
     ("us-intl", "en-t-k0-windows-extended", "US International"),

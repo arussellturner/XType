@@ -30,10 +30,24 @@ TEXT_FONT_FILES = [
 ]
 
 
+# Letters drawn from the parts of other letters where a font file has no shape
+# of its own for them: {letter: (the capital it stands on, the letter whose dot
+# it takes, that letter without its dot)}. The Turkish capital I with a dot is
+# one: the sans-serif face has every other Turkish letter, and not this.
+COMPOSED = {0x0130: (0x49, 0x69, 0x131)}
+
+
+def has(face, cp):
+    """Whether a font file can show a character: its own shape, or one made of parts it has."""
+    if face.get_char_index(cp) != 0:
+        return True
+    return cp in COMPOSED and all(face.get_char_index(p) != 0 for p in COMPOSED[cp])
+
+
 def typeable():
     """The code points every font file has: what a keyboard layout may type."""
     ok = set(CODEPOINTS)
     for name in TEXT_FONT_FILES:
         face = freetype.Face(str(FONT_DIR / name))
-        ok = {cp for cp in ok if face.get_char_index(cp) != 0}
+        ok = {cp for cp in ok if has(face, cp)}
     return ok

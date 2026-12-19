@@ -1641,6 +1641,37 @@ static void testKeyLayouts() {
     CHECK(tap(latam, ALTGR, {kQ, kZ, 0x1B, kComma}) == "@\xC2\xAB\xC2\xBB\xE2\x80\x94");
   }
 
+  // Turkish (Q): ğ ü ş ö ç on the keys right of P, L and M; two letters i, one
+  // with its dot and one without, and each keeps or lacks it as a capital.
+  {
+    HidKeyboard tr = layoutKb("tr");
+    const uint8_t kDotless = 0x0C;  // the key marked I on a US keyboard: ı
+    const uint8_t kDotted = 0x34;   // the key right of ş: i
+    CHECK(tap(tr, 0, {kLBracket, kRBracket, kSemi, kComma, 0x37}) == "\xC4\x9F\xC3\xBC\xC5\x9F\xC3\xB6\xC3\xA7");  // ğ ü ş ö ç
+    CHECK(tap(tr, SHIFT, {kLBracket, kRBracket, kSemi, kComma, 0x37}) == "\xC4\x9E\xC3\x9C\xC5\x9E\xC3\x96\xC3\x87");  // Ğ Ü Ş Ö Ç
+    CHECK(tap(tr, 0, {kDotless, kDotted}) == "\xC4\xB1i");      // ı i
+    CHECK(tap(tr, SHIFT, {kDotless, kDotted}) == "I\xC4\xB0");  // I İ
+    CHECK(tap(tr, 0, {kCaps}) == "" && tap(tr, 0, {kDotless, kDotted, kSemi}) == "I\xC4\xB0\xC5\x9E");
+    CHECK(tap(tr, 0, {kCaps}) == "");
+    CHECK(tap(tr, 0, {kSlash, kBackslash}) == ".," && tap(tr, SHIFT, {kSlash, kBackslash}) == ":;");
+    CHECK(tap(tr, ALTGR, {kQ, kE}) == "@\xE2\x82\xAC");
+    // Both keys marked with an i are Cmd/Ctrl+I; AltGr with no third sign types nothing.
+    CHECK(tap(tr, CTRL, {kDotless, kDotted, kZ}) == "^i^i^z" && tap(tr, ALTGR, {kZ}) == "");
+    // The capital with its dot is drawn in every typeface, the sans-serif included.
+    for (int family = 0; family < fontFamilyCount(); ++family) {
+      setFontFamily(family);
+      for (int size = 0; size < kNumBodySizes; ++size) {
+        for (Face f : {Face::Regular, Face::Bold, Face::Italic, Face::BoldItalic}) {
+          const Font& font = face(f, size);
+          CHECK(font.textWidth("\xC4\xB0") > 0);
+          CHECK(&font.glyph(0x130) != &font.glyph(0xFFFD));  // its own shape, not the empty box
+          CHECK(font.glyph(0x130).advance == font.glyph('I').advance);
+        }
+      }
+    }
+    setFontFamily(0);
+  }
+
   // Portuguese: ç; ~ and ´ are dead keys (ã, õ, é).
   {
     HidKeyboard pt = layoutKb("pt");

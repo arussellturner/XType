@@ -84,6 +84,70 @@ def load_face(filename, weight, px):
     return face
 
 
+def _bits(g):
+    return [[1 if row[x // 8] & (0x80 >> (x % 8)) else 0 for x in range(g["w"])] for row in g["rows"]]
+
+
+def compose_dotted(cp, cap, dotted, dotless):
+    """A capital with the dot of a small letter over it (the Turkish dotted capital I).
+
+    The dot is the one the font draws on `dotted`, set as far above the capital
+    as it sits above `dotless`, and moved along the slant of an italic. None if
+    the dot cannot be told from the stem (they touch at this size).
+    """
+    rows = _bits(dotted)
+    dot_h = 0
+    while dot_h < len(rows) and any(rows[dot_h]):
+        dot_h += 1
+    gap = 0
+    while dot_h + gap < len(rows) and not any(rows[dot_h + gap]):
+        gap += 1
+    if dot_h == 0 or gap == 0 or dot_h + gap >= len(rows):
+        return None
+    dot = rows[:dot_h]
+
+    def centre(bits_row, left):
+        xs = [x for x, b in enumerate(bits_row) if b]
+        return left + (xs[0] + xs[-1] + 1) / 2.0
+
+    dot_xs = [x for r in dot for x, b in enumerate(r) if b]
+    dot_x0, dot_x1 = min(dot_xs), max(dot_xs)
+    dot_centre = dotted["left"] + (dot_x0 + dot_x1 + 1) / 2.0
+    stem_centre = centre(_bits(dotless)[0], dotless["left"])
+    # How far the dot leans to the right of the stem under it (0 when upright).
+    lean = dot_centre - stem_centre
+    cap_bits = _bits(cap)
+    cap_centre = centre(cap_bits[0], cap["left"])
+    dot_w = dot_x1 - dot_x0 + 1
+    dot_left = int(round(cap_centre + lean - dot_w / 2.0))
+    left = min(cap["left"], dot_left)
+    right = max(cap["left"] + cap["w"], dot_left + dot_w)
+    w = right - left
+    out = []
+    for r in dot:
+        line = [0] * w
+        for x in range(dot_x0, dot_x1 + 1):
+            if r[x]:
+                line[dot_left - left + x - dot_x0] = 1
+        out.append(line)
+    out += [[0] * w for _ in range(gap)]
+    for r in cap_bits:
+        line = [0] * w
+        for x, b in enumerate(r):
+            if b:
+                line[cap["left"] - left + x] = 1
+        out.append(line)
+    packed = []
+    for line in out:
+        b = bytearray((w + 7) // 8)
+        for x, bit in enumerate(line):
+            if bit:
+                b[x // 8] |= 0x80 >> (x % 8)
+        packed.append(bytes(b))
+    return {"cp": cp, "w": w, "h": len(out), "left": left, "top": cap["top"] + gap + dot_h, "adv": cap["adv"],
+            "rows": packed}
+
+
 def render_font(filename, weight, px, codepoints=None, embolden=(0.0, 0.0)):
     face = load_face(filename, weight, px)
     embolden_x, embolden_y = embolden
@@ -114,6 +178,17 @@ def render_font(filename, weight, px, codepoints=None, embolden=(0.0, 0.0)):
             "cp": cp, "w": bm.width, "h": bm.rows, "left": g.bitmap_left, "top": g.bitmap_top,
             "adv": (g.advance.x + 32) >> 6, "rows": rows,
         })
+    # Letters the font file has no shape for, made of the parts it has.
+    by_cp = {g["cp"]: g for g in glyphs}
+    for cp in list(missing):
+        parts = charset.COMPOSED.get(cp)
+        if not parts or not all(p in by_cp for p in parts):
+            continue
+        made = compose_dotted(cp, *(by_cp[p] for p in parts))
+        if made is None:
+            raise ValueError(f"{filename} {px}px: U+{cp:04X} could not be made of its parts")
+        glyphs.append(made)
+        missing.remove(cp)
     m = face.size
     ascent = (m.ascender + 63) >> 6
     descent = (-m.descender + 63) >> 6
