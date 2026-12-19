@@ -2244,7 +2244,7 @@ HomeLayout drawHomeScreen(Canvas& c, const HomeState& state, bool reserveButtonB
       links.push_back({HomeAction::Launcher, kLaunch, df.textWidth(kLaunch)});
     }
     if (state.showOtherApp) {
-      static const char kOther[] = "Switch to CrossPoint";
+      const char* kOther = (state.otherAppLabel && state.otherAppLabel[0]) ? state.otherAppLabel : "Switch to CrossPoint";
       links.push_back({HomeAction::OtherApp, kOther, df.textWidth(kOther)});
     }
     constexpr int kLinkGap = 28;
