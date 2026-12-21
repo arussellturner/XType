@@ -609,7 +609,15 @@ so a button press stops sharing once that file is through.
   they should (Y and Z changed over, AltGr+Q for `@`, a dead `^`). No layout
   has been used with a physical keyboard of its own.
 - Keyboards that ask for a passkey when pairing (one keyboard has been paired,
-  used for typing, and reconnected by itself after restarts).
+  used for typing, and reconnected by itself after restarts). The code shown is
+  now a new one for each pairing, and a pairing that fails says why (a wrong
+  code, a code not typed within 30 seconds, a refusal by the keyboard); neither
+  has been tried with a keyboard yet.
+- Keyboards that only pair with LE Secure Connections (ZMK firmware, which the
+  Keychron Ultra 8K boards run). Secure Connections is offered since #8; the
+  report that it works is for a ZMK keyboard on an X3. Such a keyboard sends
+  its first six keys as an ordinary report, which XType reads; a seventh key
+  held at once comes in a second, bitmap report, which it does not.
 - The guard on auto-repeat doing its job in a real stall. The test keyboard
   answers the question it relies on in about 45 ms, and the decoder's part is
   covered by host tests, but a stalled link could not be produced on demand.

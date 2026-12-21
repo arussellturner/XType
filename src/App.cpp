@@ -3126,8 +3126,8 @@ void App::bluetoothSwitch(const std::string& addr, const std::string& name) {
     uint32_t passkey = 0;
     if (BleHid.takePairingPasskey(passkey)) {
       char body[200];
-      snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter.", name.c_str(),
-               static_cast<unsigned>(passkey));
+      snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter. You have about 30 seconds.",
+               name.c_str(), static_cast<unsigned>(passkey));
       progress("Connecting...", body);
     }
     if (BleHid.isConnected() && strcmp(BleHid.connectedAddr(), addr.c_str()) == 0) {
@@ -3147,10 +3147,11 @@ void App::bluetoothSwitch(const std::string& addr, const std::string& name) {
         "Switched to " + name + ". It will reconnect automatically whenever it is on and in range.";
     message("Keyboard connected", body.c_str());
   } else if (!cancelled) {
-    const std::string body =
+    std::string body =
         "Could not connect to " + name +
         ".\n\nMake sure it is turned on, press a key on it to wake it up, and make sure it isn't connected to another "
         "device—then try again.";
+    if (why[0]) body += std::string("\n\nWhat went wrong: ") + why + ".";
     message("Could not switch keyboard", body.c_str());
   }
 }
@@ -3267,7 +3268,8 @@ void App::bluetoothPair() {
     keyboard::poll();
     uint32_t passkey = 0;
     if (BleHid.takePairingPasskey(passkey)) {
-      snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter.", name.c_str(), static_cast<unsigned>(passkey));
+      snprintf(body, sizeof(body), "On %s, type\n\n%06u\n\nand press Enter. You have about 30 seconds.",
+               name.c_str(), static_cast<unsigned>(passkey));
       progress("Connecting...", body);
     }
     if (BleHid.isConnected()) {

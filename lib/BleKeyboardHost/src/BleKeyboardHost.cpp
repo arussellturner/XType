@@ -24,6 +24,9 @@ BleKeyboardHost& BleKeyboardHost::getInstance() {
 
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <esp_random.h>
+
+#include "BlePairingReason.h"
 
 #include <atomic>
 #include <cstring>
@@ -190,6 +193,8 @@ std::atomic<bool> g_answerPending{false};
 std::atomic<uint32_t> g_answerAskedMs{0};
 std::atomic<uint32_t> g_lastAnswerMs{0};
 std::atomic<uint32_t> g_lastAnswerLatencyMs{0};
+// XType addition: a pairing code was put on the screen during this attempt.
+std::atomic<bool> g_passkeyShown{false};
 
 // The part of a report raw edges read: its id and up to 8 payload bytes, with the
 // modifier byte of a keyboard-shaped report cleared (a held Shift is not a button).
@@ -476,6 +481,7 @@ void doConnect(const char* addrStr, uint8_t type) {
   NimBLEDevice::getScan()->stop();
   NimBLEAddress addr(std::string(addrStr), type);
   g_disconnectObserved.store(false);
+  g_passkeyShown.store(false);
   if (!g_client->connect(addr)) {
     g_disconnectObserved.store(true);
 #if FREEINK_BLE_HID_SCAN_DEBUG
@@ -513,8 +519,11 @@ void doConnect(const char* addrStr, uint8_t type) {
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] security failed: %s err=%d\n", addrStr, g_client->getLastError());
 #endif
+    // XType addition: say why, as far as the error tells.
+    char reason[48];
+    pairingFailureReason(g_client->getLastError(), g_passkeyShown.load(), reason, sizeof(reason));
     g_client->disconnect();
-    self().onConnectFailed("Pairing failed");
+    self().onConnectFailed(reason);
     return;
   }
   if (!setupHid(g_client)) {
@@ -591,7 +600,10 @@ class ClientCB : public NimBLEClientCallbacks {
   }
   void onPassKeyEntry(NimBLEConnInfo& connInfo) override { NimBLEDevice::injectPassKey(connInfo, 123456); }
   uint32_t onPassKeyDisplay(NimBLEConnInfo&) override {
-    const uint32_t passkey = NimBLEDevice::getSecurityPasskey();
+    // XType addition: a new code for every pairing. A code that never changes
+    // (it was 123456) is known to anyone, and protects no better than no code.
+    const uint32_t passkey = esp_random() % 1000000u;
+    g_passkeyShown.store(true);
     self().onPairingPasskey(passkey);
 #if FREEINK_BLE_HID_SCAN_DEBUG
     Serial.printf("[BleHid] pairing passkey: %06lu\n", static_cast<unsigned long>(passkey));
@@ -703,6 +715,8 @@ bool BleKeyboardHost::begin(const char* hostName) {
   // opt in with FREEINK_BLE_HID_REQUIRE_MITM=1.
   NimBLEDevice::setSecurityAuth(/*bonding=*/true, /*mitm=*/FREEINK_BLE_HID_REQUIRE_MITM, /*sc=*/true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+  // Not the code that is shown: NimBLE-Arduino asks onPassKeyDisplay() for the
+  // code only while this is left at 123456.
   NimBLEDevice::setSecurityPasskey(123456);
   NimBLEDevice::setSecurityInitKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
   NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);

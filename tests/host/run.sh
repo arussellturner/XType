@@ -7,7 +7,7 @@ OUT="$ROOT/.pio/host"
 mkdir -p "$OUT"
 
 CXX="${CXX:-clang++}"
-FLAGS="-std=c++20 -O1 -g -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$ROOT/lib/xcore/include"
+FLAGS="-std=c++20 -O1 -g -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$ROOT/lib/xcore/include -I$ROOT/lib/BleKeyboardHost/include"
 
 # Font sources are large and never change between runs; compile them once.
 FONT_OBJ="$OUT/fonts.o"

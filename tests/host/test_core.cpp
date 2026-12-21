@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "BlePairingReason.h"
 #include "xcore/Canvas.h"
 #include "xcore/DrivePlan.h"
 #include "xcore/Editor.h"
@@ -4906,6 +4907,41 @@ static void testShareCards() {
   }
 }
 
+// Why a pairing failed, as the pairing screen says it.
+static void testPairingFailureReason() {
+  auto why = [](int err, bool codeShown) {
+    char buf[48];
+    freeink::pairingFailureReason(err, codeShown, buf, sizeof(buf));
+    return std::string(buf);
+  };
+  // A wrong code, whichever side noticed: ours (0x400 +) or the keyboard's (0x500 +).
+  CHECK(why(0x504, true) == "the code typed did not match");
+  CHECK(why(0x404, true) == "the code typed did not match");
+  CHECK(why(0x401, true) == "the code typed did not match");
+  CHECK(why(0x40B, true) == "the code typed did not match");
+  // The same errors with no code shown are not blamed on a code.
+  CHECK(why(0x504, false) == "the keyboard refused to pair (1284)");
+  CHECK(why(0x404, false) == "pairing failed (1028)");
+  // Thirty seconds went by.
+  CHECK(why(13, true) == "the code was not typed in time");
+  CHECK(why(13, false) == "pairing timed out");
+  // The keyboard said no: it takes no pairing now, or not the kind offered.
+  CHECK(why(0x505, false) == "the keyboard refused to pair (1285)");
+  CHECK(why(0x503, true) == "the keyboard refused to pair (1283)");
+  // The link went: the host's \"not connected\", or a controller's reason.
+  CHECK(why(7, false) == "the keyboard disconnected (7)");
+  CHECK(why(0x213, true) == "the keyboard disconnected (531)");
+  CHECK(why(0, false) == "pairing failed (0)");
+  // Every answer fits the 48 bytes kept for it, and a small buffer is not overrun.
+  for (int err = 0; err < 0x700; ++err) {
+    CHECK(why(err, true).size() < 48 && why(err, false).size() < 48);
+  }
+  char tiny[8];
+  freeink::pairingFailureReason(0x505, false, tiny, sizeof(tiny));
+  CHECK(std::strlen(tiny) == 7);
+  freeink::pairingFailureReason(13, true, nullptr, 0);
+}
+
 int main() {
   testUtf8();
   testFonts();
@@ -4919,6 +4955,7 @@ int main() {
   for (uint32_t seed = 1; seed <= 8; ++seed) testUndoFuzz(seed);
   testRtf();
   testImportMarkdown();
+  testPairingFailureReason();
   testBacklightPanel();
   testHomeScreen();
   testNoteSettingsScreen();
