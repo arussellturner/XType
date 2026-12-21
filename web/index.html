@@ -884,6 +884,16 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem101 --baud 921600 write-flash 0x10
         <div class="accordion-body">
           <p class="kb-intro">Newest first. Updates from before December 10 are listed by their date.</p>
           <div class="news-version">
+            <h3 class="news-title"><strong>Version v2026.12.21</strong> &middot; December 21, 2026 &middot; for every device</h3>
+            <ul class="news-list">
+              <li><strong>More keyboards can pair.</strong> Some newer keyboards, such as the Keychron Ultra 8K boards and custom-built ones, only accept a newer, safer way of pairing. XType now offers it, and still pairs with older keyboards the old way.</li>
+              <li><strong>A fresh code each time.</strong> If a keyboard asks for a code when pairing, the device shows a new 6-digit code every time. Type it on the keyboard and press Enter within about 30 seconds.</li>
+              <li><strong>Pairing says what went wrong.</strong> If pairing fails, the screen now tells you why: the code did not match, it was not typed in time, or the keyboard refused.</li>
+              <li><strong>Turkish keyboards.</strong> Turkish is now in the list under <strong>Settings</strong>, then <strong>Keyboard layout</strong>, with &#287;, &uuml;, &#351;, &#305;, &ouml;, &ccedil; and the dotted capital &#304;.</li>
+            </ul>
+            <p class="kb-foot">Checked by automated tests, and Turkish typing was tried in the browser copy of the device. The pairing changes have not been tried on a real device by us yet; the newer pairing was reported working by a user with a custom keyboard on an X3. Turkish is Beta, like the other layouts. If your keyboard stops pairing, please <a href="https://github.com/arussellturner/XType/issues" target="_blank" rel="noopener">tell us on GitHub</a>, with the reason shown on the screen.</p>
+          </div>
+          <div class="news-version">
             <h3 class="news-title"><strong>Version v2026.12.19</strong> &middot; December 19, 2026 &middot; for every device</h3>
             <ul class="news-list">
               <li><strong>Jump to the end of a note.</strong> While writing, hold <strong>Cmd</strong> (or <strong>Ctrl</strong>) and <strong>Shift</strong>, and press the <strong>Down arrow</strong>. The cursor goes straight to the end of the note, which is handy in a long one.</li>
