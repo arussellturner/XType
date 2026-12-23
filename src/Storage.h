@@ -153,6 +153,8 @@ struct Settings {
   xcore::ScrollMode scrollMode = xcore::ScrollMode::HalfPage;
   // Editor caret style: Underline (default), Line, or Hidden (peeks on arrow keys).
   xcore::CaretStyle caretStyle = xcore::CaretStyle::Underline;
+  // Typing refresh: false = Fast (but blinky), true = Slow (no blinky) factory partial.
+  bool noBlinkRefresh = false;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

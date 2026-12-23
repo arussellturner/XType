@@ -46,6 +46,12 @@ void show(Refresh mode = Refresh::Fast);
 // with lighter blacks and more ghosting until the next clean-up refresh.
 void setFastFrames(int frames);
 int defaultFastFrames();
+// When true ("Slow (no blinky)"), typing and menu updates use the panel's
+// factory partial waveform with rails held up between updates: slower than the
+// short custom typing LUT, but with zero background greying and no settle blink
+// when typing pauses.
+void setNoBlinkRefresh(bool on);
+bool noBlinkRefresh();
 // X4 Pro: the UC8179's frame-rate setting (register 0x30, 0..15) during quick
 // updates; negative leaves the controller's own (50 Hz).
 void setUcFrameRate(int pll);

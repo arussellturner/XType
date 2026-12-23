@@ -342,6 +342,7 @@ void saveStore() {
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
   out += "scrollMode=" + std::to_string(static_cast<int>(g_store.settings.scrollMode)) + "\n";
   out += "caretStyle=" + std::to_string(static_cast<int>(g_store.settings.caretStyle)) + "\n";
+  out += "noBlinkRefresh=" + std::to_string(g_store.settings.noBlinkRefresh ? 1 : 0) + "\n";
   out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
   out += "markdownFormat=" + std::to_string(g_store.settings.markdownFormat ? 1 : 0) + "\n";
   out += "markdownRaw=" + std::to_string(g_store.settings.markdownRaw ? 1 : 0) + "\n";
@@ -517,6 +518,8 @@ void ensureLoaded() {
     } else if (k == "caretStyle") {
       const int cs = std::atoi(v.c_str());
       if (cs >= 0 && cs <= 2) g_store.settings.caretStyle = static_cast<xcore::CaretStyle>(cs);
+    } else if (k == "noBlinkRefresh") {
+      g_store.settings.noBlinkRefresh = std::atoi(v.c_str()) != 0;
     } else if (k == "keyboardLayout") {
       g_store.settings.keyboardLayout = xcore::keyLayoutIndex(v.c_str()) >= 0 ? v : "us";
     } else if (k == "markdownFormat") {
@@ -973,6 +976,9 @@ void setFrontlight(bool on, int brightness, int warmth) {
 }
 
 void setFastFrames(int) {}
+static bool g_noBlinkRefresh = false;
+void setNoBlinkRefresh(bool on) { g_noBlinkRefresh = on; }
+bool noBlinkRefresh() { return g_noBlinkRefresh; }
 // X4 Pro: Settings -> Typing refresh. The emulator's screen shows a frame at
 // once either way; the row is there and keeps the choice, as on the device.
 static bool g_scanMode = true;

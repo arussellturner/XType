@@ -163,6 +163,7 @@ void App::begin() {
   settings_ = storage::loadSettings();
   hw::canvas().setOrientation(settings_.orientation);
   hw::setFastFrames(hw::defaultFastFrames());
+  hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
   keyboard::setLayout(xcore::keyLayoutIndex(settings_.keyboardLayout.c_str()));
   xcore::setFontFamily(settings_.fontFamily);
   editor_.setScrollMode(settings_.scrollMode);
@@ -2646,6 +2647,7 @@ void App::settingsMenuText() {
     Format,
     MdView,
     TypingMode,
+    TypingRefresh,
     Caret,
     AutoSleep,
     BacklightTimeout
@@ -2704,6 +2706,7 @@ void App::settingsMenuText() {
       row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
     }
     row(TypingMode, "Typing mode", typingModeName(settings_.scrollMode));
+    row(TypingRefresh, "Typing refresh", settings_.noBlinkRefresh ? "Slow (no blinky)" : "Fast (but blinky)");
     row(Caret, "Caret style", caretStyleName(settings_.caretStyle));
     row(AutoSleep, "Auto-sleep", formatMinutes(settings_.autoSleepMin));
     if (hw::hasFrontlight()) {
@@ -2766,6 +2769,11 @@ void App::settingsMenuText() {
             break;
         }
         editor_.setScrollMode(settings_.scrollMode);
+        nextMode = hw::Refresh::Fast;
+        break;
+      case TypingRefresh:
+        settings_.noBlinkRefresh = !settings_.noBlinkRefresh;
+        hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
         nextMode = hw::Refresh::Fast;
         break;
       case Caret: {
@@ -3008,7 +3016,7 @@ void App::keyboardLayoutMenu() {
 // Note settings as a plain list. True if the home screen was asked for.
 bool App::noteSettingsText() {
   const bool touch = hw::hasTouch();
-  enum Action { Jump, Sync, Rename, TypingMode, Caret, Backlight, Home, Delete };
+  enum Action { Jump, Sync, Rename, TypingMode, TypingRefresh, Caret, Backlight, Home, Delete };
   auto typingModeName = [](xcore::ScrollMode m) -> const char* {
     switch (m) {
       case xcore::ScrollMode::Pagination:
@@ -3062,6 +3070,8 @@ bool App::noteSettingsText() {
     actions.push_back(Delete);
     menu.add("Typing mode", typingModeName(settings_.scrollMode));
     actions.push_back(TypingMode);
+    menu.add("Typing refresh", settings_.noBlinkRefresh ? "Slow (no blinky)" : "Fast (but blinky)");
+    actions.push_back(TypingRefresh);
     menu.add("Caret style", caretStyleName(settings_.caretStyle));
     actions.push_back(Caret);
     if (hw::hasFrontlight()) {
@@ -3102,6 +3112,12 @@ bool App::noteSettingsText() {
             break;
         }
         editor_.setScrollMode(settings_.scrollMode);
+        storage::saveSettings(settings_);
+        nextMode = hw::Refresh::Fast;
+        break;
+      case TypingRefresh:
+        settings_.noBlinkRefresh = !settings_.noBlinkRefresh;
+        hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
         storage::saveSettings(settings_);
         nextMode = hw::Refresh::Fast;
         break;

@@ -153,12 +153,14 @@ constexpr int kHoldEverySsd = 8;
 // when idle on a note or menu; the price is about 85 ms (X4), 125 ms (X4 Pro),
 // or 128 ms (X3) on the first keystroke after a pause.
 constexpr uint32_t kRailsOffAfterMs = 1500;
+constexpr uint32_t kRailsOffNoBlinkMs = 4500;
 // On SSD1677 (X4), dropping rails with 0x22=0x03 still leaves the controller in
 // standby with logic/VCOM border circuits awake, so sitting idle on a bright
 // desk still speckles and greys the panel. Entering Deep Sleep Mode 2 (0x10=0x03)
 // after 2.5 s of inactivity disconnects the controller completely until the next
 // update wakes and re-initializes it.
 constexpr uint32_t kSsdDeepSleepAfterMs = 2500;
+constexpr uint32_t kSsdDeepSleepNoBlinkMs = 6000;
 
 uint32_t g_normalCpuMhz = 0;
 uint32_t g_currentCpuMhz = 0;
@@ -199,9 +201,10 @@ void endBusyPowerSave() {
   applyCpuPowerState();
 }
 
-enum class Lut : uint8_t { None, Type, TypeHold, Settle, Wake, WakePage };
+enum class Lut : uint8_t { None, Type, TypeHold, NoBlink, NoBlinkSettle, Settle, Wake, WakePage, OtpPartial };
 
 int g_fastFrames = 0;
+bool g_noBlinkRefresh = false;
 // VCOM register value used by the quick updates; negative leaves the register
 // as the controller has it.
 int g_vcom = 0x30;
@@ -288,6 +291,29 @@ void epdLoadLut(Lut which) {
     lut[50] = static_cast<uint8_t>(split ? total - kHoldFrames : total);
     lut[51] = split ? kHoldFrames : 0;
     frameRate = 0x88;  // 5 ms frames (200 Hz)
+  } else if (which == Lut::NoBlink) {
+    // Fast non-blinky typing pass at 200 Hz (0x88, ~10 ms/frame on X4 glass):
+    // 15 frames driving both transitions + 4 extra frames erasing black->white
+    // (deleted text) + 1 trailing micro-hold frame on unchanged white/black
+    // pixels + 1 frame VSS discharge (~210 ms total, zero grey drift).
+    lut[0] = 0x04;   // black stays black: phase C at black voltage
+    lut[10] = 0xA8;  // black -> white: phases A, B, and C at white voltage
+    lut[20] = 0x44;  // white -> black: phases A and C at black voltage
+    lut[30] = 0x08;  // white stays white: phase C at white voltage
+    lut[50] = 15;    // phase A: drive both transitions
+    lut[51] = 4;     // phase B: extra erase for black -> white (deleted glyphs)
+    lut[52] = 1;     // phase C: 1-frame micro-hold on unchanged pixels
+    lut[53] = 1;     // phase D: 1-frame VSS discharge
+    frameRate = 0x88;
+  } else if (which == Lut::NoBlinkSettle) {
+    // Silent pause-time ghost cleanup at 200 Hz: paper is already crisp white
+    // (no grey drift), so 6 frames of W->W / B->B (~60 ms) + 1 frame VSS melts
+    // leftover light-grey deleted ghosts into pure white without blinking.
+    lut[0] = 0x40;   // black stays black: phase A at black voltage
+    lut[30] = 0x80;  // white stays white: phase A at white voltage
+    lut[50] = 6;     // phase A: gentle cleanup
+    lut[51] = 1;     // phase B: 1-frame VSS discharge
+    frameRate = 0x88;
   } else if (which == Lut::Settle) {
     lut[0] = 0x40;   // black stays black: 2 frames (40 ms) at black voltage
     lut[30] = 0x80;  // white stays white: 2 frames (40 ms) at white voltage
@@ -457,31 +483,42 @@ bool epdQuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, in
 
 // Whole-screen transition using the panel's built-in factory partial waveform
 // (same as CrossPoint's FAST_REFRESH), keeping rails up between updates.
-bool epdFactoryPartial(const uint8_t* fb) {
+bool epdFactoryPartialWindow(const uint8_t* fb, int col0, int row0, int cols, int rows) {
   if (g_epdDeepSleep) {
     const bool ok = epdWakeAndPaint(Lut::WakePage, fb);
     g_lutLoaded = Lut::None;
     return ok;
   }
-  epdSetWindow(0, 0, xcore::Canvas::kPanelW, xcore::Canvas::kPanelH);
-  epdSendWindow(kCmdWriteBw, fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
   if (!g_railsOn) epdWrite1(kCmdBorder, kBorderActive);
-  epdWrite1(kCmdTempSensor, 0x80);
   epdWrite1(kCmdUpdateCtrl1, 0x00);
-  epdWrite1(kCmdUpdateCtrl2, g_railsOn ? kSeqOtpPartial : kSeqOtpPartialPowerOn);
+  if (g_railsOn && g_lutLoaded == Lut::OtpPartial) {
+    epdWrite1(kCmdUpdateCtrl2, kSeqShow);
+  } else {
+    epdWrite1(kCmdTempSensor, 0x80);
+    epdWrite1(kCmdUpdateCtrl2, g_railsOn ? kSeqOtpPartial : kSeqOtpPartialPowerOn);
+  }
   epdWrite(kCmdActivate);
   g_railsOn = true;
-  g_lutLoaded = Lut::None;
+  g_lutLoaded = Lut::OtpPartial;
   const bool ok = epdWaitIdle();
-  epdWriteFullPlanes(fb);
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteBw, fb, col0, row0, cols, rows);
+  epdSetWindow(col0 * 8, row0, cols * 8, rows);
+  epdSendWindow(kCmdWriteRed, fb, col0, row0, cols, rows);
   g_lastDisplayMs = millis();
   return ok;
+}
+
+bool epdFactoryPartial(const uint8_t* fb) {
+  return epdFactoryPartialWindow(fb, 0, 0, xcore::Canvas::kPanelStride, xcore::Canvas::kPanelH);
 }
 
 // Nudges every pixel towards the colour it already has: darkens text drawn by
 // the short typing waveform, and whitens paper that scanning has greyed.
 bool epdSettle() {
-  epdLoadLut(Lut::Settle);
+  epdLoadLut(g_noBlinkRefresh ? Lut::NoBlinkSettle : Lut::Settle);
   g_settlePending = false;
   g_quickSinceHold = 0;
   return epdActivate();
@@ -579,15 +616,17 @@ bool uc8179WaitIdle(bool waitForStart, bool requireBusy = false) {
   return true;
 }
 
-// Writes the five waveform tables (VCOM, WW, KW, WK, KK): one group of two
-// phases, p0 and p1 frames long, with each table's own voltage selection.
-void uc8179WriteLuts(const uint8_t sel[5], uint8_t p0, uint8_t p1) {
+// Writes the five waveform tables (VCOM, WW, KW, WK, KK): one group of up to
+// four phases, p0..p3 frames long, with each table's own voltage selection.
+void uc8179WriteLuts(const uint8_t sel[5], uint8_t p0, uint8_t p1, uint8_t p2 = 0, uint8_t p3 = 0) {
   uint8_t lut[kUcLutLen] = {};
   lut[5] = 1;  // repeat count = 1
   for (int i = 0; i < 5; ++i) {
     lut[0] = sel[i];
     lut[1] = p0;
     lut[2] = p1;
+    lut[3] = p2;
+    lut[4] = p3;
     epdWrite(static_cast<uint8_t>(kUcCmdLutVcom + i), lut, kUcLutLen);
   }
 }
@@ -598,6 +637,8 @@ void uc8179LoadLut(Lut which) {
   uint8_t sel[5] = {};  // VCOM(0x20), WW(0x21), KW(0x22), WK(0x23), KK(0x24)
   uint8_t p0 = frames;
   uint8_t p1 = 0;
+  uint8_t p2 = 0;
+  uint8_t p3 = 0;
   if (which == Lut::Type) {
     sel[2] = 0x80;  // black -> white
     sel[3] = 0x40;  // white -> black
@@ -616,12 +657,34 @@ void uc8179LoadLut(Lut which) {
       sel[3] = 0x40;
       sel[4] = 0x40;
     }
+  } else if (which == Lut::NoBlink) {
+    // Low-lag non-blinky pass at 200 Hz (~5 ms/frame on X4 Pro UC8179):
+    // 50 ms driving both transitions + 10 ms extra black->white erase for
+    // deleted text + 5 ms full-screen micro-hold (prevents grey drift across
+    // long passages without visible blink) = ~92 ms total including overhead.
+    const int scale = ucFrameScale();
+    p0 = static_cast<uint8_t>(scale >= 4 ? 10 : (scale >= 2 ? 5 : 3));
+    p1 = static_cast<uint8_t>(scale >= 4 ? 2 : 1);
+    p2 = 1;
+    p3 = 0;
+    sel[1] = 0x08;  // white holds white (phase 2)
+    sel[2] = 0xA8;  // black -> white (phases 0, 1, 2)
+    sel[3] = 0x44;  // white -> black (phases 0 & 2)
+    sel[4] = 0x04;  // black holds black (phase 2)
+  } else if (which == Lut::NoBlinkSettle) {
+    // Silent pause-time ghost cleanup at 200 Hz: ~30 ms of W->W / B->B + 5 ms
+    // VSS melts deleted ghosts and keeps the page crisp without blinking.
+    const int scale = ucFrameScale();
+    p0 = static_cast<uint8_t>(scale >= 4 ? 6 : (scale >= 2 ? 3 : 2));
+    p1 = 1;
+    sel[1] = 0x80;  // nudge white -> white (phase 0)
+    sel[4] = 0x40;  // nudge black -> black (phase 0)
   } else {  // Lut::Settle
     p0 = static_cast<uint8_t>(4 * ucFrameScale());
     sel[1] = 0x80;  // nudge white -> white
     sel[4] = 0x40;  // nudge black -> black
   }
-  uc8179WriteLuts(sel, p0, p1);
+  uc8179WriteLuts(sel, p0, p1, p2, p3);
   g_lutLoaded = which;
 }
 
@@ -720,6 +783,10 @@ bool uc8179PowerOn() {
 }
 
 bool uc8179PrepareWaveform(Lut lut) {
+  if (g_railsOn && g_lutLoaded == lut) {
+    epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+    return true;
+  }
   epdWrite(kUcCmdPsr, kUcPsrCustom, sizeof(kUcPsrCustom));
   epdWrite1(kUcCmdPfs, kUcPfs);
   epdWrite1(kUcCmdGateScan, kUcGateScan);
@@ -740,7 +807,7 @@ bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols,
   epdWrite(kUcCmdPtin);
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm2, fb, col0, row0, cols, rows);
-  if (lut == Lut::TypeHold) uc8179ResetPartialWindow();
+  if (lut == Lut::TypeHold || lut == Lut::NoBlink) uc8179ResetPartialWindow();
   if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
   const uint32_t t2 = micros();
   epdWrite(kUcCmdDrf);
@@ -797,7 +864,7 @@ bool uc8179Settle() {
   if (!uc8179WaitIdle(false)) return false;
   g_settlePending = false;
   g_quickSinceHold = 0;
-  if (!uc8179PrepareWaveform(Lut::Settle)) {
+  if (!uc8179PrepareWaveform(g_noBlinkRefresh ? Lut::NoBlinkSettle : Lut::Settle)) {
     uc8179RailsOff();
     g_lutLoaded = Lut::None;
     return false;
@@ -1008,6 +1075,15 @@ void x3LoadLut(Lut which) {
         lvl1[2] = 2;
         lvl1[3] = 1;
       }
+    } else if (which == Lut::NoBlink) {
+      p0 = 16;
+      p1 = 2;
+      lvl0[2] = 2;
+      lvl0[3] = 1;
+      lvl1[1] = 2;
+      lvl1[2] = 2;
+      lvl1[3] = 1;
+      lvl1[4] = 1;
     } else {  // Lut::Settle
       p0 = 8;
       lvl0[1] = 2;
@@ -1048,6 +1124,13 @@ void x3LoadLut(Lut which) {
         sel[3] = 0x40;
         sel[4] = 0x40;
       }
+    } else if (which == Lut::NoBlink) {
+      p0 = static_cast<uint8_t>(pllLow >= 0x0F ? 16 : (pllLow >= 0x0C ? 10 : 6));
+      p1 = static_cast<uint8_t>(pllLow >= 0x0F ? 2 : 1);
+      sel[1] = 0x20;
+      sel[2] = 0xA0;
+      sel[3] = 0x50;
+      sel[4] = 0x10;
     } else {  // Lut::Settle
       p0 = static_cast<uint8_t>(pllLow >= 0x0F ? 10 : (pllLow >= 0x0C ? 6 : 4));
       sel[1] = 0x80;
@@ -1081,7 +1164,7 @@ bool x3QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int
     x3LoadLut(lut);
     const uint8_t cdiActive[2] = {0x29, 0x07};
     epdWrite(kUcCmdCdi, cdiActive, sizeof(cdiActive));
-    if (lut == Lut::TypeHold) x3ResetPartialWindow();
+    if (lut == Lut::TypeHold || lut == Lut::NoBlink) x3ResetPartialWindow();
     if (!g_railsOn) {
       epdWrite(kUcCmdPon);
       if (!x3WaitBusy(true)) {
@@ -2372,6 +2455,29 @@ void show(Refresh mode) {
                   static_cast<unsigned>(quickBytes));
     return;
   }
+  if (quick && g_noBlinkRefresh) {
+    // "Slow (no blinky)": custom high-speed micro-hold waveform with rails held
+    // up between keystrokes (and cached LUT with no repeated temp/OTP reloads),
+    // so unchanged paper never drifts grey and no pause-time settle is needed.
+    if (uc) uc8179TakeoverForPage(fb);
+    const bool ok = uc ? uc8179QuickUpdate(Lut::NoBlink, fb, dirty.c0, dirty.r0, cols, rows)
+                       : (x3 ? x3QuickUpdate(Lut::NoBlink, fb, dirty.c0, dirty.r0, cols, rows)
+                             : epdQuickUpdate(Lut::NoBlink, fb, dirty.c0, dirty.r0, cols, rows));
+    if (!ok) {
+      Serial.println("[epd] noblink update timed out; cleaning");
+      cleanRefresh();
+      return;
+    }
+    syncShadow(fb);
+    g_settlePending = true;  // silent pause-time pass melts any faint deleted-word ghosts
+    g_quickSinceHold = 0;
+    g_lastQuickMs = millis();
+    Serial.printf("[epd] noblink %u ms (%u bytes)  compare %u, send %u, setup %u, drive %u ms\n",
+                  static_cast<unsigned>(millis() - start), static_cast<unsigned>(windowBytes),
+                  static_cast<unsigned>(hashedMs), static_cast<unsigned>(g_stage[0] / 1000),
+                  static_cast<unsigned>(g_stage[1] / 1000), static_cast<unsigned>(g_stage[2] / 1000));
+    return;
+  }
   if (quick && scanModeActive()) {
     // X4 Pro: what changed is given its drive budget and the first, short scan
     // runs now; idle() runs the scans that finish it, and a change made before
@@ -2463,7 +2569,8 @@ void idle() {
   }
   if (g_railsOn) {
     const uint32_t since = millis() - g_lastQuickMs;
-    if (g_settlePending && since >= kSettleAfterMs) {
+    const uint32_t settleAfterMs = g_noBlinkRefresh ? 700u : kSettleAfterMs;
+    if (g_settlePending && since >= settleAfterMs) {
       setPowerSaving(false);
       if (supportsQuickUc8179()) {
         uc8179Settle();
@@ -2472,15 +2579,17 @@ void idle() {
       } else {
         epdSettle();
       }
-      g_lastQuickMs = millis() - kSettleAfterMs;  // keep the rails-off timer measuring from the last real update
+      g_lastQuickMs = millis() - settleAfterMs;  // keep the rails-off timer measuring from the last real update
     }
-    if (since >= kRailsOffAfterMs) {
+    const uint32_t railsOffMs = g_noBlinkRefresh ? kRailsOffNoBlinkMs : kRailsOffAfterMs;
+    if (since >= railsOffMs) {
       setPowerSaving(false);
       railsOff();
     }
   }
+  const uint32_t ssdSleepMs = g_noBlinkRefresh ? kSsdDeepSleepNoBlinkMs : kSsdDeepSleepAfterMs;
   if (supportsQuickSsd1677() && g_fastFrames > 0 && !g_railsOn && !g_epdDeepSleep && g_cleanDone &&
-      (millis() - g_lastDisplayMs >= kSsdDeepSleepAfterMs)) {
+      (millis() - g_lastDisplayMs >= ssdSleepMs)) {
     setPowerSaving(false);
     epdEnterIdleSleep();
   }
@@ -2596,6 +2705,17 @@ void setFastFrames(int frames) {
   }
   if (frames == 0) railsOff();
 }
+
+void setNoBlinkRefresh(bool on) {
+  if (on == g_noBlinkRefresh) return;
+  g_noBlinkRefresh = on;
+  if (on) {
+    g_settlePending = false;
+    g_quickSinceHold = 0;
+  }
+}
+
+bool noBlinkRefresh() { return g_noBlinkRefresh; }
 
 void setScanMode(bool on) {
   if (on == g_scanMode) return;
