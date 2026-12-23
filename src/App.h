@@ -107,6 +107,10 @@ class App : private drive::Ui {
   void resumeNote();
   void backlightOverlay();
   void wakeBacklight();
+  // Swipe-up (or Cmd/Ctrl+J or G) note navigation modal: scrubber + H1-H3 outline.
+  // Returns true if the cursor jumped to a new spot in the note.
+  bool noteNavOverlay();
+  bool searchNote(const std::string& initial, bool skipPrompt = false);
 
   // --- drive::Ui -------------------------------------------------------------------
   void status(const char* line) override;

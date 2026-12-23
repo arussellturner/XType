@@ -163,9 +163,11 @@ void App::begin() {
   settings_ = storage::loadSettings();
   hw::canvas().setOrientation(settings_.orientation);
   hw::setFastFrames(hw::defaultFastFrames());
-  if (settings_.typingRefresh >= 0) hw::setScanMode(settings_.typingRefresh == 1);
   keyboard::setLayout(xcore::keyLayoutIndex(settings_.keyboardLayout.c_str()));
   xcore::setFontFamily(settings_.fontFamily);
+  editor_.setScrollMode(settings_.scrollMode);
+  editor_.setCaretStyle(settings_.caretStyle);
+  caretHidden_ = settings_.caretStyle == xcore::CaretStyle::Hidden;
   hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
   editor_.setClockProvider([](bool wantTime, void*) -> std::string {
     const uint32_t now = storage::now();
@@ -245,9 +247,22 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
     }
     if (hw::pollButton(ev) || console::poll(ev)) {
       hw::setPowerSaving(false);
-      wakeBacklight();
       lastInputMs_ = millis();
       keyboard::cancelRepeat();
+      if (ev.key == Key::BtnLightToggle && hw::hasFrontlight()) {
+        const bool wasOn = settings_.backlightOn && settings_.backlightBrightness > 0 && !backlightAutoOff_;
+        backlightAutoOff_ = false;
+        if (wasOn) {
+          settings_.backlightOn = false;
+        } else {
+          settings_.backlightOn = true;
+          if (settings_.backlightBrightness <= 0) settings_.backlightBrightness = 50;
+        }
+        hw::setFrontlight(settings_.backlightOn, settings_.backlightBrightness, settings_.backlightWarmth);
+        storage::saveSettings(settings_);
+        continue;
+      }
+      wakeBacklight();
       if (ev.key == Key::BtnLight && hw::hasFrontlight() && !inBacklight_) {
         backlightOverlay();
         continue;
@@ -612,6 +627,382 @@ void App::backlightOverlay() {
   }
 }
 
+bool App::searchNote(const std::string& initial, bool skipPrompt) {
+  ui::TextField query;
+  query.searchQuery = true;
+  query.text = initial;
+  bool runNow = skipPrompt && query.text.find_first_not_of(' ') != std::string::npos;
+  for (;;) {
+    if (!runNow) {
+      if (!textEntry("Search note", "Word or phrase", query, "Search")) return false;
+      if (query.text.find_first_not_of(' ') == std::string::npos) return false;
+    }
+    runNow = false;
+    constexpr size_t batch = 12;
+    size_t from = 0;
+    for (;;) {
+      const auto hits = editor_.search(query.text, from, batch + 1);
+      ui::Menu menu;
+      menu.title = "Search: " + query.text;
+      if (hits.empty()) menu.body = "No matches in this note.";
+      const size_t count = std::min(batch, hits.size());
+      for (size_t i = 0; i < count; ++i) {
+        const auto pct = buf_.size() > 0 ? (hits[i].offset * 100 + buf_.size() / 2) / buf_.size() : 0u;
+        menu.add(hits[i].preview, std::to_string(pct) + "%");
+        menu.items.back().boldStart = hits[i].matchStart;
+        menu.items.back().boldLen = hits[i].matchLen;
+      }
+      if (hits.size() > batch) menu.add("More matches", ">");
+      menu.add("Edit search", ">");
+      const int choice = runMenu(menu, "Jump", nullptr, {}, nullptr, hw::Refresh::ForcePage);
+      if (choice < 0) return false;
+      const size_t index = static_cast<size_t>(choice);
+      if (index < count) {
+        editor_.jumpToMatch(hits[index].offset, hits[index].endOffset);
+        return true;
+      }
+      if (index == count && hits.size() > batch) {
+        from = hits[batch].offset;
+      } else {
+        break;
+      }
+    }
+  }
+}
+
+bool App::noteNavOverlay() {
+  std::vector<uint8_t> saved;
+  if (const uint8_t* fb = hw::frameBuffer()) {
+    saved.assign(fb, fb + xcore::Canvas::kBufferBytes);
+  }
+  xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
+  const std::vector<xcore::Heading> rawHeadings = editor_.headings(rawMarkdownView());
+
+  struct NavTarget {
+    size_t offset = 0;
+    int percent = 0;
+  };
+  std::vector<ui::NoteNavItem> items;
+  std::vector<NavTarget> targets;
+  items.reserve(rawHeadings.size() + 2);
+  targets.reserve(rawHeadings.size() + 2);
+
+  // First section is always Start (0%).
+  items.push_back({0, 0, "Start"});
+  targets.push_back({0, 0});
+  for (const xcore::Heading& h : rawHeadings) {
+    items.push_back({h.level, h.percent, h.title});
+    targets.push_back({h.offset, h.percent});
+  }
+  // Last section is always End (100%).
+  items.push_back({0, 100, "End"});
+  targets.push_back({buf_.size(), 100});
+
+  const int totalSections = static_cast<int>(items.size());
+  int percent = editor_.cursorPercent();
+  int activeSection = 0;
+  ui::NoteNavFocus focus = ui::NoteNavFocus::Scrubber;
+  std::string searchQuery;
+  constexpr size_t kMaxSearchLen = 64;
+
+  char subtitle[32];
+  const size_t words = editor_.wordCount();
+  snprintf(subtitle, sizeof(subtitle), "%u %s", static_cast<unsigned>(words), words == 1 ? "word" : "words");
+
+  int page = 0;
+  bool scrubDirty = false;
+  bool dirty = true;
+  bool initialOpen = true;
+  bool jumped = false;
+  ui::NoteNavLayout layout;
+
+  bool fingerWasDown = false;
+  bool dragging = false;
+  uint32_t dragLastMoveMs = 0, dragLastRedrawMs = 0;
+  int lastDrawnPct = -1;
+
+  auto runSearch = [&](const std::string& q, bool skipPrompt) {
+    const auto orientation = c.orientation();
+    jumped = searchNote(q, skipPrompt);
+    if (orientation != c.orientation()) {
+      applyLayout();
+      return true;
+    }
+    initialOpen = dirty = true;
+    fingerWasDown = dragging = false;
+    return jumped;
+  };
+
+  auto syncSectionToPercent = [&]() {
+    int best = 0;
+    for (int k = 0; k < totalSections; ++k) {
+      if (targets[static_cast<size_t>(k)].percent <= percent) best = k;
+    }
+    activeSection = best;
+    if (layout.rowsPerPage > 0) page = activeSection / layout.rowsPerPage;
+  };
+
+  for (;;) {
+    if (dirty) {
+      if (!saved.empty()) {
+        hw::restoreFrameBuffer(saved.data());
+      } else {
+        c.clear();
+      }
+      layout = ui::drawNoteNavModal(c, percent, subtitle, items, activeSection, page, scrubDirty, focus, searchQuery);
+      page = layout.page;
+      lastDrawnPct = percent;
+      hw::show(initialOpen ? hw::Refresh::ForcePage : hw::Refresh::Fast);
+      initialOpen = false;
+      if (dragging) dragLastRedrawMs = millis();
+      dirty = false;
+    }
+
+    if (touch) {
+      float liveNx = 0, liveNy = 0;
+      const bool isDown = hw::touchDown(liveNx, liveNy);
+      if (isDown) {
+        int lx = 0, ly = 0;
+        c.mapTouch(liveNx, liveNy, lx, ly);
+        lastInputMs_ = millis();
+        if (!fingerWasDown) {
+          fingerWasDown = true;
+          dragging = layout.onSlider(lx, ly);
+          if (dragging) {
+            dragLastMoveMs = millis();
+            dragLastRedrawMs = millis();
+          }
+        } else if (dragging) {
+          const int nv = layout.sliderValue(lx, 1);
+          if (nv != percent) {
+            percent = nv;
+            scrubDirty = true;
+            focus = ui::NoteNavFocus::Scrubber;
+            syncSectionToPercent();
+            dragLastMoveMs = millis();
+          }
+          if (percent != lastDrawnPct && (millis() - dragLastMoveMs >= 120 || millis() - dragLastRedrawMs >= 260)) {
+            dirty = true;
+            continue;
+          }
+        }
+      } else if (fingerWasDown) {
+        fingerWasDown = false;
+        if (dragging) {
+          dragging = false;
+          hw::TouchEvent dump;
+          while (hw::pollTouch(dump)) {
+          }
+          if (percent != lastDrawnPct) dirty = true;
+          continue;
+        }
+      }
+    }
+
+    KeyEvent ev;
+    hw::TouchEvent tev;
+    if (!nextEvent(ev, touch ? 15 : 100, touch ? &tev : nullptr)) continue;
+    if (ev.key == Key::None && touch) {
+      if (dragging || tev.holdMove || tev.holdEnd) continue;
+      if (tev.swipe) {
+        int sx = 0, sy = 0, ex = 0, ey = 0;
+        c.mapTouch(tev.nx, tev.ny, sx, sy);
+        c.mapTouch(tev.endNx, tev.endNy, ex, ey);
+        const int dx = ex - sx;
+        const int dy = ey - sy;  // positive = downward swipe
+        const int adx = dx < 0 ? -dx : dx;
+        const int ady = dy < 0 ? -dy : dy;
+        if (dy >= 40 && dy > adx) break;  // swipe down closes
+        if (layout.onSlider(sx, sy)) {
+          const int nv = layout.sliderValue(ex, 1);
+          if (nv != percent) {
+            percent = nv;
+            scrubDirty = true;
+            focus = ui::NoteNavFocus::Scrubber;
+            syncSectionToPercent();
+            dirty = true;
+          }
+          continue;
+        }
+        if (layout.totalPages > 1 && sy >= layout.listY && adx >= 40 && adx > ady) {
+          const int nextP = dx < 0 ? page + 1 : page - 1;
+          if (nextP >= 0 && nextP < layout.totalPages) {
+            page = nextP;
+            dirty = true;
+          }
+        }
+        continue;
+      }
+      int tx = 0, ty = 0;
+      c.mapTouch(tev.nx, tev.ny, tx, ty);
+      const ui::NoteNavHit hit = layout.hitTest(tx, ty);
+      switch (hit.action) {
+        case ui::NoteNavAction::Close:
+          goto done;
+        case ui::NoteNavAction::Search:
+          if (keyboard::connected()) {
+            focus = ui::NoteNavFocus::Search;
+            dirty = true;
+          } else if (runSearch(searchQuery, false)) {
+            return true;
+          }
+          break;
+        case ui::NoteNavAction::Jump:
+          editor_.jumpToPercent(percent);
+          jumped = true;
+          goto done;
+        case ui::NoteNavAction::ScrubSet:
+          if (hit.value != percent) {
+            percent = hit.value;
+            scrubDirty = true;
+            focus = ui::NoteNavFocus::Scrubber;
+            syncSectionToPercent();
+            dirty = true;
+          }
+          break;
+        case ui::NoteNavAction::Heading:
+          if (hit.value >= 0 && hit.value < totalSections) {
+            editor_.jumpTo(targets[static_cast<size_t>(hit.value)].offset);
+            jumped = true;
+            goto done;
+          }
+          break;
+        case ui::NoteNavAction::PrevPage:
+          if (page > 0) {
+            --page;
+            dirty = true;
+          }
+          break;
+        case ui::NoteNavAction::NextPage:
+          if (page + 1 < layout.totalPages) {
+            ++page;
+            dirty = true;
+          }
+          break;
+        case ui::NoteNavAction::None:
+          break;
+      }
+      continue;
+    }
+
+    if (isBack(ev) && !ev.repeat) break;
+
+    // Inline typing when the Search textbox is focused.
+    if (focus == ui::NoteNavFocus::Search) {
+      if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
+        char bytes[4];
+        const size_t len = xcore::keyEventUtf8(ev, bytes);
+        if (len > 0 && searchQuery.size() + len <= kMaxSearchLen) {
+          searchQuery.append(bytes, len);
+          dirty = true;
+        }
+        continue;
+      }
+      if (ev.key == Key::Backspace) {
+        if (!searchQuery.empty()) {
+          searchQuery.resize(xcore::utf8Prev(searchQuery.data(), searchQuery.size()));
+          dirty = true;
+        }
+        continue;
+      }
+    }
+
+    // On non-touch devices, front Left/Right arrows scrub the pill directly
+    // while side Up/Down buttons step between Scrubber -> Search -> Sections.
+    if (focus == ui::NoteNavFocus::Scrubber &&
+        (ev.key == Key::Left || ev.key == Key::Right || ev.key == Key::BtnLeft || ev.key == Key::BtnRight)) {
+      const bool right = (ev.key == Key::Right || ev.key == Key::BtnRight);
+      const int delta = right ? 5 : -5;
+      int nv = percent + delta;
+      if (nv < 0) nv = 0;
+      if (nv > 100) nv = 100;
+      if (nv != percent) {
+        percent = nv;
+        scrubDirty = true;
+        syncSectionToPercent();
+        dirty = true;
+      }
+      continue;
+    }
+
+    if (isDown(ev)) {
+      if (focus == ui::NoteNavFocus::Scrubber) {
+        focus = ui::NoteNavFocus::Search;
+      } else if (focus == ui::NoteNavFocus::Search) {
+        focus = ui::NoteNavFocus::Section;
+        activeSection = 0;  // Start
+        page = 0;
+      } else if (activeSection + 1 < totalSections) {
+        ++activeSection;
+        page = activeSection / layout.rowsPerPage;
+      } else {
+        focus = ui::NoteNavFocus::Scrubber;
+      }
+      dirty = true;
+    } else if (isUp(ev)) {
+      if (focus == ui::NoteNavFocus::Scrubber) {
+        focus = ui::NoteNavFocus::Section;
+        activeSection = totalSections - 1;  // End
+        page = activeSection / layout.rowsPerPage;
+      } else if (focus == ui::NoteNavFocus::Search) {
+        focus = ui::NoteNavFocus::Scrubber;
+      } else if (activeSection > 0) {
+        --activeSection;
+        page = activeSection / layout.rowsPerPage;
+      } else {
+        focus = ui::NoteNavFocus::Search;
+      }
+      dirty = true;
+    } else if (ev.key == Key::Left || ev.key == Key::Right) {
+      if (focus == ui::NoteNavFocus::Scrubber) {
+        const int delta = ev.key == Key::Right ? 5 : -5;
+        int nv = percent + delta;
+        if (nv < 0) nv = 0;
+        if (nv > 100) nv = 100;
+        if (nv != percent) {
+          percent = nv;
+          scrubDirty = true;
+          syncSectionToPercent();
+          dirty = true;
+        }
+      } else if (focus == ui::NoteNavFocus::Section && layout.totalPages > 1) {
+        const int nextP = ev.key == Key::Right ? page + 1 : page - 1;
+        if (nextP >= 0 && nextP < layout.totalPages) {
+          page = nextP;
+          activeSection = page * layout.rowsPerPage;
+          dirty = true;
+        }
+      }
+    } else if (isSelect(ev) && !ev.repeat) {
+      if (focus == ui::NoteNavFocus::Scrubber) {
+        editor_.jumpToPercent(percent);
+        jumped = true;
+        break;
+      } else if (focus == ui::NoteNavFocus::Search) {
+        const bool hasText = searchQuery.find_first_not_of(' ') != std::string::npos;
+        if (runSearch(searchQuery, hasText)) return true;
+        continue;
+      } else if (activeSection >= 0 && activeSection < totalSections) {
+        editor_.jumpTo(targets[static_cast<size_t>(activeSection)].offset);
+        jumped = true;
+        break;
+      }
+    }
+  }
+
+done:
+  if (touch) {
+    hw::TouchEvent dump;
+    while (hw::pollTouch(dump)) {}
+  }
+  if (!jumped && !saved.empty()) {
+    hw::restoreFrameBuffer(saved.data());
+    hw::show(hw::Refresh::ForcePage);
+  }
+  return jumped;
+}
+
 bool App::confirmAction(const std::string& title, const char* actionLabel, const char* note,
                         const std::string& body) {
   ui::Menu confirm;
@@ -690,9 +1081,14 @@ int App::runMenu(ui::Menu& menu, const char* okLabel, const char* note, const st
     }
     if (dirty) {
       c.clear();
-      // With buttons the menu draws its own title; with touch it goes in the bar.
-      drawStatus(ui::plainUi() || menu.title.empty() ? "XType" : menu.title.c_str());
       layout = menu.draw(c, !touch, showBack);
+      char pageBuf[16] = {};
+      if (menu.pageInStatusBar && layout.pages > 1) {
+        snprintf(pageBuf, sizeof(pageBuf), "%d/%d", layout.page + 1, layout.pages);
+      }
+      // With buttons the menu draws its own title; with touch it goes in the bar.
+      drawStatus(ui::plainUi() || menu.title.empty() ? "XType" : menu.title.c_str(),
+                 pageBuf[0] ? pageBuf : nullptr);
       drawControls("Back", okLabel, true, note);
       // Moving along the rows is a quick update. Arriving on another page of a
       // long list changes the whole screen: that gets the whole-screen update
@@ -863,6 +1259,13 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
       if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
         if (ev.ch) {
           dirty = field.insert(ev.ch) || dirty;
+        } else if (field.searchQuery) {
+          char bytes[4];
+          const size_t len = xcore::keyEventUtf8(ev, bytes);
+          if (len && field.text.size() + len <= field.maxLen) {
+            field.text.append(bytes, len);
+            dirty = true;
+          }
         } else if (!field.masked) {
           // Names are kept in plain letters: an accented letter is written
           // without its accent ("e" for "é"). A password takes none.
@@ -1226,6 +1629,7 @@ void App::editNote() {
     while (!firstDraw && !leave && !settings && !kbSetup &&
            nextEvent(ev, wait, touch ? &tev : nullptr)) {
       wait = 0;
+      if (editor_.clearFindHighlight()) dirty = true;
       bool edited = false;
       bool full = false;
       if (ev.key == Key::None && touch) {
@@ -1282,6 +1686,22 @@ void App::editNote() {
           tapCount = 0;
           holdSelectingText = false;
           if ((oskVisible_ && sy >= osk_.top(c)) || selLayout.contains(sx, sy)) continue;
+          // Swipe up from the bottom edge opens the Note Navigation modal.
+          {
+            int ex = 0, ey = 0;
+            c.mapTouch(tev.endNx, tev.endNy, ex, ey);
+            const int dx = ex - sx;
+            const int dy = sy - ey;  // positive = upward swipe
+            const int adx = dx < 0 ? -dx : dx;
+            if (!oskVisible_ && sy >= c.height() - 100 && dy >= 40 && dy > adx) {
+              if (noteNavOverlay()) {
+                if (caretHidden_) caretPeek_ = true;
+                forcePage = true;
+                dirty = true;
+              }
+              continue;
+            }
+          }
           if (caretHidden_) caretPeek_ = true;
           if (swipeDir(c, tev) > 0) {
             editor_.pageDown();
@@ -1494,6 +1914,12 @@ void App::editNote() {
               barHidden_ = !barHidden_;
               applyLayout(true);
               relaid = true;  // the whole text moves up or down
+            } else if ((cmd == 'g' || cmd == 'j') && !ev.repeat) {
+              if (noteNavOverlay()) {
+                if (caretHidden_) caretPeek_ = true;
+                forcePage = true;
+                dirty = true;
+              }
             } else if (cmd == 'h' && !ev.repeat) {
               const bool showing = !caretHidden_ || caretPeek_;
               caretHidden_ = showing;
@@ -1587,7 +2013,7 @@ void App::editNote() {
           break;
         case Key::Down:
           if (caretHidden_) caretPeek_ = true;
-          if (ev.ctrl && ev.shift) {
+          if ((ev.ctrl || ev.alt) && ev.shift) {
             // Cmd/Ctrl+Shift+Down: the caret goes to the end of the note, with
             // nothing highlighted, so a long note can be picked up where it ends.
             editor_.docEnd(false);
@@ -1843,8 +2269,8 @@ void App::mainMenuText() {
     }
 
     ui::Menu menu;
-    menu.title = "XType";
     menu.allowBack = false;
+    menu.pageInStatusBar = true;
     std::vector<Entry> entries;
     auto add = [&](Action a, const std::string& label, std::string value = {}) {
       if (a == selected.action) menu.selected = static_cast<int>(entries.size());
@@ -1872,9 +2298,6 @@ void App::mainMenuText() {
     const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
     add(Wifi, "Wi-Fi", wifi.empty() ? "Not set up" : wifi.front().ssid);
     add(Sync, "Sync / Save", ">");
-    if (hw::hasFrontlight()) {
-      add(Backlight, "Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
-    }
     if (hw::otherAppPresent()) add(OtherApp, "Switch to CrossPoint");
 
     const int i = runMenu(menu, "Select", nullptr, [&](ui::Menu& m) {
@@ -2214,9 +2637,43 @@ std::string timezoneShortName(const std::string& posix) {
 
 // The X4's settings: a plain list; OK steps the selected setting.
 void App::settingsMenuText() {
-  enum Action { Typeface, Size, Orient, Zone, Layout, Format, MdView, AutoSleep, BacklightTimeout, TypingRefresh };
+  enum Action {
+    Typeface,
+    Size,
+    Orient,
+    Zone,
+    Layout,
+    Format,
+    MdView,
+    TypingMode,
+    Caret,
+    AutoSleep,
+    BacklightTimeout
+  };
   static const int kAutoSleepSteps[] = {2, 5, 10, 15, 0};
   static const int kBacklightTimeoutSteps[] = {1, 2, 3, 0};
+  auto typingModeName = [](xcore::ScrollMode m) -> const char* {
+    switch (m) {
+      case xcore::ScrollMode::Pagination:
+        return "Full page";
+      case xcore::ScrollMode::Typewriter:
+        return "Typewriter";
+      case xcore::ScrollMode::HalfPage:
+      default:
+        return "1/2 page";
+    }
+  };
+  auto caretStyleName = [](xcore::CaretStyle s) -> const char* {
+    switch (s) {
+      case xcore::CaretStyle::Underline:
+        return "Underline";
+      case xcore::CaretStyle::Hidden:
+        return "Hidden";
+      case xcore::CaretStyle::Line:
+      default:
+        return "Line";
+    }
+  };
   auto formatMinutes = [](int m) -> std::string {
     if (m <= 0) return "Never";
     return std::to_string(m) + " min";
@@ -2246,14 +2703,12 @@ void App::settingsMenuText() {
     if (settings_.markdownFormat) {
       row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
     }
+    row(TypingMode, "Typing mode", typingModeName(settings_.scrollMode));
+    row(Caret, "Caret style", caretStyleName(settings_.caretStyle));
     row(AutoSleep, "Auto-sleep", formatMinutes(settings_.autoSleepMin));
     if (hw::hasFrontlight()) {
-      row(BacklightTimeout, "Backlight auto-off", formatMinutes(settings_.backlightTimeoutMin));
+      row(BacklightTimeout, "Front light auto-off", formatMinutes(settings_.backlightTimeoutMin));
     }
-    // X4 Pro: typing shown in two steps (sooner, lighter, then darkened) or in
-    // one (a single, longer refresh). The last row, and only on the X4 Pro, so
-    // the rows above keep their places.
-    if (hw::scanModeAvailable()) row(TypingRefresh, "Typing refresh", hw::scanMode() ? "Two-step" : "One-step");
     if (selected >= static_cast<int>(actions.size())) selected = static_cast<int>(actions.size()) - 1;
     menu.selected = selected;
 
@@ -2296,6 +2751,33 @@ void App::settingsMenuText() {
         }
         nextMode = hw::Refresh::Fast;
         break;
+      case TypingMode:
+        // Cycle: 1/2 page -> Full page -> Typewriter -> 1/2 page.
+        switch (settings_.scrollMode) {
+          case xcore::ScrollMode::HalfPage:
+            settings_.scrollMode = xcore::ScrollMode::Pagination;
+            break;
+          case xcore::ScrollMode::Pagination:
+            settings_.scrollMode = xcore::ScrollMode::Typewriter;
+            break;
+          case xcore::ScrollMode::Typewriter:
+          default:
+            settings_.scrollMode = xcore::ScrollMode::HalfPage;
+            break;
+        }
+        editor_.setScrollMode(settings_.scrollMode);
+        nextMode = hw::Refresh::Fast;
+        break;
+      case Caret: {
+        // Cycle: Underline -> Line -> Hidden -> Underline.
+        const int next = (static_cast<int>(settings_.caretStyle) + 1) % 3;
+        settings_.caretStyle = static_cast<xcore::CaretStyle>(next);
+        editor_.setCaretStyle(settings_.caretStyle);
+        caretHidden_ = settings_.caretStyle == xcore::CaretStyle::Hidden;
+        caretPeek_ = false;
+        nextMode = hw::Refresh::Fast;
+        break;
+      }
       case AutoSleep:
         settings_.autoSleepMin = nextIn(settings_.autoSleepMin, kAutoSleepSteps, sizeof(kAutoSleepSteps) / sizeof(int));
         nextMode = hw::Refresh::Fast;
@@ -2304,11 +2786,6 @@ void App::settingsMenuText() {
         settings_.backlightTimeoutMin =
             nextIn(settings_.backlightTimeoutMin, kBacklightTimeoutSteps, sizeof(kBacklightTimeoutSteps) / sizeof(int));
         wakeBacklight();
-        nextMode = hw::Refresh::Fast;
-        break;
-      case TypingRefresh:
-        hw::setScanMode(!hw::scanMode());
-        settings_.typingRefresh = hw::scanMode() ? 1 : 0;
         nextMode = hw::Refresh::Fast;
         break;
     }
@@ -2531,9 +3008,32 @@ void App::keyboardLayoutMenu() {
 // Note settings as a plain list. True if the home screen was asked for.
 bool App::noteSettingsText() {
   const bool touch = hw::hasTouch();
-  enum Action { Sync, Rename, Backlight, Home, Delete };
+  enum Action { Jump, Sync, Rename, TypingMode, Caret, Backlight, Home, Delete };
+  auto typingModeName = [](xcore::ScrollMode m) -> const char* {
+    switch (m) {
+      case xcore::ScrollMode::Pagination:
+        return "Full page";
+      case xcore::ScrollMode::Typewriter:
+        return "Typewriter";
+      case xcore::ScrollMode::HalfPage:
+      default:
+        return "1/2 page";
+    }
+  };
+  auto caretStyleName = [](xcore::CaretStyle s) -> const char* {
+    switch (s) {
+      case xcore::CaretStyle::Underline:
+        return "Underline";
+      case xcore::CaretStyle::Hidden:
+        return "Hidden";
+      case xcore::CaretStyle::Line:
+      default:
+        return "Line";
+    }
+  };
   int selected = 0;
   bool focusBack = false;
+  hw::Refresh nextMode = hw::Refresh::Clean;
   for (;;) {
     if (noteName_.empty()) return false;
     const storage::NoteInfo info = storage::noteInfos({noteName_}).front();
@@ -2552,14 +3052,20 @@ bool App::noteSettingsText() {
       menu.addStat("Last synced", "Not synced", " ");
     }
     std::vector<Action> actions;
+    menu.add("Jump / Search", ">");
+    actions.push_back(Jump);
     menu.add("Save / Sync", drive::signedIn() ? "" : "Not signed in");
     actions.push_back(Sync);
     menu.add("Rename");
     actions.push_back(Rename);
     menu.add("Delete note");
     actions.push_back(Delete);
+    menu.add("Typing mode", typingModeName(settings_.scrollMode));
+    actions.push_back(TypingMode);
+    menu.add("Caret style", caretStyleName(settings_.caretStyle));
+    actions.push_back(Caret);
     if (hw::hasFrontlight()) {
-      menu.add("Backlight", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
+      menu.add("Front light", settings_.backlightOn && settings_.backlightBrightness > 0 ? "On" : "Off");
       actions.push_back(Backlight);
     }
     menu.add("Go home", {}, false, {}, false, true);
@@ -2568,16 +3074,47 @@ bool App::noteSettingsText() {
     menu.backFocused = focusBack && menu.title != "XType";
     focusBack = false;
     bool longBack = false;
-    const int i = runMenu(menu, "Select", nullptr, nullptr, &longBack);
+    const int i = runMenu(menu, "Select", nullptr, nullptr, &longBack, nextMode);
+    nextMode = hw::Refresh::Clean;
     if (i < 0) return touch && longBack;  // a long press of the Home button goes home
     selected = i;
     switch (actions[static_cast<size_t>(i)]) {
+      case Jump:
+        if (noteNavOverlay()) return false;
+        break;
       case Sync:
         if (syncNow()) focusBack = true;
         break;
       case Rename:
         renameNote();
         break;
+      case TypingMode:
+        switch (settings_.scrollMode) {
+          case xcore::ScrollMode::HalfPage:
+            settings_.scrollMode = xcore::ScrollMode::Pagination;
+            break;
+          case xcore::ScrollMode::Pagination:
+            settings_.scrollMode = xcore::ScrollMode::Typewriter;
+            break;
+          case xcore::ScrollMode::Typewriter:
+          default:
+            settings_.scrollMode = xcore::ScrollMode::HalfPage;
+            break;
+        }
+        editor_.setScrollMode(settings_.scrollMode);
+        storage::saveSettings(settings_);
+        nextMode = hw::Refresh::Fast;
+        break;
+      case Caret: {
+        const int next = (static_cast<int>(settings_.caretStyle) + 1) % 3;
+        settings_.caretStyle = static_cast<xcore::CaretStyle>(next);
+        editor_.setCaretStyle(settings_.caretStyle);
+        caretHidden_ = settings_.caretStyle == xcore::CaretStyle::Hidden;
+        caretPeek_ = false;
+        storage::saveSettings(settings_);
+        nextMode = hw::Refresh::Fast;
+        break;
+      }
       case Backlight:
         backlightOverlay();
         break;
@@ -3613,6 +4150,7 @@ bool App::syncNow() {
   }
 
   const bool restartBt = !hw::hasTouch() || keyboard::hasPairedDevices() || keyboard::running();
+  const std::string prevKbAddr = keyboard::connectedAddr();
   const char* firstStep = (restartBt || keyboard::running())
                               ? "Turning Bluetooth off while syncing (the keyboard reconnects afterwards)..."
                               : "Looking for your Wi-Fi network...";
@@ -3724,7 +4262,8 @@ bool App::syncNow() {
   }
 
   net::off();
-  if (restartBt && !keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
+  bleDisconnectedSinceMs_ = 0;
+  if (restartBt && !keyboard::begin(prevKbAddr.c_str())) Serial.println("[bt] Bluetooth failed to restart");
   resumeNote();
   lastInputMs_ = millis();
   if (outOfRange) {
@@ -3796,6 +4335,7 @@ void App::shareFiles(bool hotspot) {
   }
 
   const bool restartBt = !hw::hasTouch() || keyboard::hasPairedDevices() || keyboard::running();
+  const std::string prevKbAddr = keyboard::connectedAddr();
   const char* firstStep = hotspot ? "Starting the hotspot..." : "Looking for your Wi-Fi network...";
   const bool btOff = restartBt || keyboard::running();
   const bool wasFailed = saveFailed_;
@@ -3907,7 +4447,8 @@ void App::shareFiles(bool hotspot) {
   }
   logHeap("share: stopped");
 
-  if (restartBt && !keyboard::begin()) Serial.println("[bt] Bluetooth failed to restart");
+  bleDisconnectedSinceMs_ = 0;
+  if (restartBt && !keyboard::begin(prevKbAddr.c_str())) Serial.println("[bt] Bluetooth failed to restart");
   // The note that was open may have been deleted from the browser.
   if (!suspendedName_.empty() && !storage::noteExists(suspendedName_)) suspendedName_.clear();
   resumeNote();

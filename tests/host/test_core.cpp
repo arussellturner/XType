@@ -328,6 +328,79 @@ static bool isBoundary(const std::string& s, size_t i) {
   return i == s.size() || (static_cast<unsigned char>(s[i]) & 0xC0) != 0x80;
 }
 
+static void testNoteSearch() {
+  TextBuffer buf;
+  CHECK(buf.allocate(4096));
+  Editor ed(buf);
+  ed.setLayout(&kFont_regular_28, 300, 5);
+  ed.reset();
+  std::string text = "A café  table.\nCAF";
+  text += rt::styleCode(rt::kBold);
+  text += "E table";
+  CHECK(ed.insert(text.data(), text.size()));
+  const auto hits = ed.search("  Café table ", 0, 10);
+  CHECK(hits.size() == 2);
+  if (hits.size() == 2) {
+    CHECK(hits[0].offset == 2);
+    CHECK(hits[0].preview.substr(hits[0].matchStart, hits[0].matchLen) == "café  table");
+    CHECK(hits[1].offset == text.find("CAF"));
+    CHECK(hits[1].preview == "CAFE table");
+    CHECK(hits[1].matchStart == 0 && hits[1].matchLen == hits[1].preview.size());
+    CHECK(ed.search("cafe", hits[1].offset, 10).size() == 1);
+    ed.jumpToMatch(hits[1].offset, hits[1].endOffset);
+    CHECK(ed.cursor() == hits[1].endOffset);
+    CHECK(!ed.hasSelection());
+    CHECK(ed.hasFindHighlight());
+    CHECK(ed.insert("!", 1));
+    CHECK(!ed.hasFindHighlight());
+    CHECK(ed.backspace());
+  }
+  CHECK(ed.search("table", 0, 1).size() == 1);
+  CHECK(ed.search("   ", 0, 12).empty());
+  CHECK(ed.search("unmatched", 0, 12).empty());
+  CHECK(contents(buf) == text);
+  ui::TextField field;
+  field.text = "café";
+  CHECK(field.backspace() && field.text == "caf");
+  std::vector<uint8_t> fb(Canvas::kBufferBytes, 0xff);
+  Canvas c(fb.data());
+  ui::drawNoteNavModal(c, 42, "10 words", {{0, 0, "Start"}, {0, 100, "End"}}, 0, 0, false,
+                       ui::NoteNavFocus::Scrubber, "");
+  CHECK(fb[0] == 0x88 && fb[Canvas::kPanelStride] == 0x22);
+  c.clear();
+  ui::drawBacklightPanel(c, true, 50, 50, true);
+  CHECK(fb.back() == 0x22);
+}
+
+static void testJumpBoundaries() {
+  std::vector<uint8_t> fb(Canvas::kBufferBytes);
+  Canvas c(fb.data());
+  for (int count : {0, 1, 35}) {
+    std::vector<ui::NoteNavItem> items;
+    items.push_back({0, 0, "Start"});
+    for (int k = 0; k < count; ++k) items.push_back({1, 12, "Chapter"});
+    items.push_back({0, 100, "End"});
+    const int last = static_cast<int>(items.size()) - 1;
+    const auto layout =
+        ui::drawNoteNavModal(c, 42, "10 words", items, last, -1, false, ui::NoteNavFocus::Search, "query");
+    CHECK(layout.page == layout.totalPages - 1);
+    CHECK(layout.hitTest(layout.searchX + 20, layout.searchY + layout.searchH / 2).action == ui::NoteNavAction::Search);
+    const auto lastRow = layout.hitTest(layout.searchX + 20, layout.listY + (layout.visibleCount - 1) * layout.rowH + 4);
+    CHECK(lastRow.action == ui::NoteNavAction::Heading && lastRow.value == last);
+    CHECK(layout.listY + layout.visibleCount * layout.rowH <= c.height());
+  }
+  TextBuffer buf;
+  CHECK(buf.allocate(4096));
+  Editor ed(buf);
+  ed.setLayout(&kFont_regular_28, 300, 5);
+  ed.reset();
+  CHECK(ed.insert("plain note", 10));
+  ed.jumpToPercent(0);
+  CHECK(ed.cursor() == 0);
+  ed.jumpToPercent(100);
+  CHECK(ed.cursor() == buf.size());
+}
+
 static void testEditorBasics() {
   TextBuffer buf;
   CHECK(buf.allocate(4096));
@@ -2249,6 +2322,7 @@ static void testBacklightPanel() {
     c.setOrientation(o);
     c.clear();
     const ui::BacklightLayout bl = ui::drawBacklightPanel(c, true, 60, 40, true);
+    CHECK(bl.panelY == 0);
     CHECK(bl.panelW > 200);
     CHECK(bl.panelY + bl.panelH < c.height());
     CHECK(bl.hitTest(bl.toggleX + bl.toggleW / 2, bl.toggleY + bl.toggleH / 2).action == ui::BacklightAction::Toggle);
@@ -2828,11 +2902,18 @@ static void testNoteTopBarAndPageNav() {
     return (fb[idx] & mask) != 0;
   };
 
-  // Backlight panel outer corner is rounded (panelX, panelY remains white / 1).
+  // The rounded Front light corner exposes the same stipple as the outside margin.
   c.clear();
   const ui::BacklightLayout bl = ui::drawBacklightPanel(c, true, 60, 40, true);
   CHECK(bl.panelW > 200);
-  CHECK(isWhitePortrait(bl.panelX, bl.panelY));
+  int paperPixels = 0;
+  for (int y = 0; y < 4; ++y) {
+    const bool white = isWhitePortrait(bl.panelX, bl.panelY + y);
+    CHECK(white == isWhitePortrait(bl.panelX - 4, bl.panelY + y));
+    if (white) ++paperPixels;
+  }
+  CHECK(paperPixels == 1);
+  CHECK(!isWhitePortrait(bl.panelX + bl.panelW / 2, 0));
 
   // All notes page renders rounded note cards with metadata, paginates, and hit-tests cleanly.
   ui::Menu allNotes;
@@ -4946,6 +5027,8 @@ int main() {
   testUtf8();
   testFonts();
   testTextBuffer();
+  testNoteSearch();
+  testJumpBoundaries();
   testEditorBasics();
   testEditorSelection();
   testFormatting();

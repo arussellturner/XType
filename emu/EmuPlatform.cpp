@@ -340,7 +340,8 @@ void saveStore() {
   out += "blOn=" + std::to_string(g_store.settings.backlightOn ? 1 : 0) + "\n";
   out += "blBright=" + std::to_string(g_store.settings.backlightBrightness) + "\n";
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
-  out += "typingRefresh=" + std::to_string(g_store.settings.typingRefresh) + "\n";
+  out += "scrollMode=" + std::to_string(static_cast<int>(g_store.settings.scrollMode)) + "\n";
+  out += "caretStyle=" + std::to_string(static_cast<int>(g_store.settings.caretStyle)) + "\n";
   out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
   out += "markdownFormat=" + std::to_string(g_store.settings.markdownFormat ? 1 : 0) + "\n";
   out += "markdownRaw=" + std::to_string(g_store.settings.markdownRaw ? 1 : 0) + "\n";
@@ -510,9 +511,12 @@ void ensureLoaded() {
       g_store.settings.backlightBrightness = std::atoi(v.c_str());
     } else if (k == "blWarmth") {
       g_store.settings.backlightWarmth = std::atoi(v.c_str());
-    } else if (k == "typingRefresh") {
-      const int typing = std::atoi(v.c_str());
-      g_store.settings.typingRefresh = (typing == 0 || typing == 1) ? typing : -1;
+    } else if (k == "scrollMode") {
+      const int sm = std::atoi(v.c_str());
+      if (sm >= 0 && sm <= 2) g_store.settings.scrollMode = static_cast<xcore::ScrollMode>(sm);
+    } else if (k == "caretStyle") {
+      const int cs = std::atoi(v.c_str());
+      if (cs >= 0 && cs <= 2) g_store.settings.caretStyle = static_cast<xcore::CaretStyle>(cs);
     } else if (k == "keyboardLayout") {
       g_store.settings.keyboardLayout = xcore::keyLayoutIndex(v.c_str()) >= 0 ? v : "us";
     } else if (k == "markdownFormat") {
@@ -854,7 +858,7 @@ BleKeyboardHost BleHid;
 
 namespace keyboard {
 
-bool begin() {
+bool begin(const char*) {
   initBleDefaults();
   g_ble.running = true;
   pushStateToJs();
@@ -918,6 +922,8 @@ bool pop(xcore::KeyEvent& ev) {
 void cancelRepeat() {}
 bool connected() { return BleHid.isConnected(); }
 const char* connectedName() { return BleHid.connectedName(); }
+
+const char* connectedAddr() { return ""; }
 bool capsLock() { return g_ble.capsLock; }
 
 void setLayout(int index) {

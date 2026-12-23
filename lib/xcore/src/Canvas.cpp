@@ -20,6 +20,15 @@ const char* orientationName(Orientation o) {
 
 void Canvas::clear(bool black) { std::memset(fb_, black ? 0x00 : 0xFF, kBufferBytes); }
 
+// Retain the underlying ink and leave one paper pixel in four. Work in
+// native panel bytes so the pattern stays fixed across overlay redraws.
+void Canvas::dimBackground() {
+  for (int y = 0; y < kPanelH; ++y) {
+    const uint8_t mask = (y & 1) ? 0x22 : 0x88;
+    for (int x = 0; x < kPanelStride; ++x) fb_[y * kPanelStride + x] &= mask;
+  }
+}
+
 void Canvas::mapTouch(float nx, float ny, int& x, int& y) const {
   if (nx < 0.0f) nx = 0.0f;
   if (nx > 1.0f) nx = 1.0f;

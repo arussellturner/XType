@@ -36,6 +36,25 @@ struct SelectionFormat {
   uint8_t headingLevel = 0;  // 0 = none, 1..3 = H1..H3
 };
 
+enum class ScrollMode : uint8_t {
+  HalfPage = 0,    // default: shifts by half a page when cursor leaves screen
+  Typewriter = 1,  // keeps the active line vertically centered
+  Pagination = 2,  // shifts by a full page when cursor leaves screen
+};
+
+enum class CaretStyle : uint8_t {
+  Underline = 0,  // horizontal underline below the baseline
+  Line = 1,       // thin vertical bar (default)
+  Hidden = 2,     // hidden while typing; peeks on arrow navigation
+};
+
+struct Heading {
+  uint8_t level = 1;  // 1..3 (H1..H3)
+  size_t offset = 0;  // byte offset of the heading's start in the buffer
+  int percent = 0;    // 0..100 position through the note
+  std::string title;
+};
+
 class Editor {
  public:
   explicit Editor(TextBuffer& buffer) : buf_(buffer), parser_(buffer) {}
@@ -48,6 +67,10 @@ class Editor {
   // Formatted: headings, bold, lists and the rest drawn as they read, in a text
   // area `height` px tall. sizeIndex is the body size (0 = XS .. 5 = XXL).
   void setLiveLayout(int sizeIndex, int width, int height);
+  void setScrollMode(ScrollMode mode);
+  ScrollMode scrollMode() const { return scrollMode_; }
+  void setCaretStyle(CaretStyle style) { caretStyle_ = style; }
+  CaretStyle caretStyle() const { return caretStyle_; }
   bool live() const { return live_; }
   const Font* font() const { return font_; }
   int lineAdvance() const;  // pixels between baselines
@@ -130,6 +153,25 @@ class Editor {
   void pageDown(bool select = false);
   void docStart(bool select = false);
   void docEnd(bool select = false);
+  // Jump directly to a byte offset or percentage (0..100) through the note.
+  void jumpTo(size_t offset);
+  void jumpToPercent(int percent);
+  int cursorPercent() const;
+  struct Match {
+    size_t offset = 0;
+    size_t endOffset = 0;
+    std::string preview;
+    size_t matchStart = 0;
+    size_t matchLen = 0;
+  };
+  void jumpToMatch(size_t start, size_t end);
+  bool hasFindHighlight() const { return findEnd_ > findStart_; }
+  bool clearFindHighlight();
+  // Bounded batches: even a single common letter must not exhaust the heap.
+  std::vector<Match> search(const std::string& query, size_t from, size_t limit) const;
+  // Extracts all H1..H3 headings in document order (handles both rich-text codes
+  // and raw Markdown '# ' / '## ' / '### ' prefixes when rawMarkdown is true).
+  std::vector<Heading> headings(bool rawMarkdown = false) const;
   // Moves the cursor to the character nearest to `(relX, relY)` relative to
   // the text area origin (clearing any selection). Returns true if the cursor
   // or selection changed.
@@ -260,6 +302,8 @@ class Editor {
   int rows_ = 1;
   size_t cursor_ = 0;
   size_t anchor_ = 0;
+  size_t findStart_ = 0;
+  size_t findEnd_ = 0;
   size_t holdWordStart_ = 0;
   size_t holdWordEnd_ = 0;
   bool hasPending_ = false;  // a style has been chosen for what is typed next
@@ -268,6 +312,11 @@ class Editor {
   bool keepView_ = false;
   size_t top_ = 0;
   int halfPage_ = 0;       // how many half pages top_ is below the start of the note
+  ScrollMode scrollMode_ = ScrollMode::HalfPage;
+  CaretStyle caretStyle_ = CaretStyle::Underline;
+  int yShift_ = 0;               // vertical pixel offset used by Typewriter mode
+  size_t lastCenterLine_ = ~size_t(0);
+  int lastCenterHeight_ = -1;
   bool realign_ = false;   // top_ may be off the half-page grid (new layout, new text)
   bool viewMoved_ = false; // Page Up/Down moved the view; the next draw reports it as a scroll
   int preferredX_ = -1;  // remembered column for consecutive up/down moves

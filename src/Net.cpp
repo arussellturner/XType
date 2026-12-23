@@ -230,6 +230,8 @@ void off() {
   closeConnections();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
+  // Let the Wi-Fi driver finish releasing the shared 2.4 GHz RF/PHY before BLE restarts.
+  delay(150);
 }
 
 bool syncClock(const char* tz, bool haveTrustedTime, uint32_t timeoutMs, CancelFn cancel, bool* fresh,

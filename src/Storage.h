@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "xcore/Canvas.h"
+#include "xcore/Editor.h"
 #include "xcore/TextBuffer.h"
 
 namespace storage {
@@ -136,10 +137,6 @@ struct Settings {
   bool backlightOn = false;
   int backlightBrightness = 50;  // 0..100
   int backlightWarmth = 50;      // 0..100 (0 = cool, 100 = warm)
-  // X4 Pro: how typing is put on the screen. 1 = in two steps (short scans: it
-  // shows sooner, lighter, then darkens), 0 = in one step (a single refresh),
-  // -1 = not chosen, the device's default (see hw::setScanMode).
-  int typingRefresh = -1;
   // The layout of the Bluetooth keyboard: the id of an xcore::KeyLayout ("us",
   // "fr", "de", ...). An id this version does not know is read as "us".
   std::string keyboardLayout = "us";
@@ -152,6 +149,10 @@ struct Settings {
   int autoSleepMin = 5;
   // X4 Pro: turn off the frontlight after inactivity, in minutes (1, 2, 3, or 0 = Never).
   int backlightTimeoutMin = 2;
+  // Editor scrolling: HalfPage (default), Typewriter (centered line), or Pagination (full-page flips).
+  xcore::ScrollMode scrollMode = xcore::ScrollMode::HalfPage;
+  // Editor caret style: Underline (default), Line, or Hidden (peeks on arrow keys).
+  xcore::CaretStyle caretStyle = xcore::CaretStyle::Underline;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

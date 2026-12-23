@@ -1,4 +1,5 @@
 #include "xcore/Editor.h"
+#include "xcore/KeyLayout.h"
 
 #include <cstring>
 #include <string>
@@ -48,6 +49,8 @@ void Editor::setLayout(const Font* font, int width, int rows) {
   preferredX_ = -1;
   snapTop();  // line breaks moved, so the old top may no longer start a line
   realign_ = true;
+  lastCenterLine_ = ~size_t(0);
+  lastCenterHeight_ = -1;
 }
 
 void Editor::setLiveLayout(int sizeIndex, int width, int height) {
@@ -59,6 +62,17 @@ void Editor::setLiveLayout(int sizeIndex, int width, int height) {
   rows_ = height / lineAdvance() < 1 ? 1 : height / lineAdvance();
   preferredX_ = -1;
   snapTop();
+  realign_ = true;
+  lastCenterLine_ = ~size_t(0);
+  lastCenterHeight_ = -1;
+}
+
+void Editor::setScrollMode(ScrollMode mode) {
+  if (scrollMode_ == mode) return;
+  scrollMode_ = mode;
+  yShift_ = 0;
+  lastCenterLine_ = ~size_t(0);
+  lastCenterHeight_ = -1;
   realign_ = true;
 }
 
@@ -84,11 +98,15 @@ void Editor::reset(size_t cursor) {
   }
   cursor_ = canon(cursor_);
   anchor_ = cursor_;
+  findStart_ = findEnd_ = 0;
   hasPending_ = false;
   holdWordStart_ = holdWordEnd_ = cursor_;
   keepView_ = false;
   top_ = 0;
   halfPage_ = 0;
+  yShift_ = 0;
+  lastCenterLine_ = ~size_t(0);
+  lastCenterHeight_ = -1;
   viewMoved_ = false;
   realign_ = true;
   preferredX_ = -1;
@@ -447,6 +465,7 @@ bool Editor::redo() {
 
 void Editor::afterEdit() {
   preferredX_ = -1;
+  findStart_ = findEnd_ = 0;
   // An edit can pull a word up onto the line above the top of the screen, so
   // the stored top may no longer begin a line. If so, the lines above the view
   // are no longer a whole number of half pages either.
@@ -639,7 +658,13 @@ void Editor::movePage(int dir, bool select) {
     liveMovePage(dir, select);
     return;
   }
-  const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+  if (scrollMode_ == ScrollMode::Typewriter) {
+    const int half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+    moveVertical(dir * half, select);
+    return;
+  }
+  const bool paginate = scrollMode_ == ScrollMode::Pagination;
+  const long step = paginate ? (rows_ > 0 ? rows_ : 1) : (rows_ / 2 > 0 ? rows_ / 2 : 1);
   // The cursor's line and the last line, counted from the start of the note.
   const Line cur = lineContaining(cursor_);
   if (preferredX_ < 0) preferredX_ = xOfOffset(cur, cursor_);
@@ -650,28 +675,29 @@ void Editor::movePage(int dir, bool select) {
     if (!nextLine(line)) break;
   }
   // The view goes no further than the first one that shows the end of the note.
-  const long maxK = last < rows_ ? 0 : (last - rows_ + half) / half;
-  long k = halfPage_ + dir;
+  const long curK = paginate ? halfPage_ / 2 : halfPage_;
+  const long maxK = last < rows_ ? 0 : (last - rows_ + step) / step;
+  long k = curK + dir;
   if (k > maxK) k = maxK;
   if (k < 0) k = 0;
   // The cursor moves as far as the view does; where the view cannot move, the
-  // cursor still moves half a page, towards the start or the end of the note.
-  long target = index + (k != halfPage_ ? (k - halfPage_) * half : dir * half);
-  if (target < k * half) target = k * half;
-  if (target > k * half + rows_ - 1) target = k * half + rows_ - 1;
+  // cursor still moves one step, towards the start or the end of the note.
+  long target = index + (k != curK ? (k - curK) * step : dir * step);
+  if (target < k * step) target = k * step;
+  if (target > k * step + rows_ - 1) target = k * step + rows_ - 1;
   if (target > last) target = last;
   if (target < 0) target = 0;
   Line line = lineAt(0);
   Line topLine = line;
-  for (long i = 0; i < target || i < k * half; ++i) {
+  for (long i = 0; i < target || i < k * step; ++i) {
     if (!nextLine(line)) break;
-    if (i + 1 == k * half) topLine = line;
+    if (i + 1 == k * step) topLine = line;
     if (i + 1 == target) cursor_ = offsetAtX(line, preferredX_);
   }
   if (target == 0) cursor_ = offsetAtX(lineAt(0), preferredX_);
   if (topLine.start != top_) viewMoved_ = true;
   top_ = topLine.start;
-  halfPage_ = static_cast<int>(k);
+  halfPage_ = static_cast<int>(paginate ? k * 2 : k);
   settle(select);
 }
 
@@ -708,6 +734,178 @@ void Editor::docEnd(bool select) {
   preferredX_ = -1;
 }
 
+void Editor::jumpTo(size_t offset) {
+  const size_t size = buf_.size();
+  cursor_ = offset > size ? size : offset;
+  int guard = 0;
+  while (cursor_ > 0 && cursor_ < size && (static_cast<unsigned char>(buf_.at(cursor_)) & 0xC0) == 0x80 &&
+         guard++ < 3) {
+    --cursor_;
+  }
+  settle(false);
+  keepView_ = false;
+  preferredX_ = -1;
+  realign_ = true;
+}
+
+void Editor::jumpToMatch(size_t start, size_t end) {
+  jumpTo(end);
+  const size_t size = buf_.size();
+  if (start > size) start = size;
+  if (end > size) end = size;
+  findStart_ = start;
+  findEnd_ = end > start ? end : start;
+}
+
+bool Editor::clearFindHighlight() {
+  if (findEnd_ <= findStart_) return false;
+  findStart_ = findEnd_ = 0;
+  return true;
+}
+
+void Editor::jumpToPercent(int percent) {
+  if (percent <= 0) {
+    jumpTo(0);
+    return;
+  }
+  if (percent >= 100) {
+    jumpTo(buf_.size());
+    return;
+  }
+  const size_t size = buf_.size();
+  size_t off = (size * static_cast<size_t>(percent)) / 100;
+  // Snap forward to the start of the nearest paragraph or word if close so we
+  // land cleanly rather than mid-word.
+  if (off > 0 && off < size) {
+    size_t p = off;
+    while (p > 0 && buf_.at(p - 1) != '\n' && buf_.at(p - 1) != ' ' && off - p < 24) --p;
+    if (p > 0 && (buf_.at(p - 1) == '\n' || buf_.at(p - 1) == ' ')) off = p;
+  }
+  jumpTo(off);
+}
+
+std::vector<Editor::Match> Editor::search(const std::string& query, size_t from, size_t limit) const {
+  std::vector<Match> matches;
+  auto fold = [](uint32_t cp) -> uint32_t {
+    if (cp == '\t' || cp == '\n' || cp == '\r') return ' ';
+    char plain[2];
+    if (cp >= 128 && asciiFold(cp, plain) == 1) cp = static_cast<unsigned char>(plain[0]);
+    return cp >= 'A' && cp <= 'Z' ? cp + ('a' - 'A') : cp;
+  };
+  std::vector<uint32_t> needle;
+  for (size_t pos = 0; pos < query.size();) {
+    const auto cp = fold(utf8Next(query.data(), query.size(), pos));
+    if (cp != ' ' || (!needle.empty() && needle.back() != ' ')) needle.push_back(cp);
+  }
+  if (!needle.empty() && needle.back() == ' ') needle.pop_back();
+  if (needle.empty() || !limit) return matches;
+  const size_t size = buf_.size();
+  for (size_t start = from; start < size && matches.size() < limit;) {
+    if (rt::isCode(buf_.at(start))) { ++start; continue; }
+    size_t pos = start, n = 0;
+    while (pos < size && n < needle.size()) {
+      if (rt::isCode(buf_.at(pos))) { ++pos; continue; }
+      size_t len = 0;
+      const auto cp = fold(codepointAt(pos, &len));
+      if (cp == needle[n]) ++n;
+      else if (!(cp == ' ' && n && needle[n - 1] == ' ')) break;
+      pos += len;
+    }
+    if (n != needle.size()) { start = nextChar(start); continue; }
+    size_t left = start;
+    for (int k = 0; k < 10 && left && buf_.at(left - 1) != '\n'; ++k) left = prevChar(left);
+    std::string preview = left && buf_.at(left - 1) != '\n' ? "..." : "";
+    size_t matchStart = 0;
+    size_t matchEnd = 0;
+    bool sawStart = false;
+    for (size_t j = left; j < size && preview.size() < 90; ++j) {
+      char ch = buf_.at(j);
+      if (rt::isCode(ch)) continue;
+      if (ch == '\n' && j >= pos) break;
+      if (!sawStart && j >= start) {
+        matchStart = preview.size();
+        sawStart = true;
+      }
+      preview += ch == '\n' || ch == '\r' || ch == '\t' ? ' ' : ch;
+      while (j + 1 < size && (static_cast<unsigned char>(buf_.at(j + 1)) & 0xc0) == 0x80)
+        preview += buf_.at(++j);
+      if (j < pos) matchEnd = preview.size();
+    }
+    const size_t matchLen = (sawStart && matchEnd > matchStart) ? (matchEnd - matchStart) : 0;
+    matches.push_back({start, pos, std::move(preview), matchStart, matchLen});
+    start = pos;
+  }
+  return matches;
+}
+
+int Editor::cursorPercent() const {
+  const size_t size = buf_.size();
+  if (size == 0) return 0;
+  const int p = static_cast<int>((cursor_ * 100 + size / 2) / size);
+  return p < 0 ? 0 : (p > 100 ? 100 : p);
+}
+
+std::vector<Heading> Editor::headings(bool rawMarkdown) const {
+  std::vector<Heading> out;
+  const size_t size = buf_.size();
+  size_t para = 0;
+  while (para < size) {
+    size_t lineEnd = para;
+    while (lineEnd < size && buf_.at(lineEnd) != '\n') ++lineEnd;
+
+    uint8_t level = 0;
+    size_t textStart = para;
+    if (!rawMarkdown) {
+      const char first = buf_.at(para);
+      if (first == rt::kindCode(rt::Kind::Heading1)) {
+        level = 1;
+        textStart = para + 1;
+      } else if (first == rt::kindCode(rt::Kind::Heading2)) {
+        level = 2;
+        textStart = para + 1;
+      } else if (first == rt::kindCode(rt::Kind::Heading3)) {
+        level = 3;
+        textStart = para + 1;
+      }
+    } else {
+      size_t hashes = 0;
+      while (para + hashes < lineEnd && hashes < 4 && buf_.at(para + hashes) == '#') ++hashes;
+      if (hashes >= 1 && hashes <= 3 && para + hashes < lineEnd && buf_.at(para + hashes) == ' ') {
+        level = static_cast<uint8_t>(hashes);
+        textStart = para + hashes + 1;
+      }
+    }
+
+    if (level > 0) {
+      std::string title;
+      for (size_t i = textStart; i < lineEnd; ++i) {
+        const char ch = buf_.at(i);
+        if (ch == '\r' || (!rawMarkdown && rt::isCode(ch))) continue;
+        title.push_back(ch);
+      }
+      // Trim leading/trailing spaces
+      size_t a = 0;
+      while (a < title.size() && title[a] == ' ') ++a;
+      size_t b = title.size();
+      while (b > a && title[b - 1] == ' ') --b;
+      title = title.substr(a, b - a);
+      if (!title.empty()) {
+        Heading h;
+        h.level = level;
+        h.offset = textStart;
+        h.percent = size > 0 ? static_cast<int>((para * 100 + size / 2) / size) : 0;
+        if (h.percent < 0) h.percent = 0;
+        if (h.percent > 100) h.percent = 100;
+        h.title = std::move(title);
+        out.push_back(std::move(h));
+      }
+    }
+
+    para = lineEnd < size ? lineEnd + 1 : size;
+  }
+  return out;
+}
+
 // --- View -------------------------------------------------------------------
 
 bool Editor::ensureVisible() {
@@ -716,6 +914,30 @@ bool Editor::ensureVisible() {
   const Line target = lineContaining(cursor_);
   const bool pageMoved = viewMoved_;
   viewMoved_ = false;
+  if (scrollMode_ == ScrollMode::Typewriter) {
+    if (!realign_ && !pageMoved && target.start == lastCenterLine_) return false;
+    const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+    long anchorRow = (rows_ * 3) / 4;
+    if (anchorRow >= rows_) anchorRow = rows_ - 1;
+    long index = 0;
+    for (Line line = lineAt(0); line.start != target.start; ++index) {
+      if (!nextLine(line)) break;
+    }
+    const long topRow = index > anchorRow ? index - anchorRow : 0;
+    const int newShift = index < anchorRow ? static_cast<int>((anchorRow - index) * lineAdvance()) : 0;
+    Line line = lineAt(0);
+    for (long i = 0; i < topRow; ++i) {
+      if (!nextLine(line)) break;
+    }
+    const bool moved = line.start != top_ || newShift != yShift_;
+    top_ = line.start;
+    yShift_ = newShift;
+    halfPage_ = static_cast<int>(index / half);
+    lastCenterLine_ = target.start;
+    realign_ = false;
+    return moved || pageMoved;
+  }
+  yShift_ = 0;
   if (!realign_ && target.start >= top_) {
     Line line = lineAt(top_);
     for (int row = 0; row < rows_; ++row) {
@@ -723,32 +945,31 @@ bool Editor::ensureVisible() {
       if (!nextLine(line)) break;
     }
   }
-  // The view has to move. It goes to a half-page boundary, counted in lines from
-  // the start of the note, so this walks the note from its start: fine for the
-  // rare move, too slow to do at every keystroke, which is why the check above
-  // looks no further than the screen.
-  const long half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+  const bool paginate = scrollMode_ == ScrollMode::Pagination;
+  const long step = paginate ? (rows_ > 0 ? rows_ : 1) : (rows_ / 2 > 0 ? rows_ / 2 : 1);
   long index = 0;  // the cursor's line, counted from the start of the note
   for (Line line = lineAt(0); line.start != target.start; ++index) {
     if (!nextLine(line)) break;
   }
   long k;
-  if (!realign_ && target.start < top_) {
-    k = index / half;  // moved up off the screen: the nearest view above
+  if (paginate) {
+    k = index / step;
+  } else if (!realign_ && target.start < top_) {
+    k = index / step;  // moved up off the screen: the nearest view above
   } else {
     // Moved down off the screen, or arrived from elsewhere: the first view that
     // shows the cursor, which leaves it in the lower half with the text that
     // leads up to it above.
-    k = index < rows_ ? 0 : (index - rows_ + half) / half;
+    k = index < rows_ ? 0 : (index - rows_ + step) / step;
   }
   realign_ = false;
   Line line = lineAt(0);
-  for (long i = 0; i < k * half; ++i) {
+  for (long i = 0; i < k * step; ++i) {
     if (!nextLine(line)) break;
   }
   const bool moved = line.start != top_;
   top_ = line.start;
-  halfPage_ = static_cast<int>(k);
+  halfPage_ = static_cast<int>(paginate ? k * 2 : k);
   return moved || pageMoved;
 }
 
@@ -758,7 +979,7 @@ size_t Editor::offsetAt(int relX, int relY) const {
     VLine line = liveLineContaining(top_);
     VLine hit = line;
     bool pastEnd = false;
-    int y = 0;
+    int y = yShift_;
     for (;;) {
       if (relY < y + line.height) {
         hit = line;
@@ -776,7 +997,8 @@ size_t Editor::offsetAt(int relX, int relY) const {
     return pastEnd ? hit.end : liveOffsetAtX(hit, x);
   }
   const int step = lineAdvance();
-  int targetRow = relY < 0 ? 0 : relY / step;
+  const int adjY = relY - yShift_;
+  int targetRow = adjY < 0 ? 0 : adjY / step;
   if (targetRow >= rows_) targetRow = rows_ - 1;
   Line line = lineAt(top_);
   bool pastEnd = false;
@@ -842,6 +1064,7 @@ void Editor::settle(bool select) {
   if (undoDepth_ == 0) undoRunBroken_ = true;
   cursor_ = canon(cursor_);
   if (!select) anchor_ = cursor_;
+  findStart_ = findEnd_ = 0;
 }
 
 void Editor::canonCaret() {
@@ -1529,6 +1752,8 @@ void Editor::resizeView(int rows, int height) {
     height_ = height;
     rows_ = height / lineAdvance() < 1 ? 1 : height / lineAdvance();
   }
+  lastCenterLine_ = ~size_t(0);
+  lastCenterHeight_ = -1;
 }
 
 bool Editor::clearSelection() {
@@ -1635,28 +1860,38 @@ bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
   if (live_) return liveDraw(canvas, x0, y0, showCursor);
   const bool scrolled = ensureVisible();
   const bool sel = hasSelection();
-  const size_t selS = sel ? selStart() : 0;
-  const size_t selE = sel ? selEnd() : 0;
+  const bool hl = sel || (findEnd_ > findStart_);
+  const size_t selS = sel ? selStart() : findStart_;
+  const size_t selE = sel ? selEnd() : findEnd_;
   const int advance = lineAdvance();
+  const int maxY = y0 + rows_ * advance;
   Line line = lineAt(top_);
   for (int row = 0; row < rows_; ++row) {
-    const int top = y0 + row * advance;
+    const int top = y0 + yShift_ + row * advance;
+    if (top + font_->lineHeight > maxY) break;
     const int baseline = top + font_->ascent;
     int x = 0;
     int cursorX = -1;
+    int cursorAdv = 0;
+    bool cursorOnChar = false;
     size_t i = line.start;
     while (i < line.end) {
-      if (i == cursor_) cursorX = x;
       size_t len = 0;
       const uint32_t cp = codepointAt(i, &len);
+      const int adv = advanceOf(cp);
+      if (i == cursor_) {
+        cursorX = x;
+        cursorAdv = adv;
+        cursorOnChar = true;
+      }
       if (cp >= 0x20 && cp != ' ' && x < width_) canvas.drawGlyph(*font_, x0 + x, baseline, cp);
-      x += advanceOf(cp);
+      x += adv;
       i += len;
     }
-    if (sel) {
+    if (hl) {
       const size_t s0 = selS > line.start ? selS : line.start;
       const size_t s1 = selE < line.end ? selE : line.end;
-      const bool nlSel = line.hard && selS <= line.end && selE > line.end;
+      const bool nlSel = sel && line.hard && selS <= line.end && selE > line.end;
       if (s0 < s1 || nlSel) {
         int hx0 = xOfOffset(line, s0 < s1 ? s0 : line.end);
         int hx1 = xOfOffset(line, s0 < s1 ? s1 : line.end);
@@ -1669,11 +1904,24 @@ bool Editor::draw(Canvas& canvas, int x0, int y0, bool showCursor) {
     const bool cursorHere = cursor_ == line.end ? (line.hard || line.last) : cursorX >= 0;
     if (cursor_ == line.end && cursorHere) cursorX = x;
     if (showCursor && !sel && cursorHere) {
-      // Spaces can hang past the right margin; keep the cursor on screen there.
-      if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
-      // One pixel left of the pen position, so the bar sits between characters
-      // instead of on the next glyph's left edge.
-      canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, font_->lineHeight);
+      if (caretStyle_ == CaretStyle::Underline) {
+        const int uh = font_->px >= 22 ? 3 : 2;
+        int uy = baseline + 2;
+        if (uy + uh > top + font_->lineHeight) uy = top + font_->lineHeight - uh;
+        int w = cursorOnChar ? (cursorAdv > 0 ? cursorAdv : font_->advance(' ')) : font_->advance('n');
+        if (w < 6) w = 6;
+        int cx = cursorX < 0 ? 0 : cursorX;
+        if (cx > width_ - w) cx = width_ - w;
+        if (cx < 0) cx = 0;
+        if (cx + w > width_) w = width_ - cx;
+        if (w > 0) canvas.fillRect(x0 + cx, uy, w, uh);
+      } else {
+        // Spaces can hang past the right margin; keep the cursor on screen there.
+        if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
+        // One pixel left of the pen position, so the bar sits between characters
+        // instead of on the next glyph's left edge.
+        canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, font_->lineHeight);
+      }
     }
     if (!nextLine(line)) break;
   }
@@ -1815,6 +2063,48 @@ bool Editor::liveEnsureVisible() {
   const VLine target = liveLineContaining(cursor_);
   const bool pageMoved = viewMoved_;
   viewMoved_ = false;
+  if (scrollMode_ == ScrollMode::Typewriter) {
+    if (!realign_ && !pageMoved && target.start == lastCenterLine_ && target.height == lastCenterHeight_) {
+      return false;
+    }
+    const long half = height_ / 2 > 0 ? height_ / 2 : 1;
+    long anchorY = (height_ * 3) / 4;
+    if (anchorY + target.height > height_) {
+      anchorY = height_ > target.height ? height_ - target.height : 0;
+    }
+    long cursorY = 0;
+    for (VLine line = liveFirst(0); line.start != target.start;) {
+      cursorY += line.height;
+      if (!liveNext(line)) break;
+    }
+    size_t start = 0;
+    int newShift = 0;
+    if (cursorY <= anchorY) {
+      start = 0;
+      newShift = static_cast<int>(anchorY - cursorY);
+    } else {
+      const long wantTop = cursorY - anchorY;
+      VLine line = liveFirst(0);
+      long y = 0;
+      while (y < wantTop && line.start != target.start) {
+        const long h = line.height;
+        if (!liveNext(line)) break;
+        y += h;
+      }
+      start = line.start;
+      newShift = static_cast<int>(anchorY - (cursorY - y));
+      if (newShift < 0) newShift = 0;
+    }
+    const bool moved = start != top_ || newShift != yShift_;
+    top_ = start;
+    yShift_ = newShift;
+    halfPage_ = static_cast<int>(cursorY / half);
+    lastCenterLine_ = target.start;
+    lastCenterHeight_ = target.height;
+    realign_ = false;
+    return moved || pageMoved;
+  }
+  yShift_ = 0;
   if (!realign_ && target.start >= top_) {
     VLine line = liveLineContaining(top_);
     int y = 0;
@@ -1824,6 +2114,28 @@ bool Editor::liveEnsureVisible() {
       y += line.height;
       if (!liveNext(line)) break;
     }
+  }
+  if (scrollMode_ == ScrollMode::Pagination) {
+    // Walk full pages greedily so variable-height headings never get skipped.
+    VLine line = liveFirst(0);
+    long page = 0;
+    size_t pageStart = line.start;
+    long pageY = 0;
+    for (;;) {
+      if (pageY > 0 && pageY + line.height > height_) {
+        ++page;
+        pageStart = line.start;
+        pageY = 0;
+      }
+      if (line.start == target.start) break;
+      pageY += line.height;
+      if (!liveNext(line)) break;
+    }
+    realign_ = false;
+    const bool moved = pageStart != top_;
+    top_ = pageStart;
+    halfPage_ = static_cast<int>(page * 2);
+    return moved || pageMoved;
   }
   // The view has to move: as in the plain layout, to a half-page boundary
   // measured from the start of the note. Here a half page is half the height of
@@ -1872,6 +2184,42 @@ bool Editor::liveEnsureVisible() {
 }
 
 void Editor::liveMovePage(int dir, bool select) {
+  if (scrollMode_ == ScrollMode::Typewriter) {
+    const int half = rows_ / 2 > 0 ? rows_ / 2 : 1;
+    liveMoveVertical(dir * half, select);
+    return;
+  }
+  if (scrollMode_ == ScrollMode::Pagination) {
+    const VLine cur = liveLineContaining(cursor_);
+    if (preferredX_ < 0) preferredX_ = liveXOf(cur, cursor_);
+    std::vector<size_t> pageStarts;
+    {
+      VLine line = liveFirst(0);
+      long pageY = 0;
+      pageStarts.push_back(line.start);
+      for (;;) {
+        if (pageY > 0 && pageY + line.height > height_) {
+          pageStarts.push_back(line.start);
+          pageY = 0;
+        }
+        pageY += line.height;
+        if (!liveNext(line)) break;
+      }
+    }
+    const long curPage = halfPage_ / 2;
+    const long maxPage = static_cast<long>(pageStarts.size()) - 1;
+    long nextPage = curPage + dir;
+    if (nextPage < 0) nextPage = 0;
+    if (nextPage > maxPage) nextPage = maxPage;
+    const size_t viewStart = pageStarts[static_cast<size_t>(nextPage)];
+    const VLine topLine = liveLineContaining(viewStart);
+    cursor_ = liveOffsetAtX(topLine, preferredX_);
+    if (viewStart != top_) viewMoved_ = true;
+    top_ = viewStart;
+    halfPage_ = static_cast<int>(nextPage * 2);
+    settle(select);
+    return;
+  }
   const long half = height_ / 2 > 0 ? height_ / 2 : 1;
   const VLine cur = liveLineContaining(cursor_);
   if (preferredX_ < 0) preferredX_ = liveXOf(cur, cursor_);
@@ -1965,20 +2313,28 @@ void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool sh
     canvas.fillRect(x0, top + bf.lineHeight / 2, width_, 2);
   }
   const bool sel = hasSelection();
-  const size_t selS = sel ? selStart() : 0;
-  const size_t selE = sel ? selEnd() : 0;
+  const bool hl = sel || (findEnd_ > findStart_);
+  const size_t selS = sel ? selStart() : findStart_;
+  const size_t selE = sel ? selEnd() : findEnd_;
   int hlStart = -1;
   int hlEnd = -1;
   int x = l.indent;
   int cursorX = -1;
+  int cursorAdv = 0;
+  bool cursorOnChar = false;
   rt::Pos p = l.from;
   while (p.off < l.drawEnd.off) {
     const rt::Token t = parser_.nextToken(p, b);
     if (t.eol) break;
-    if (cursorX < 0 && cursor_ < p.off) cursorX = x;
+    const bool atCursor = cursorX < 0 && cursor_ < p.off;
+    if (atCursor) cursorX = x;
     const size_t charStart = p.off > l.start ? prevChar(p.off) : l.start;
     const int adv = parser_.drawToken(canvas, b, t, x0 + x, baseline, x0 + width_);
-    if (sel && p.off > selS && charStart < selE) {
+    if (atCursor) {
+      cursorAdv = adv;
+      cursorOnChar = true;
+    }
+    if (hl && p.off > selS && charStart < selE) {
       const int tx0 = x < 0 ? 0 : x;
       int tx1 = x + adv;
       if (tx1 > width_) tx1 = width_;
@@ -1998,15 +2354,28 @@ void Editor::liveDrawLine(Canvas& canvas, const VLine& l, int x0, int y, bool sh
       if (tx1 > hlEnd) hlEnd = tx1;
     }
   }
-  if (sel && hlStart >= 0 && hlEnd > hlStart) {
+  if (hl && hlStart >= 0 && hlEnd > hlStart) {
     canvas.invertRect(x0 + hlStart, top, hlEnd - hlStart, bf.lineHeight);
   }
   const bool cursorHere = cursor_ >= l.start && (l.tail ? cursor_ <= l.end : cursor_ < l.end);
   if (showCursor && !sel && cursorHere) {
     if (cursorX < 0) cursorX = x;  // after the last character
-    // Spaces can hang past the right margin; keep the cursor on screen there.
-    if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
-    canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, bf.lineHeight);
+    if (caretStyle_ == CaretStyle::Underline) {
+      const int uh = bf.px >= 22 ? 3 : 2;
+      int uy = baseline + 2;
+      if (uy + uh > top + bf.lineHeight) uy = top + bf.lineHeight - uh;
+      int w = cursorOnChar ? (cursorAdv > 0 ? cursorAdv : bf.advance(' ')) : bf.advance('n');
+      if (w < 6) w = 6;
+      int cx = cursorX < 0 ? 0 : cursorX;
+      if (cx > width_ - w) cx = width_ - w;
+      if (cx < 0) cx = 0;
+      if (cx + w > width_) w = width_ - cx;
+      if (w > 0) canvas.fillRect(x0 + cx, uy, w, uh);
+    } else {
+      // Spaces can hang past the right margin; keep the cursor on screen there.
+      if (cursorX > width_ - kCursorWidth) cursorX = width_ - kCursorWidth;
+      canvas.fillRect(x0 + cursorX - 1, top, kCursorWidth, bf.lineHeight);
+    }
   }
 }
 
@@ -2014,9 +2383,9 @@ bool Editor::liveDraw(Canvas& canvas, int x0, int y0, bool showCursor) {
   snapTop();  // the cursor may have moved to or from the block at the top, re-wrapping it
   const bool scrolled = liveEnsureVisible();
   VLine line = liveLineContaining(top_);
-  int y = 0;
+  int y = yShift_;
   for (;;) {
-    if (y > 0 && y + line.height > height_) break;
+    if (y > yShift_ && y + line.height > height_) break;
     liveDrawLine(canvas, line, x0, y0 + y, showCursor);
     y += line.height;
     if (!liveNext(line)) break;

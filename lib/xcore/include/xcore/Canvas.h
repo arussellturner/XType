@@ -48,6 +48,7 @@ class Canvas {
   void mapTouch(float nx, float ny, int& x, int& y) const;
 
   void clear(bool black = false);
+  void dimBackground();
   void pixel(int x, int y, bool black = true);
   void fillRect(int x, int y, int w, int h, bool black = true);
   void drawRect(int x, int y, int w, int h, bool black = true);  // 1px outline

@@ -138,14 +138,24 @@ void onScanResult() { hw::notifyInput(); }
 
 }  // namespace
 
-bool begin() {
+bool begin(const char* priorityAddr) {
   if (!g_reports) g_reports = xQueueCreate(kQueueLen, sizeof(RawReport));
   if (!g_reports) return false;
   BleHid.setReportTap(onReport);
   BleHid.setAnswerTap(onAnswer);
   BleHid.setScanTap(onScanResult);
-  const bool ok = BleHid.begin("XType");
+  bool ok = BleHid.begin("XType");
+  if (!ok) {
+    // Give the shared 2.4 GHz RF/PHY a moment after Wi-Fi teardown and retry once.
+    delay(200);
+    ok = BleHid.begin("XType");
+  }
   hw::setBleActive(ok);
+  if (ok && hasPairedDevices()) {
+    const bool hasPriority = priorityAddr && *priorityAddr;
+    BleHid.armBondedReconnect(hasPriority ? freeink::PickPolicy::Priority : freeink::PickPolicy::First,
+                              hasPriority ? priorityAddr : nullptr);
+  }
   return ok;
 }
 
@@ -326,6 +336,8 @@ void cancelRepeat() {
 bool connected() { return BleHid.isRunning() && BleHid.isConnected(); }
 
 const char* connectedName() { return connected() ? BleHid.connectedName() : ""; }
+
+const char* connectedAddr() { return connected() ? BleHid.connectedAddr() : ""; }
 
 bool capsLock() { return g_decoder.capsLock(); }
 

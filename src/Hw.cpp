@@ -1480,7 +1480,7 @@ uint8_t* g_planMem = nullptr;
 bool g_planTried = false;
 // X4 Pro only: no other build sets up the budgets (allocPlanner), so there the
 // quick updates are single-shot whatever this says. Off: single-shot here too.
-bool g_scanMode = FREEINK_DEVICE_X4PRO != 0;
+bool g_scanMode = false;
 bool g_scanHoldNext = false;  // the next scan also holds the pixels that do not change
 // Lower the CPU clock while a scan's refresh runs, as the single refresh does.
 // Down to 80 MHz and back takes 0.23 ms (measured, `xt scanbench`), against
@@ -1904,6 +1904,15 @@ void buttonTask(void*) {
   float contactStartNx = 0, contactStartNy = 0;
   float contactCurNx = 0, contactCurNy = 0;
   int lastRaw1 = -1, lastRaw2 = -1, lastPwr = -1;
+  // On devices with a frontlight (X4 Pro), pressing the two side nav buttons
+  // (Left=BTN_UP, Right=BTN_DOWN) together toggles the frontlight directly.
+  // A short chord window prevents a slightly staggered two-finger press from
+  // firing a stray page turn first.
+  constexpr uint32_t kChordWindowMs = 60;
+  bool chordActive = false;
+  bool upDown = false, downDown = false;
+  bool upPending = false, downPending = false;
+  uint32_t upDownAt = 0, downDownAt = 0;
   for (;;) {
     g_buttonTicks.fetch_add(1, std::memory_order_relaxed);
     bool anyActive = false;
@@ -1948,9 +1957,41 @@ void buttonTask(void*) {
         if (!b.longSent) send(b.shortKey);
       }
     }
+    const bool useLightChord = hasFrontlight();
+    if (useLightChord) {
+      const uint32_t now = millis();
+      const bool upNow = g_input.isPressed(InputManager::BTN_UP);
+      const bool downNow = g_input.isPressed(InputManager::BTN_DOWN);
+      if (upNow || downNow || upPending || downPending || chordActive) anyActive = true;
+      if (chordActive) {
+        if (!upNow && !downNow) chordActive = false;
+      } else if (upNow && downNow) {
+        chordActive = true;
+        upPending = downPending = false;
+        send(xcore::Key::BtnLightToggle);
+      } else {
+        if (upNow && !upDown) {
+          upPending = true;
+          upDownAt = now;
+        } else if (upPending && (!upNow || now - upDownAt >= kChordWindowMs)) {
+          upPending = false;
+          send(xcore::Key::BtnUp);
+        }
+        if (downNow && !downDown) {
+          downPending = true;
+          downDownAt = now;
+        } else if (downPending && (!downNow || now - downDownAt >= kChordWindowMs)) {
+          downPending = false;
+          send(xcore::Key::BtnDown);
+        }
+      }
+      upDown = upNow;
+      downDown = downNow;
+    }
     for (int i = 0; i < kButtonCount; ++i) {
       const xcore::Key key = kButtons[i].key;
       if (key == xcore::Key::BtnPower || key == xcore::Key::BtnConfirm) continue;  // handled above
+      if (useLightChord && (key == xcore::Key::BtnUp || key == xcore::Key::BtnDown)) continue;
       if (g_input.wasPressed(kButtons[i].index)) {
         send(key);
         anyActive = true;

@@ -816,8 +816,6 @@ Settings loadSettings() {
   s.backlightBrightness = bri < 0 ? 0 : (bri > 100 ? 100 : bri);
   const int warm = doc["backlightWarmth"] | s.backlightWarmth;
   s.backlightWarmth = warm < 0 ? 0 : (warm > 100 ? 100 : warm);
-  const int typing = doc["typingRefresh"] | -1;
-  if (typing == 0 || typing == 1) s.typingRefresh = typing;
   const char* layout = doc["keyboardLayout"] | "us";
   s.keyboardLayout = xcore::keyLayoutIndex(layout) >= 0 ? layout : "us";
   s.markdownFormat = doc["markdownFormat"] | false;
@@ -830,6 +828,10 @@ Settings loadSettings() {
   if (blTimeout == 0 || blTimeout == 1 || blTimeout == 2 || blTimeout == 3) {
     s.backlightTimeoutMin = blTimeout;
   }
+  const int scroll = doc["scrollMode"] | static_cast<int>(s.scrollMode);
+  if (scroll >= 0 && scroll <= 2) s.scrollMode = static_cast<xcore::ScrollMode>(scroll);
+  const int caret = doc["caretStyle"] | static_cast<int>(s.caretStyle);
+  if (caret >= 0 && caret <= 2) s.caretStyle = static_cast<xcore::CaretStyle>(caret);
   g_defaultMarkdown = s.markdownFormat;
   return s;
 }
@@ -847,12 +849,13 @@ bool saveSettings(const Settings& s) {
   doc["backlightOn"] = s.backlightOn;
   doc["backlightBrightness"] = s.backlightBrightness;
   doc["backlightWarmth"] = s.backlightWarmth;
-  if (s.typingRefresh >= 0) doc["typingRefresh"] = s.typingRefresh;
   if (s.keyboardLayout != "us") doc["keyboardLayout"] = s.keyboardLayout;
   if (s.markdownFormat) doc["markdownFormat"] = true;
   if (s.markdownRaw) doc["markdownRaw"] = true;
   if (s.autoSleepMin != 5) doc["autoSleepMin"] = s.autoSleepMin;
   if (s.backlightTimeoutMin != 2) doc["backlightTimeoutMin"] = s.backlightTimeoutMin;
+  if (s.scrollMode != xcore::ScrollMode::HalfPage) doc["scrollMode"] = static_cast<int>(s.scrollMode);
+  if (s.caretStyle != xcore::CaretStyle::Underline) doc["caretStyle"] = static_cast<int>(s.caretStyle);
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

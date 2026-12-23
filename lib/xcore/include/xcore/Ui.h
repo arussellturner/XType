@@ -130,6 +130,8 @@ struct MenuItem {
   bool syncCard = false;       // a card: mark, bold label, lines of detail, glyph; stipple highlight
   CardIcon cardIcon = CardIcon::Drive;  // the card's mark
   bool stippleSelect = false;  // fill selected row with CrossPoint 25% LightGray stipple
+  size_t boldStart = 0;        // optional byte range in `label` rendered bold (e.g., search match)
+  size_t boldLen = 0;
 };
 
 // The lines a detail text takes in maxWidth: broken only at " \xC2\xB7 " separators,
@@ -192,6 +194,9 @@ class Menu {
   bool backFocused = false;
   // False on home menus that have nowhere higher to go.
   bool allowBack = true;
+  // When true, the caller puts the page indicator in the top status bar instead
+  // of drawing a header/pagination strip inside the menu.
+  bool pageInStatusBar = false;
 
   void clear() {
     body.clear();
@@ -214,11 +219,12 @@ class Menu {
   MenuLayout draw(Canvas& c, bool reserveButtonBar = true, bool showBackChevron = false) const;
 };
 
-// Single-line text input (note names, Wi-Fi passwords). ASCII only.
+// Single-line text input (note names, Wi-Fi passwords, search). ASCII unless searching.
 class TextField {
  public:
   std::string text;
   size_t maxLen = 64;
+  bool searchQuery = false;  // Allow UTF-8 from a paired keyboard.
   bool masked = false;  // show all but the last character as bullets
 
   bool insert(char ch);  // false if full or not printable
@@ -333,6 +339,59 @@ struct BacklightLayout {
 // A Done button runs along the bottom. `focus` marks what the arrow keys act
 // on: 0 on/off, 1 brightness, 2 warmth, 3 Done (-1: none).
 BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth, int focus = -1);
+
+// --- Swipe-up Note Navigation Modal (Option #2: Scrubber on Top + Outline Below) ---
+enum class NoteNavAction : uint8_t {
+  None,
+  Close,
+  Jump,
+  Search,
+  ScrubSet,
+  Heading,
+  PrevPage,
+  NextPage,
+};
+
+enum class NoteNavFocus : uint8_t {
+  Scrubber = 0,
+  Search = 1,
+  Section = 2,
+};
+
+struct NoteNavHit {
+  NoteNavAction action = NoteNavAction::None;
+  int value = 0;  // percentage (0..100) or section index
+};
+
+struct NoteNavItem {
+  uint8_t level = 1;  // 0 = Start/End boundary, 1..3 = H1..H3
+  int percent = 0;    // 0..100
+  std::string title;
+};
+
+struct NoteNavLayout {
+  int panelY = 0, panelH = 0;
+  int closeX = 0, closeY = 0, closeW = 0, closeH = 0;
+  int jumpX = 0, jumpY = 0, jumpW = 0, jumpH = 0;
+  int barX = 0, barW = 0, scrubY = 0, scrubH = 0;
+  int searchX = 0, searchY = 0, searchW = 0, searchH = 0;
+  int prevX = 0, nextX = 0, pagerY = 0, pagerH = 0, pagerW = 0;
+  int listY = 0, rowH = 0;
+  int pageStart = 0;
+  int visibleCount = 0;
+  int rowsPerPage = 1;
+  int totalPages = 1;
+  int page = 0;
+
+  NoteNavHit hitTest(int x, int y) const;
+  bool onSlider(int x, int y) const;
+  int sliderValue(int x, int step = 1) const;
+};
+
+NoteNavLayout drawNoteNavModal(Canvas& c, int percent, const char* subtitle,
+                               const std::vector<NoteNavItem>& sections, int activeSection, int page,
+                               bool showJump, NoteNavFocus focus = NoteNavFocus::Scrubber,
+                               const std::string& searchQuery = {});
 
 enum class ConnState : uint8_t {
   Disconnected,  // X

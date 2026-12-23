@@ -1135,7 +1135,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const bool noteCards = bubble && !items.empty() && items[0].note;
   int avail = area.height - titleH - cardBlockH - bodyBlockH - (noteCards ? 4 : 0);
   computePages(avail);
-  if (!showBackChevron && !textTitle && pageStarts.size() > 1) {
+  if (!showBackChevron && !textTitle && !pageInStatusBar && pageStarts.size() > 1) {
     titleH = bubble ? 40 : (df.lineHeight + 8);
     layout.titleH = titleH;
     avail = area.height - titleH - cardBlockH - bodyBlockH - (noteCards ? 4 : 0);
@@ -1171,7 +1171,7 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   const int headX = area.x + (drawBack ? kBackBtnD + 12 : 0);
   const int headBase = headCy - tf.lineHeight / 2 + tf.ascent;
   int rightX = area.x + area.width;
-  if (pages > 1) {
+  if (pages > 1 && !pageInStatusBar) {
     if (touch) {
       layout.pageNav = drawPageNav(c, rightX, headCy, page, pages);
       rightX = layout.pageNav.prevX - 12;
@@ -1405,8 +1405,39 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       const int cy = baseline - (f.ascent * 2) / 5;
       drawRowIcon(c, it.icon, labelX - kRowIconW - 8, cy - kRowIconH / 2);
     }
-    c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(),
-                       area.x + area.width - labelX - (it.note && hasValue ? rightUsed : rightUsed + (it.note ? kNoteFold + 2 : 0)));
+    const int labelMaxW =
+        area.x + area.width - labelX - (it.note && hasValue ? rightUsed : rightUsed + (it.note ? kNoteFold + 2 : 0));
+    if (it.boldLen > 0 && it.boldStart < it.label.size()) {
+      const size_t b0 = it.boldStart;
+      const size_t b1 = std::min(it.label.size(), it.boldStart + it.boldLen);
+      const Font& bf = uiBoldFont();
+      const int ellW = f.textWidth("...");
+      const int rightLimit = labelX + labelMaxW;
+      int penX = labelX;
+      bool clipped = false;
+      auto drawSpan = [&](size_t s, size_t e, const Font& spanFont) {
+        size_t pos = s;
+        while (pos < e) {
+          size_t next = pos;
+          const uint32_t cp = utf8Next(it.label.data(), e, next);
+          const int adv = spanFont.advance(cp);
+          const bool hasMore = next < it.label.size();
+          if (penX + adv + (hasMore ? ellW : 0) > rightLimit) {
+            clipped = true;
+            break;
+          }
+          c.drawGlyph(spanFont, penX, baseline, cp);
+          penX += adv;
+          pos = next;
+        }
+      };
+      drawSpan(0, b0, f);
+      if (!clipped) drawSpan(b0, b1, bf);
+      if (!clipped) drawSpan(b1, it.label.size(), f);
+      if (clipped && penX + ellW <= rightLimit) c.drawText(f, penX, baseline, "...");
+    } else {
+      c.drawTextEllipsis(f, labelX, baseline, it.label.c_str(), labelMaxW);
+    }
     if (!it.detail.empty()) {
       int detailBase = textTop + rowH - rowPad + 2 + df.ascent;
       const int detailRight = area.x + area.width - (it.note ? kNoteBoxPad : 0);
@@ -1433,7 +1464,7 @@ bool TextField::insert(char ch) {
 
 bool TextField::backspace() {
   if (text.empty()) return false;
-  text.pop_back();
+  text.resize(utf8Prev(text.data(), text.size()));
   return true;
 }
 
@@ -1796,13 +1827,14 @@ BacklightHit BacklightLayout::hitTest(int x, int y) const {
 
 BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmth, bool hasWarmth, int focus) {
   BacklightLayout layout;
+  c.dimBackground();
   const Font& f = uiFont();
   const Font& bf = uiBoldFont();
   const int clampBri = brightness < 0 ? 0 : (brightness > 100 ? 100 : brightness);
   const int clampWarm = warmth < 0 ? 0 : (warmth > 100 ? 100 : warmth);
 
   constexpr int kOuterX = 16;
-  constexpr int kOuterY = 12;
+  constexpr int kOuterY = 0;
   constexpr int kPadX = 22;
   constexpr int kHeadH = 58;
   constexpr int kRowH = 44;
@@ -1829,7 +1861,7 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
   fillShape(c, kOuterX + 2, kOuterY + 2, panelW - 4, panelH - 4, kCardR - 2, false);
 
   // Header: title + sliding toggle switch.
-  c.drawText(bf, kOuterX + kPadX, kOuterY + (kHeadH - bf.lineHeight) / 2 + bf.ascent, "Backlight");
+  c.drawText(bf, kOuterX + kPadX, kOuterY + (kHeadH - bf.lineHeight) / 2 + bf.ascent, "Front light");
   layout.toggleW = 68;
   layout.toggleH = 34;
   layout.toggleX = kOuterX + panelW - kPadX - layout.toggleW;
@@ -1933,6 +1965,327 @@ BacklightLayout drawBacklightPanel(Canvas& c, bool on, int brightness, int warmt
     const int top = rowY - (f.lineHeight + 10);
     c.fillRect(kOuterX + 7, top, 6, rowY + kRowH - top);
   }
+  return layout;
+}
+
+bool NoteNavLayout::onSlider(int x, int y) const {
+  if (jumpW > 0 && x >= jumpX - 4 && x < jumpX + jumpW + 4 && y >= jumpY - 4 && y < jumpY + jumpH) {
+    return false;
+  }
+  return barW > 0 && y >= scrubY - 6 && y < scrubY + scrubH + 6 && x >= barX - 8 && x < barX + barW + 8;
+}
+
+int NoteNavLayout::sliderValue(int x, int step) const {
+  if (barW <= 0) return 0;
+  int raw = ((x - barX) * 100 + barW / 2) / barW;
+  if (raw < 0) raw = 0;
+  if (raw > 100) raw = 100;
+  if (step > 1) {
+    raw = ((raw + step / 2) / step) * step;
+    if (raw > 100) raw = 100;
+  }
+  return raw;
+}
+
+NoteNavHit NoteNavLayout::hitTest(int x, int y) const {
+  if (y < panelY) return {NoteNavAction::Close, 0};
+  if (x >= closeX - 6 && x < closeX + closeW + 6 && y >= closeY - 6 && y < closeY + closeH + 6) {
+    return {NoteNavAction::Close, 0};
+  }
+  if (jumpW > 0 && x >= jumpX - 4 && x < jumpX + jumpW + 4 && y >= jumpY - 4 && y < jumpY + jumpH + 2) {
+    return {NoteNavAction::Jump, 0};
+  }
+  if (barW > 0 && y >= scrubY - 6 && y < scrubY + scrubH + 6 && x >= barX - 6 && x < barX + barW + 6) {
+    return {NoteNavAction::ScrubSet, sliderValue(x, 1)};
+  }
+  if (searchW > 0 && x >= searchX && x < searchX + searchW && y >= searchY && y < searchY + searchH) {
+    return {NoteNavAction::Search, 0};
+  }
+  if (totalPages > 1 && y >= pagerY - 6 && y < pagerY + pagerH + 6) {
+    if (x >= prevX - 6 && x < prevX + pagerW + 6) return {NoteNavAction::PrevPage, 0};
+    if (x >= nextX - 6 && x < nextX + pagerW + 6) return {NoteNavAction::NextPage, 0};
+  }
+  if (visibleCount > 0 && rowH > 0 && y >= listY && y < listY + visibleCount * rowH) {
+    const int row = (y - listY) / rowH;
+    if (row >= 0 && row < visibleCount) {
+      return {NoteNavAction::Heading, pageStart + row};
+    }
+  }
+  return {};
+}
+
+NoteNavLayout drawNoteNavModal(Canvas& c, int percent, const char* subtitle,
+                               const std::vector<NoteNavItem>& sections, int activeSection, int page,
+                               bool showJump, NoteNavFocus focus, const std::string& searchQuery) {
+  NoteNavLayout layout;
+  c.dimBackground();
+  const Font& f = uiFont();
+  const Font& bf = uiBoldFont();
+  const Font& sf = smallFont();
+  const int pct = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+
+  const int w = c.width();
+  const int h = c.height();
+  int panelH = (h * 76) / 100;
+  if (panelH < 328) panelH = 328;
+  if (panelH > h - 60) panelH = h - 60;
+  const int panelY = h - panelH;
+  layout.panelY = panelY;
+  layout.panelH = panelH;
+
+  // Crisp bottom sheet with 2px top rule and drag handle pill.
+  c.fillRect(0, panelY, w, panelH, false);
+  c.fillRect(0, panelY, w, 2, true);
+  c.fillRect((w - 56) / 2, panelY + 8, 56, 4, true);
+
+  constexpr int kPadX = 20;
+  const int headerY = panelY + 18;
+  const int headerH = 30;
+
+  // Header left: word count only (% lives inside the scrubber pill).
+  if (subtitle && *subtitle) {
+    c.drawText(bf, kPadX, headerY + (headerH - bf.lineHeight) / 2 + bf.ascent, subtitle);
+  }
+
+  // Header right: Close (X) button.
+  layout.closeW = 36;
+  layout.closeH = 30;
+  layout.closeX = w - kPadX - layout.closeW;
+  layout.closeY = headerY;
+  {
+    const int cx = layout.closeX + layout.closeW / 2;
+    const int cy = layout.closeY + layout.closeH / 2;
+    for (int d = -6; d <= 6; ++d) {
+      c.fillRect(cx + d - 1, cy + d - 1, 2, 2, true);
+      c.fillRect(cx + d - 1, cy - d - 1, 2, 2, true);
+    }
+  }
+
+  // Row 1: Full-width scrubber track with white bordered pill (◀ 64% ▶) and
+  // attached solid black "Jump ↵" crown on top when scrubbed.
+  constexpr int kFlagH = 26;
+  constexpr int kPillH = 36;
+  constexpr int kPillW = 114;
+  constexpr int kPillR = kPillH / 2;
+  const int scrubY = headerY + headerH + kFlagH;  // room above pill for the attached Jump flag
+  const int scrubH = kPillH;
+  layout.scrubY = scrubY;
+  layout.scrubH = scrubH;
+  layout.barX = kPadX;
+  layout.barW = w - 2 * kPadX;
+
+  // Scrubber track
+  constexpr int kTrackH = 7;
+  const int trackCy = scrubY + scrubH / 2;
+  const int trackY = trackCy - kTrackH / 2;
+  fillRounded(c, layout.barX, trackY, layout.barW, kTrackH, kTrackH / 2, true);
+  fillRounded(c, layout.barX + 1, trackY + 1, layout.barW - 2, kTrackH - 2, (kTrackH - 2) / 2, false);
+
+  // Pill horizontal position (clamped inside the track ends)
+  int pillX = layout.barX + ((layout.barW - kPillW) * pct) / 100;
+  if (pillX < layout.barX) pillX = layout.barX;
+  if (pillX > layout.barX + layout.barW - kPillW) pillX = layout.barX + layout.barW - kPillW;
+  const int pillCx = pillX + kPillW / 2;
+
+  // Filled track portion up to the pill
+  const int fillW = pillCx - layout.barX - 1;
+  if (fillW > 2) fillRounded(c, layout.barX + 1, trackY + 1, fillW, kTrackH - 2, (kTrackH - 2) / 2, true);
+
+  // Vertical H1 heading ticks along the scrubber track
+  for (const NoteNavItem& item : sections) {
+    if (item.level != 1) continue;
+    int tx = layout.barX + (layout.barW * item.percent) / 100;
+    if (tx < layout.barX + 2) tx = layout.barX + 2;
+    if (tx > layout.barX + layout.barW - 3) tx = layout.barX + layout.barW - 3;
+    c.fillRect(tx, trackCy - 9, 2, 18, true);
+  }
+
+  // Attached solid black "Jump ↵" flag rising directly from the top of the pill
+  if (showJump) {
+    constexpr int kFlagW = 92;
+    constexpr int kFlagR = 7;
+    int flagX = pillCx - kFlagW / 2;
+    if (flagX < layout.barX) flagX = layout.barX;
+    if (flagX > layout.barX + layout.barW - kFlagW) flagX = layout.barX + layout.barW - kFlagW;
+    const int flagY = scrubY - kFlagH + 3;
+    layout.jumpX = flagX;
+    layout.jumpY = flagY;
+    layout.jumpW = kFlagW;
+    layout.jumpH = kFlagH;
+
+    // Rounded top corners, flat bottom welded into the pill's top border
+    fillRounded(c, flagX, flagY, kFlagW, kFlagH, kFlagR, true);
+    c.fillRect(flagX, flagY + kFlagR, kFlagW, kFlagH - kFlagR, true);
+
+    // White "Jump" + vector Enter symbol (↵)
+    const int jw = sf.textWidth("Jump");
+    constexpr int kEnterW = 12;
+    constexpr int kTextGap = 6;
+    const int totalW = jw + kTextGap + kEnterW;
+    const int tx = flagX + (kFlagW - totalW) / 2;
+    const int ty = flagY + (kFlagH - 2 - sf.lineHeight) / 2 + sf.ascent;
+    c.drawText(sf, tx, ty, "Jump", false);
+
+    // Crisp vector ↵ icon in white to the right of "Jump"
+    const int ex = tx + jw + kTextGap;
+    const int ey = flagY + (kFlagH - 2) / 2;
+    c.fillRect(ex + 9, ey - 5, 2, 7, false);   // vertical stem down
+    c.fillRect(ex + 2, ey + 1, 9, 2, false);   // horizontal shaft left
+    for (int d = 0; d < 4; ++d) {              // left-pointing arrowhead
+      c.fillRect(ex + d, ey + 1 - d, 1, 2 * d + 2, false);
+    }
+  }
+
+  // White bordered pill with bold shadow when focused (default on Cmd/Ctrl+J)
+  const bool pillFocused = (focus == NoteNavFocus::Scrubber);
+  if (pillFocused) {
+    fillRounded(c, pillX + 2, scrubY + 2, kPillW, kPillH, kPillR, true);
+  }
+  fillRounded(c, pillX, scrubY, kPillW, kPillH, kPillR, true);
+  const int bw = pillFocused ? 2 : 1;
+  fillRounded(c, pillX + bw, scrubY + bw, kPillW - 2 * bw, kPillH - 2 * bw, kPillR - bw, false);
+
+  // Left triangle ◀, bold %, right triangle ▶ inside the pill
+  auto drawPillTri = [&](int tipX, int cy, bool right) {
+    constexpr int kHalfH = 5;
+    for (int col = 0; col <= 5; ++col) {
+      const int hh = (col * kHalfH) / 5;
+      const int x = right ? (tipX - col) : (tipX + col);
+      c.fillRect(x, cy - hh, 1, 2 * hh + 1, true);
+    }
+  };
+  drawPillTri(pillX + 12, trackCy, false);
+  drawPillTri(pillX + kPillW - 13, trackCy, true);
+
+  char pctBuf[8];
+  snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
+  const int pwText = bf.textWidth(pctBuf);
+  c.drawText(bf, pillCx - pwText / 2, scrubY + (kPillH - bf.lineHeight) / 2 + bf.ascent, pctBuf, true);
+
+  // Row 2: Inline Search textbox
+  layout.searchX = kPadX;
+  layout.searchY = scrubY + scrubH + 12;
+  layout.searchW = w - 2 * kPadX;
+  layout.searchH = f.lineHeight + 14;
+  c.drawRect(layout.searchX, layout.searchY, layout.searchW, layout.searchH, true);
+  if (focus == NoteNavFocus::Search) {
+    c.drawRect(layout.searchX + 1, layout.searchY + 1, layout.searchW - 2, layout.searchH - 2, true);
+  }
+  {
+    const int innerX = layout.searchX + 12;
+    const int innerW = layout.searchW - 24;
+    const int baseY = layout.searchY + (layout.searchH - f.lineHeight) / 2 + f.ascent;
+    if (searchQuery.empty()) {
+      const char* ph = focus == NoteNavFocus::Search ? "Type to search, then press Enter" : "Search...";
+      if (focus == NoteNavFocus::Search) {
+        c.fillRect(innerX, layout.searchY + 6, 2, f.lineHeight, true);
+        c.drawTextEllipsis(sf, innerX + 8, layout.searchY + (layout.searchH - sf.lineHeight) / 2 + sf.ascent, ph,
+                           innerW - 8);
+      } else {
+        c.drawTextEllipsis(sf, innerX, layout.searchY + (layout.searchH - sf.lineHeight) / 2 + sf.ascent, ph, innerW);
+      }
+    } else {
+      size_t start = 0;
+      const size_t len = searchQuery.size();
+      while (start < len && f.textWidth(searchQuery.c_str() + start, len - start) > innerW - 6) {
+        start += utf8Len(searchQuery.c_str(), len, start);
+      }
+      const int endX = c.drawText(f, innerX, baseY, searchQuery.c_str() + start, len - start);
+      if (focus == NoteNavFocus::Search) {
+        c.fillRect(endX + 2, layout.searchY + 6, 2, f.lineHeight, true);
+      }
+    }
+  }
+
+  // Divider below Search box
+  const int divY = layout.searchY + layout.searchH + 10;
+  c.fillRect(0, divY, w, 1, true);
+
+  // Section header + pagination controls
+  const int secY = divY + 6;
+  const int secH = sf.lineHeight + 8;
+  c.drawText(sf, kPadX, secY + sf.ascent + 2, "SECTIONS");
+
+  const int listY = secY + secH + 2;
+  const int availH = h - listY - 8;
+  const int rowH = f.lineHeight + 12;
+  const int rowsPerPage = availH / rowH > 0 ? availH / rowH : 1;
+  const int total = static_cast<int>(sections.size());
+  const int totalPages = total > 0 ? (total + rowsPerPage - 1) / rowsPerPage : 1;
+  if (page < 0) page = activeSection >= 0 ? activeSection / rowsPerPage : 0;
+  const int curPage = std::min(page, totalPages - 1);
+
+  layout.listY = listY;
+  layout.rowH = rowH;
+  layout.rowsPerPage = rowsPerPage;
+  layout.totalPages = totalPages;
+  layout.page = curPage;
+  layout.pageStart = curPage * rowsPerPage;
+  layout.visibleCount = total > layout.pageStart ? std::min(rowsPerPage, total - layout.pageStart) : 0;
+
+  if (totalPages > 1) {
+    char pbuf[20];
+    snprintf(pbuf, sizeof(pbuf), "%d/%d", curPage + 1, totalPages);
+    const int pw = sf.textWidth(pbuf);
+    constexpr int kArrowW = 32;
+    layout.pagerW = kArrowW;
+    layout.pagerH = secH;
+    layout.pagerY = secY;
+    layout.nextX = w - kPadX - kArrowW;
+    layout.prevX = layout.nextX - pw - 16 - kArrowW;
+    c.drawRect(layout.prevX, secY, kArrowW, secH - 2, true);
+    c.drawText(sf, layout.prevX + (kArrowW - sf.textWidth("<")) / 2, secY + sf.ascent + 1, "<");
+    c.drawText(sf, layout.prevX + kArrowW + 8, secY + sf.ascent + 1, pbuf);
+    c.drawRect(layout.nextX, secY, kArrowW, secH - 2, true);
+    c.drawText(sf, layout.nextX + (kArrowW - sf.textWidth(">")) / 2, secY + sf.ascent + 1, ">");
+  }
+
+  for (int r = 0; r < layout.visibleCount; ++r) {
+    const int idx = layout.pageStart + r;
+    const NoteNavItem& item = sections[static_cast<size_t>(idx)];
+    const int ry = listY + r * rowH;
+    const bool active = focus == NoteNavFocus::Section && idx == activeSection;
+    if (active) {
+      c.fillRect(kPadX - 8, ry, w - 2 * (kPadX - 8), rowH - 2, true);
+    }
+    const bool fg = !active;
+    int textX = kPadX;
+    if (item.level > 0) {
+      const int indent = item.level == 1 ? 0 : (item.level == 2 ? 22 : 44);
+      const int bx = kPadX + indent;
+      const int bcy = ry + (rowH - 2) / 2;
+      if (item.level == 1) {
+        c.fillRect(bx, bcy - 3, 6, 6, fg);
+      } else if (item.level == 2) {
+        c.drawRect(bx, bcy - 3, 6, 6, fg);
+      } else {
+        c.fillRect(bx, bcy - 1, 6, 2, fg);
+      }
+      textX = bx + 14;
+    }
+
+    char pctStr[8];
+    snprintf(pctStr, sizeof(pctStr), "%d%%", item.percent);
+    const Font& rf = (item.level == 0 || item.level == 1) ? bf : f;
+    const int pctW = sf.textWidth(pctStr);
+    const int pctX = w - kPadX - pctW;
+    const int maxTextW = pctX - textX - 12;
+    const int textY = ry + (rowH - 2 - rf.lineHeight) / 2 + rf.ascent;
+    if (maxTextW > 16) {
+      std::string shown = item.title;
+      if (rf.textWidth(shown.c_str()) > maxTextW) {
+        const int ellW = rf.textWidth("...");
+        while (!shown.empty() && rf.textWidth(shown.c_str()) + ellW > maxTextW) {
+          shown.pop_back();
+          while (!shown.empty() && (static_cast<unsigned char>(shown.back()) & 0xC0) == 0x80) shown.pop_back();
+        }
+        shown += "...";
+      }
+      c.drawText(rf, textX, textY, shown.c_str(), fg);
+    }
+    c.drawText(sf, pctX, ry + (rowH - 2 - sf.lineHeight) / 2 + sf.ascent, pctStr, fg);
+  }
+
   return layout;
 }
 

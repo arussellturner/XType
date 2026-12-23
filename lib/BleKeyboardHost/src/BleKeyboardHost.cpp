@@ -672,6 +672,8 @@ bool BleKeyboardHost::begin(const char* hostName) {
   // place: re-initializing now would pull NimBLE out from under them.
   if (g_teardownPending.load()) return false;
   g_autoReconnect = true;
+  g_lastReconnectMs = 0;
+  g_reconnectIdx = 0;
   portENTER_CRITICAL(&g_mux);
   g_pairingScan = false;
   clearReconnectPlansLocked();

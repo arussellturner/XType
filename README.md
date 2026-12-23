@@ -173,7 +173,7 @@ In every orientation on the X3, X4 v1 (USB-C), and X4 v2 ("Classic"), each scree
 
 Menus can also be worked from the keyboard: Up and Down move, Enter or the Right arrow opens an item or steps a setting to its next value, and Esc or the Left arrow goes back. On inner screens, Up from the first row (or Down from the last) reaches the Back arrow/button, and Enter goes back. In a list that runs to several pages the Back arrow is on the first page only, which is where Up from the first row finds it.
 
-The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, Sync / Save and, on the X4 Pro, Backlight.
+The home screen is a list: New note, the three most recent notes (each in an outline with a folded corner), All notes, then Settings, Keyboard, Wi-Fi, and Sync / Save.
 
 **Keyboard** and **Wi-Fi** share one layout: the keyboard or network in use heads the list with a checkmark (`Connected` / `Active`), and nothing sits in the upper-right corner of these pages or of **Sync / Save**. On **Sync / Save**, **Sync now** renders as a rounded Google Drive logo card displaying `Last synced:` plus a 3rd `Wi-Fi:` row for the active network that will be used to sync (highlighted with CrossPoint's 25% stipple fill when selected), followed by **Disconnect Google Drive** and the two sharing cards. The cards are set close, so that all three and the Disconnect row are on one page in landscape on every device. Completing a sync cleanly refreshes both the QR sign-in and result screens and lands focus on the Back arrow.
 
@@ -232,6 +232,7 @@ landscape and their flipped versions.
 | Arrows, Home, End, Page Up/Down | Move |
 | Cmd/Ctrl+Left/Right, Cmd/Ctrl+Backspace | Move / delete by word (Alt works too) |
 | Cmd/Ctrl+Home / Cmd/Ctrl+End | Start / end of the note |
+| Cmd/Ctrl+J (or G) | Open the Jump / Search menu (percentage scrubber, inline word search, Start, H1–H3 headings, and End) |
 | Cmd/Ctrl+Shift+Down | Jump to the end of the note (nothing is highlighted), for keyboards with no End key |
 | Side and Left/Right buttons | Half a page up / down |
 
@@ -391,7 +392,7 @@ count and time), then **Save / Sync** (starts a Google Drive sync directly from
 the open note, with up to 3 handshake retries), **Rename** (the next sync
 renames the Drive file instead of uploading a copy), **Delete note** (removes
 the note from the device while keeping any copy already synced to Google
-Drive), **Backlight** on the X4 Pro, and **Go home**.
+Drive), **Typing mode**, **Caret style**, **Front light** on the X4 Pro, and **Go home**.
 
 The X3 and X4 v1 (USB-C) have no battery-backed clock (X4 Pro and X4 v2
 ("Classic") include a BM8563 RTC). XType sets its clock from the network at
