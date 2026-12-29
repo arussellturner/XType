@@ -542,6 +542,14 @@ constexpr uint8_t kUcCmdPof = 0x02;
 constexpr uint8_t kUcCmdPfs = 0x03;
 constexpr uint8_t kUcCmdPon = 0x04;
 constexpr uint8_t kUcCmdBtst = 0x06;
+#if FREEINK_DEVICE_X4CLASSIC
+constexpr uint8_t kUcCmdDeepSleep = 0x07;
+constexpr uint32_t kX4cRailsOffMs = 1000;
+constexpr uint32_t kX4cRailsOffNoBlinkMs = 2000;
+constexpr uint32_t kX4cIdleSleepMs = 2000;
+constexpr uint32_t kX4cIdleSleepNoBlinkMs = 2500;
+bool g_x4cIdleDeepSleep = false;
+#endif
 constexpr uint8_t kUcCmdDtm1 = 0x10;
 constexpr uint8_t kUcCmdDsp = 0x11;
 constexpr uint8_t kUcCmdDrf = 0x12;
@@ -965,6 +973,87 @@ void uc8179CleanRefresh(const uint8_t* fb) {
   delay(200);
   uc8179CleanRefreshOnce(fb);
 }
+
+#if FREEINK_DEVICE_X4CLASSIC
+bool x4cIsUc8279() {
+  return BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279;
+}
+
+void x4cUc8279StreamPlane(uint8_t ramCmd, const uint8_t* fb) {
+  const auto& d = BoardConfig::ACTIVE.display;
+  uint8_t row[xcore::Canvas::kPanelStride];
+  memset(row, 0xFF, sizeof(row));
+  epdWrite(ramCmd);
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, HIGH);
+  digitalWrite(d.cs, LOW);
+  // 120-gate visible offset on X4C UC8279 (800x600 addressed, 480 visible).
+  for (int y = 0; y < 120; ++y) SPI.writeBytes(row, xcore::Canvas::kPanelStride);
+  for (int y = 0; y < xcore::Canvas::kPanelH; ++y) {
+    SPI.writeBytes(fb + y * xcore::Canvas::kPanelStride, xcore::Canvas::kPanelStride);
+  }
+  digitalWrite(d.cs, HIGH);
+  SPI.endTransaction();
+}
+
+void x4cEnterIdleDeepSleep() {
+  if (g_x4cIdleDeepSleep || !g_cleanDone) return;
+  if (x4cIsUc8279()) {
+    uc8179WaitIdle(false);
+    // Park border floating (VBD=10) before power-off + deep sleep so idle glass
+    // cannot drift grey while sitting in standby.
+    epdWrite1(kUcCmdCdi, 0x97);
+    epdWrite(kUcCmdPof);
+    uc8179WaitIdle(true, false);
+    delay(5);
+    epdWrite1(kUcCmdDeepSleep, 0xA5);
+    g_x4cIdleDeepSleep = true;
+    g_railsOn = false;
+  } else if (supportsQuickUc8179()) {
+    uc8179RailsOff();
+    epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+    epdWrite1(kUcCmdDeepSleep, 0xA5);
+    g_x4cIdleDeepSleep = true;
+    g_lutLoaded = Lut::None;
+  }
+}
+
+void x4cWakeFromIdleDeepSleep(const uint8_t* oldPlane) {
+  if (!g_x4cIdleDeepSleep) return;
+  if (x4cIsUc8279()) {
+    const auto& d = BoardConfig::ACTIVE.display;
+    if (d.rst >= 0) {
+      digitalWrite(d.rst, HIGH);
+      delay(5);
+      digitalWrite(d.rst, LOW);
+      delay(10);
+      digitalWrite(d.rst, HIGH);
+      delay(10);
+      delay(50);
+    }
+    uc8179WaitIdle(false);
+    constexpr uint8_t kPsr[2] = {0x37, 0x4D};
+    epdWrite(kUcCmdPsr, kPsr, sizeof(kPsr));
+    constexpr uint8_t kTres[4] = {
+        static_cast<uint8_t>((xcore::Canvas::kPanelW >> 8) & 0xFF),
+        static_cast<uint8_t>(xcore::Canvas::kPanelW & 0xFF),
+        static_cast<uint8_t>((kUcTresH >> 8) & 0xFF),
+        static_cast<uint8_t>(kUcTresH & 0xFF),
+    };
+    epdWrite(kUcCmdTres, kTres, sizeof(kTres));
+    constexpr uint8_t kGsst[4] = {0x00, 0x00, 0x00, 0x00};
+    epdWrite(kUcCmdGsst, kGsst, sizeof(kGsst));
+    epdWrite1(kUcCmdPfs, kUcPfs);
+    epdWrite1(kUcCmdGateScan, kUcGateScan);
+    if (oldPlane) x4cUc8279StreamPlane(kUcCmdDtm1, oldPlane);
+    g_x4cIdleDeepSleep = false;
+  } else if (supportsQuickUc8179()) {
+    uc8179HardwareReset();
+    if (oldPlane) uc8179StreamFullPlane(kUcCmdDtm1, oldPlane);
+    g_x4cIdleDeepSleep = false;
+  }
+}
+#endif
 
 // --- Quick updates: talking to the X3 (UC8253 / UC8279d) directly ----------------
 
@@ -2390,9 +2479,15 @@ void show(Refresh mode) {
   if (g_busyPowerSave) endBusyPowerSave();
   const bool uc = supportsQuickUc8179();
   const bool x3 = supportsQuickX3();
+#if FREEINK_DEVICE_X4CLASSIC
+  if ((uc || x4cIsUc8279()) && !g_shadow) {
+    g_shadow = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(kRows) * kCols, MALLOC_CAP_SPIRAM));
+  }
+#else
   if (uc && !g_shadow) {
     g_shadow = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(kRows) * kCols, MALLOC_CAP_SPIRAM));
   }
+#endif
   if (uc) allocPlanner();
   // Every update that is not a clean-up refresh is a quick one: typing, moving
   // about and whole-screen changes alike. The flashing clean-up refresh runs
@@ -2410,11 +2505,17 @@ void show(Refresh mode) {
   const bool hadBaseline = g_hashValid;
   g_hashValid = true;
   if (clean) {
+#if FREEINK_DEVICE_X4CLASSIC
+    x4cWakeFromIdleDeepSleep(nullptr);
+#endif
     cleanRefresh();
     Serial.printf("[epd] clean %u ms\n", static_cast<unsigned>(millis() - start));
     return;
   }
   if (hadBaseline && !dirty.any()) return;  // the panel already shows exactly this
+#if FREEINK_DEVICE_X4CLASSIC
+  x4cWakeFromIdleDeepSleep(g_shadow);
+#endif
 
   const int cols = dirty.c1 - dirty.c0 + 1;
   const int rows = dirty.r1 - dirty.r0 + 1;
@@ -2451,6 +2552,7 @@ void show(Refresh mode) {
     g_settlePending = false;   // OTP partial already drives full darkness; no settle pass needed
     g_quickSinceHold = 0;
     g_lastQuickMs = millis();  // keep rails-off idle timer running
+    g_lastDisplayMs = g_lastQuickMs;
     Serial.printf("[epd] page %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
                   static_cast<unsigned>(quickBytes));
     return;
@@ -2472,6 +2574,7 @@ void show(Refresh mode) {
     g_settlePending = true;  // silent pause-time pass melts any faint deleted-word ghosts
     g_quickSinceHold = 0;
     g_lastQuickMs = millis();
+    g_lastDisplayMs = g_lastQuickMs;
     Serial.printf("[epd] noblink %u ms (%u bytes)  compare %u, send %u, setup %u, drive %u ms\n",
                   static_cast<unsigned>(millis() - start), static_cast<unsigned>(windowBytes),
                   static_cast<unsigned>(hashedMs), static_cast<unsigned>(g_stage[0] / 1000),
@@ -2520,6 +2623,7 @@ void show(Refresh mode) {
     syncShadow(fb);
     g_settlePending = true;
     g_lastQuickMs = millis();
+    g_lastDisplayMs = g_lastQuickMs;
     Serial.printf("[epd] quick %u ms (%u bytes, %d window%s)%s  compare %u, send %u, setup %u, drive %u ms\n",
                   static_cast<unsigned>(millis() - start), static_cast<unsigned>(quickBytes), nRects,
                   nRects == 1 ? "" : "s", anyHold ? " hold" : "", static_cast<unsigned>(hashedMs),
@@ -2558,7 +2662,11 @@ void show(Refresh mode) {
 }
 
 void idle() {
+#if FREEINK_DEVICE_X4CLASSIC
+  if (!supportsQuick() && !x4cIsUc8279()) return;
+#else
   if (!supportsQuick()) return;
+#endif
   if (g_plan.pending()) {
     // X4 Pro: carry on driving what the last quick update began, a scan at a
     // time, so that a key typed meanwhile waits for one scan at most.
@@ -2581,22 +2689,43 @@ void idle() {
       }
       g_lastQuickMs = millis() - settleAfterMs;  // keep the rails-off timer measuring from the last real update
     }
+#if FREEINK_DEVICE_X4CLASSIC
+    const uint32_t railsOffMs = g_noBlinkRefresh ? kX4cRailsOffNoBlinkMs : kX4cRailsOffMs;
+#else
     const uint32_t railsOffMs = g_noBlinkRefresh ? kRailsOffNoBlinkMs : kRailsOffAfterMs;
+#endif
     if (since >= railsOffMs) {
       setPowerSaving(false);
       railsOff();
     }
   }
+#if FREEINK_DEVICE_X4CLASSIC
+  const uint32_t x4cSleepMs = g_noBlinkRefresh ? kX4cIdleSleepNoBlinkMs : kX4cIdleSleepMs;
+  if (supportsQuickSsd1677() && g_fastFrames > 0 && !g_railsOn && !g_epdDeepSleep && g_cleanDone &&
+      (millis() - g_lastDisplayMs >= x4cSleepMs)) {
+    setPowerSaving(false);
+    epdEnterIdleSleep();
+  } else if ((x4cIsUc8279() || supportsQuickUc8179()) && !g_railsOn && !g_x4cIdleDeepSleep && g_cleanDone &&
+             (millis() - g_lastDisplayMs >= x4cSleepMs)) {
+    setPowerSaving(false);
+    x4cEnterIdleDeepSleep();
+  }
+#else
   const uint32_t ssdSleepMs = g_noBlinkRefresh ? kSsdDeepSleepNoBlinkMs : kSsdDeepSleepAfterMs;
   if (supportsQuickSsd1677() && g_fastFrames > 0 && !g_railsOn && !g_epdDeepSleep && g_cleanDone &&
       (millis() - g_lastDisplayMs >= ssdSleepMs)) {
     setPowerSaving(false);
     epdEnterIdleSleep();
   }
+#endif
 }
 
 void parkPanel() {
+#if FREEINK_DEVICE_X4CLASSIC
+  if (!supportsQuick() && !x4cIsUc8279()) return;
+#else
   if (!supportsQuick()) return;
+#endif
   if (g_plan.pending()) {
     setPowerSaving(false);
     uc8179FinishScans();
@@ -2618,6 +2747,12 @@ void parkPanel() {
     setPowerSaving(false);
     epdEnterIdleSleep();
   }
+#if FREEINK_DEVICE_X4CLASSIC
+  if ((x4cIsUc8279() || supportsQuickUc8179()) && g_cleanDone && !g_x4cIdleDeepSleep) {
+    setPowerSaving(false);
+    x4cEnterIdleDeepSleep();
+  }
+#endif
 }
 
 void printPanelRegisters() {
@@ -2887,9 +3022,15 @@ void deepSleep() {
   railsOff();
   g_input.prepareForDeepSleep();
   SdMan.shutdown();
+#if FREEINK_DEVICE_X4CLASSIC
+  if (!(supportsQuickSsd1677() && g_epdDeepSleep) && !g_x4cIdleDeepSleep) {
+    g_display.deepSleep();
+  }
+#else
   if (!(supportsQuickSsd1677() && g_epdDeepSleep)) {
     g_display.deepSleep();
   }
+#endif
   freeink::PowerManager::deepSleepUntilPowerButton();
 }
 

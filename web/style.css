@@ -617,6 +617,64 @@ a:hover {
   padding: 16px;
 }
 
+.beta-list {
+  display: grid;
+  gap: 14px;
+}
+
+.beta-card {
+  border: 1.5px solid var(--rule);
+  background: var(--bg);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.beta-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.beta-card-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.beta-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.beta-card-notes {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.beta-card-meta {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.beta-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.beta-card-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
 .tool-list {
   display: grid;
   gap: 14px;

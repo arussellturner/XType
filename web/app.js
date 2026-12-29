@@ -475,6 +475,8 @@ function updateUI() {
   $("btn-force-xtype").disabled =
     state.busy || !connected || !safety.ok || !state.layout?.isDual;
 
+  renderBetaVersions();
+
   const hasLocal = Boolean(state.localXtype || state.localCrosspoint);
   $("btn-clear-local").classList.toggle("hidden", !hasLocal);
 
@@ -515,13 +517,118 @@ async function fetchVerifiedBinary(entry, label) {
   return bytes;
 }
 
-async function loadImagesForMode(mode) {
+function renderBetaVersions() {
+  const list = $("beta-list");
+  if (!list) return;
+  const betas = state.manifest?.betas || [];
+  if (!betas.length) {
+    const empty = document.createElement("p");
+    empty.className = "subtitle";
+    empty.textContent = "No beta test builds are posted right now.";
+    list.replaceChildren(empty);
+    return;
+  }
+
+  const connected = Boolean(state.esploader);
+  const cards = [];
+  for (const beta of betas) {
+    const dev = DEVICES[beta.device];
+    if (!dev) continue;
+    const chipMatches = connected && state.connectedChip === dev.chip;
+    const canFlashBeta = !state.busy && chipMatches && Boolean(state.manifest?.devices?.[beta.device]);
+    const canUpdateOnly = canFlashBeta && Boolean(state.layout?.canUpdateXtypeOnly);
+
+    const card = document.createElement("div");
+    card.className = "beta-card";
+
+    const head = document.createElement("div");
+    head.className = "beta-card-head";
+    const title = document.createElement("div");
+    title.className = "beta-card-title";
+    title.textContent = beta.title || `${dev.label} ${beta.version}`;
+    const badges = document.createElement("div");
+    badges.className = "beta-card-badges";
+    const devBadge = document.createElement("span");
+    devBadge.className = "badge";
+    devBadge.textContent = dev.short;
+    const verBadge = document.createElement("span");
+    verBadge.className = "badge badge-warn";
+    verBadge.textContent = beta.version;
+    badges.appendChild(devBadge);
+    badges.appendChild(verBadge);
+    head.appendChild(title);
+    head.appendChild(badges);
+    card.appendChild(head);
+
+    if (beta.notes) {
+      const notes = document.createElement("p");
+      notes.className = "beta-card-notes";
+      notes.textContent = beta.notes;
+      card.appendChild(notes);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "beta-card-meta";
+    meta.textContent = `${beta.version} · ${formatDate(beta.date)} · ${formatMB(beta.size)} · SHA-256 ${beta.sha256.slice(0, 12)}…`;
+    card.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "beta-card-actions";
+
+    const mkBtn = (label, mode, primary, enabled) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = primary ? "btn btn-primary" : "btn";
+      btn.textContent = label;
+      btn.disabled = !enabled;
+      btn.addEventListener("click", () => {
+        state.device = beta.device;
+        state.activeBeta = beta;
+        $("step-flash-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        void runFlashMode(mode);
+      });
+      return btn;
+    };
+
+    actions.appendChild(mkBtn(`Flash ${beta.version} (Dual Boot)`, "dual", true, canFlashBeta));
+    actions.appendChild(mkBtn(`Flash ${beta.version} (XType Only)`, "standalone", false, canFlashBeta));
+    if (canUpdateOnly) {
+      actions.appendChild(mkBtn(`Update XType Only (${beta.version})`, "update_xtype", false, canUpdateOnly));
+    }
+
+    const dl = document.createElement("a");
+    dl.className = "btn-link";
+    dl.href = `./${beta.path}`;
+    dl.download = beta.path.split("/").pop() || `${beta.version}.bin`;
+    dl.textContent = "Download .bin";
+    actions.appendChild(dl);
+    card.appendChild(actions);
+
+    if (!connected) {
+      const hint = document.createElement("div");
+      hint.className = "beta-card-hint";
+      hint.textContent = `Connect your ${dev.label} (${dev.chip}) in Step 1 above to flash this beta.`;
+      card.appendChild(hint);
+    } else if (!chipMatches) {
+      const hint = document.createElement("div");
+      hint.className = "beta-card-hint";
+      hint.textContent = `Connected chip is ${state.connectedChip || "unknown"}; this beta requires ${dev.label} (${dev.chip}).`;
+      card.appendChild(hint);
+    }
+
+    cards.push(card);
+  }
+  list.replaceChildren(...cards);
+}
+
+async function loadImagesForMode(mode, betaEntry = null) {
   if (mode === "reset_otadata") {
     return { otadataCurrent: state.otadataBytes };
   }
 
-  const devManifest = state.manifest?.devices?.[state.device];
-  if (!devManifest?.files && !state.localXtype) {
+  const targetDevice = betaEntry ? betaEntry.device : state.device;
+  const devManifest = state.manifest?.devices?.[targetDevice];
+  if (!devManifest?.files && !state.localXtype && !betaEntry) {
     throw new Error("Build manifest is not loaded.");
   }
   const f = devManifest?.files;
@@ -536,7 +643,9 @@ async function loadImagesForMode(mode) {
       mode === "dual" ? await fetchVerifiedBinary(f.partitions_dual, "dual-boot partition table") : null;
   }
 
-  if (state.localXtype) {
+  if (betaEntry) {
+    images.xtype = await fetchVerifiedBinary(betaEntry, `XType beta (${betaEntry.version})`);
+  } else if (state.localXtype) {
     images.xtype = state.localXtype.bytes;
     logLine(`[local] Using local XType file: ${state.localXtype.name} (${images.xtype.length} bytes)`);
   } else {
@@ -544,7 +653,7 @@ async function loadImagesForMode(mode) {
   }
 
   if (mode === "dual") {
-    if (state.localCrosspoint) {
+    if (!betaEntry && state.localCrosspoint) {
       images.crosspoint = state.localCrosspoint.bytes;
       logLine(`[local] Using local CrossPoint file: ${state.localCrosspoint.name} (${images.crosspoint.length} bytes)`);
     } else {
@@ -697,15 +806,19 @@ async function connectDevice(useFilters) {
 
 async function runFlashMode(mode) {
   if (!state.esploader) return;
+  const betaEntry = state.activeBeta || null;
+  state.activeBeta = null;
   clearFeedback();
   state.busy = true;
 
   try {
     updateUI();
     showLog();
-    logLine(`[flash] ${DEVICES[state.device].label}: getting the files…`);
+    const targetDev = betaEntry ? betaEntry.device : state.device;
+    const betaTag = betaEntry ? ` beta ${betaEntry.version}` : "";
+    logLine(`[flash] ${DEVICES[targetDev].label}${betaTag}: getting the files…`);
     void recordFlashStart();
-    const images = await loadImagesForMode(mode);
+    const images = await loadImagesForMode(mode, betaEntry);
     const plan = buildFlashPlan(mode, state.parsedTable, images);
     const totalBytes = plan.reduce((sum, seg) => sum + seg.data.length, 0);
     const segmentStarts = [];
@@ -716,10 +829,10 @@ async function runFlashMode(mode) {
     }
 
     if (plan.length === 0) {
-      logLine(`[flash] ${DEVICES[state.device].label} otadata already selects XType; restarting.`);
+      logLine(`[flash] ${DEVICES[targetDev].label} otadata already selects XType; restarting.`);
       setProgress(true, "Restarting device…", 100, "Boot record already selects XType.");
     } else {
-      logLine(`[flash] Starting mode=${mode} for ${DEVICES[state.device].label} (${plan.length} region(s), ${totalBytes} bytes)`);
+      logLine(`[flash] Starting mode=${mode}${betaTag} for ${DEVICES[targetDev].label} (${plan.length} region(s), ${totalBytes} bytes)`);
       setProgress(true, "Flashing over USB…", 1, `Writing ${plan.length} flash region(s)…`);
 
       await state.esploader.writeFlash({
@@ -976,9 +1089,22 @@ function initEvents() {
     }
   }
 
+  function openBetaVersions() {
+    const el = $("beta-versions");
+    if (el) {
+      el.open = true;
+      requestAnimationFrame(() => el.scrollIntoView());
+    }
+  }
+
   document.querySelector('a[href="#direct-downloads"]')?.addEventListener("click", () => {
     setSiteView("flasher", false);
     openDirectDownloads();
+  });
+
+  document.querySelector('a[href="#beta-versions"]')?.addEventListener("click", () => {
+    setSiteView("flasher", false);
+    openBetaVersions();
   });
 
   // Sections below both views that start closed: a link to one opens it.
@@ -1005,6 +1131,8 @@ function initEvents() {
     setSiteView(isEmu ? "emulator" : "flasher", false);
     if (!isEmu && location.hash === "#direct-downloads") {
       openDirectDownloads();
+    } else if (!isEmu && location.hash === "#beta-versions") {
+      openBetaVersions();
     }
   });
 
@@ -1012,6 +1140,8 @@ function initEvents() {
     setSiteView("emulator", false);
   } else if (location.hash === "#direct-downloads") {
     openDirectDownloads();
+  } else if (location.hash === "#beta-versions") {
+    openBetaVersions();
   } else {
     openPageAccordion(location.hash.slice(1));
   }

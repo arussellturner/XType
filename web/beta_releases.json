@@ -1,0 +1,11 @@
+[
+  {
+    "id": "x4c-idle-grey-fix",
+    "device": "x4c",
+    "version": "v2026.12.28_beta",
+    "date": "2026-12-28",
+    "title": "X4 v2 (\"Classic\") — Idle grey-shift fix",
+    "notes": "Puts the X4 Classic display controller (UC8279, UC8179, or SSD1677) into deep sleep with a floating border after ~2 seconds of idling so the screen stops shifting grey, while keeping wake-up flash-free.",
+    "file": "XType-x4c-v2026.12.28_beta.bin"
+  }
+]

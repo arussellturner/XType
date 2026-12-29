@@ -84,6 +84,14 @@ if [ -f "$ROOT/docs/XType-Guide.pdf" ]; then
   cp -p "$ROOT/docs/XType-Guide.pdf" "$OUT/XType-Guide.pdf"
 fi
 
+if [ -d "$ROOT/dist/beta" ]; then
+  mkdir -p "$OUT/beta"
+  for bf in "$ROOT/dist/beta"/*.bin; do
+    [ -f "$bf" ] || continue
+    cp -p "$bf" "$OUT/beta/"
+  done
+fi
+
 if command -v em++ >/dev/null 2>&1 || [ -x /opt/homebrew/bin/em++ ]; then
   if [ "$UPDATE_X4PRO" -eq 1 ]; then
     "$ROOT/scripts/build_emu.sh" --update-x4pro
@@ -200,6 +208,33 @@ else:
     print("Note: no config.json with a Google client id and secret, so the images were not checked for them.",
           file=sys.stderr)
 
+beta_manifest_entries = []
+beta_cfg_path = os.path.join(root, "web", "beta_releases.json")
+if os.path.isfile(beta_cfg_path):
+    beta_items = json.load(open(beta_cfg_path))
+    for item in beta_items:
+        rel = f"beta/{item['file']}"
+        full = os.path.join(out_dir, rel)
+        if not os.path.isfile(full):
+            sys.exit(f"Missing beta firmware binary referenced by web/beta_releases.json: {full}")
+        check_app(rel, 0x640000)
+        if client_id and client_secret:
+            bdata = open(full, "rb").read()
+            if oauth_mask(client_id) not in bdata or oauth_mask(client_secret) not in bdata:
+                sys.exit(f"REFUSING to publish beta {rel}: missing built-in Google sign-in credentials.")
+        info = entry(rel, version=item["version"])
+        beta_manifest_entries.append({
+            "id": item["id"],
+            "device": item["device"],
+            "version": item["version"],
+            "date": item.get("date") or info["updatedDate"],
+            "title": item["title"],
+            "notes": item.get("notes", ""),
+            "path": info["path"],
+            "size": info["size"],
+            "sha256": info["sha256"],
+        })
+
 for app, limit in (
     ("x3/XType.bin", 0x640000),
     ("x4/XType.bin", 0x640000),
@@ -314,6 +349,7 @@ manifest = {
             "files": x4pro_files,
         },
     },
+    "betas": beta_manifest_entries,
 }
 
 with open(manifest_path, "w") as f:

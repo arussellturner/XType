@@ -1045,3 +1045,23 @@ test("privacy policy discloses the anonymous flash counter", () => {
   assert.match(privacy, /Firestore/i);
   assert.ok(!privacy.includes("stores nothing remotely"), "stale 'stores nothing remotely' claim still present");
 });
+
+test("Test Beta versions section and beta manifest binaries are valid", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  assert.ok(html.includes('id="beta-versions"'), "missing #beta-versions accordion");
+  assert.ok(html.includes("Test Beta versions"), "missing 'Test Beta versions' heading");
+  assert.ok(html.includes('id="beta-list"'), "missing #beta-list container");
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(FIRMWARE_DIR, "manifest.json"), "utf8"));
+  assert.ok(Array.isArray(manifest.betas) && manifest.betas.length > 0, "manifest.betas should contain beta builds");
+  for (const beta of manifest.betas) {
+    assert.ok(beta.version.endsWith("_beta"), `beta version must end with _beta: ${beta.version}`);
+    assert.ok(manifest.devices[beta.device], `unknown beta device: ${beta.device}`);
+    const full = path.join(__dirname, beta.path);
+    assert.ok(fs.existsSync(full), `missing beta file: ${full}`);
+    const bytes = new Uint8Array(fs.readFileSync(full));
+    assert.equal(bytes.length, beta.size, `beta size mismatch for ${beta.path}`);
+    assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), beta.sha256, `beta sha256 mismatch for ${beta.path}`);
+    validateAppImage(bytes, beta.path);
+  }
+});
