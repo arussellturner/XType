@@ -617,9 +617,25 @@ a:hover {
   padding: 16px;
 }
 
+.beta-accordion {
+  margin-top: 12px;
+}
+
+.beta-accordion summary {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.beta-accordion[open] summary {
+  color: var(--ink);
+}
+
 .beta-list {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 
 .beta-card {
@@ -628,6 +644,11 @@ a:hover {
   padding: 14px 16px;
   display: grid;
   gap: 10px;
+}
+
+.beta-card.selected {
+  border: 2.5px solid var(--ok);
+  background: #edf7f0;
 }
 
 .beta-card-head {
@@ -668,6 +689,19 @@ a:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.beta-choice.selected {
+  border: 2.5px solid var(--ok);
+  background: #ffffff;
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.beta-red {
+  color: #c62828;
+  font-weight: 800;
+  letter-spacing: 0.03em;
 }
 
 .beta-card-hint {

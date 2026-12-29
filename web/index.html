@@ -226,6 +226,19 @@
             <div class="mode-size" id="standalone-size">Loading sizes…</div>
           </button>
         </div>
+
+        <details class="accordion beta-accordion" id="beta-versions">
+          <summary>OR TRY A BETA VERSION</summary>
+          <div class="accordion-body">
+            <p class="dl-intro">
+              Select a beta build below instead of a primary firmware above, then flash it in <strong>Step 4</strong>
+              (uses the same verified Web Serial flasher, SHA-256 &amp; MD5 checks, and keeps your SD card and settings intact).
+            </p>
+            <div class="beta-list" id="beta-list">
+              <p class="subtitle">Loading beta builds&hellip;</p>
+            </div>
+          </div>
+        </details>
       </section>
 
       <section class="section" aria-labelledby="step-flash-heading">
@@ -266,21 +279,6 @@
           </details>
         </div>
       </section>
-
-      <details class="accordion" id="beta-versions">
-        <summary>Test Beta versions — experimental builds to try before release</summary>
-        <div class="accordion-body">
-          <p class="dl-intro">
-            Experimental test builds (labeled with <code>_beta</code>) for trying fixes before they roll out to
-            everyone. Connect your device in <strong>Step 1</strong> above, then flash a beta build for your device
-            below (uses the same verified Web Serial flasher, SHA-256 &amp; MD5 checks, and keeps your SD card and
-            settings intact).
-          </p>
-          <div class="beta-list" id="beta-list">
-            <p class="subtitle">Loading beta builds&hellip;</p>
-          </div>
-        </div>
-      </details>
 
       <details class="accordion" id="more-tools">
         <summary>More tools — Backup, Fast Update, USB Recovery &amp; Local .bin Files</summary>

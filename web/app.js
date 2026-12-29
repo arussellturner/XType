@@ -430,8 +430,8 @@ function updateUI() {
   $("x4c-notice").classList.toggle("hidden", !isX4c);
   $("x4pro-notice").classList.toggle("hidden", !isPro);
 
-  $("mode-dual").classList.toggle("selected", state.mode === "dual");
-  $("mode-standalone").classList.toggle("selected", state.mode === "standalone");
+  $("mode-dual").classList.toggle("selected", !state.selectedBeta && state.mode === "dual");
+  $("mode-standalone").classList.toggle("selected", !state.selectedBeta && state.mode === "standalone");
 
   for (const el of document.querySelectorAll(".device-tab, .mode-card")) {
     el.disabled = state.busy;
@@ -449,12 +449,28 @@ function updateUI() {
     el.textContent = text;
     return el;
   };
-  flashButton.replaceChildren(
-    "Flash my ",
-    chip(DEVICES[state.device].short),
-    " with ",
-    chip(state.mode === "dual" ? "Dual Boot: XType + CrossPoint" : "XType Only"),
-  );
+  if (state.selectedBeta) {
+    const betaChip = document.createElement("span");
+    betaChip.className = "flash-chip flash-chip-beta";
+    const betaTag = document.createElement("span");
+    betaTag.className = "beta-red";
+    betaTag.textContent = "BETA VERSION";
+    const setupLabel = state.selectedBeta.mode === "dual" ? "Dual Boot" : "XType Only";
+    betaChip.replaceChildren(betaTag, ` ${state.selectedBeta.beta.version} (${setupLabel})`);
+    flashButton.replaceChildren(
+      "Flash my ",
+      chip(DEVICES[state.device].short),
+      " with ",
+      betaChip,
+    );
+  } else {
+    flashButton.replaceChildren(
+      "Flash my ",
+      chip(DEVICES[state.device].short),
+      " with ",
+      chip(state.mode === "dual" ? "Dual Boot: XType + CrossPoint" : "XType Only"),
+    );
+  }
 
   const connected = Boolean(state.esploader);
   const serialSupported = "serial" in navigator;
@@ -529,17 +545,14 @@ function renderBetaVersions() {
     return;
   }
 
-  const connected = Boolean(state.esploader);
   const cards = [];
   for (const beta of betas) {
     const dev = DEVICES[beta.device];
     if (!dev) continue;
-    const chipMatches = connected && state.connectedChip === dev.chip;
-    const canFlashBeta = !state.busy && chipMatches && Boolean(state.manifest?.devices?.[beta.device]);
-    const canUpdateOnly = canFlashBeta && Boolean(state.layout?.canUpdateXtypeOnly);
+    const isCardSelected = Boolean(state.selectedBeta && state.selectedBeta.beta.id === beta.id);
 
     const card = document.createElement("div");
-    card.className = "beta-card";
+    card.className = isCardSelected ? "beta-card selected" : "beta-card";
 
     const head = document.createElement("div");
     head.className = "beta-card-head";
@@ -575,26 +588,25 @@ function renderBetaVersions() {
     const actions = document.createElement("div");
     actions.className = "beta-card-actions";
 
-    const mkBtn = (label, mode, primary, enabled) => {
+    const mkChoice = (label, mode) => {
+      const selected = isCardSelected && state.selectedBeta.mode === mode;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = primary ? "btn btn-primary" : "btn";
-      btn.textContent = label;
-      btn.disabled = !enabled;
+      btn.className = selected ? "btn beta-choice selected" : "btn beta-choice";
+      btn.textContent = selected ? `✓ ${label}` : label;
+      btn.disabled = state.busy;
       btn.addEventListener("click", () => {
+        if (state.busy) return;
         state.device = beta.device;
-        state.activeBeta = beta;
-        $("step-flash-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        void runFlashMode(mode);
+        state.mode = mode;
+        state.selectedBeta = { beta, mode };
+        updateUI();
       });
       return btn;
     };
 
-    actions.appendChild(mkBtn(`Flash ${beta.version} (Dual Boot)`, "dual", true, canFlashBeta));
-    actions.appendChild(mkBtn(`Flash ${beta.version} (XType Only)`, "standalone", false, canFlashBeta));
-    if (canUpdateOnly) {
-      actions.appendChild(mkBtn(`Update XType Only (${beta.version})`, "update_xtype", false, canUpdateOnly));
-    }
+    actions.appendChild(mkChoice(`${beta.version} (Dual Boot)`, "dual"));
+    actions.appendChild(mkChoice(`${beta.version} (XType Only)`, "standalone"));
 
     const dl = document.createElement("a");
     dl.className = "btn-link";
@@ -603,18 +615,6 @@ function renderBetaVersions() {
     dl.textContent = "Download .bin";
     actions.appendChild(dl);
     card.appendChild(actions);
-
-    if (!connected) {
-      const hint = document.createElement("div");
-      hint.className = "beta-card-hint";
-      hint.textContent = `Connect your ${dev.label} (${dev.chip}) in Step 1 above to flash this beta.`;
-      card.appendChild(hint);
-    } else if (!chipMatches) {
-      const hint = document.createElement("div");
-      hint.className = "beta-card-hint";
-      hint.textContent = `Connected chip is ${state.connectedChip || "unknown"}; this beta requires ${dev.label} (${dev.chip}).`;
-      card.appendChild(hint);
-    }
 
     cards.push(card);
   }
@@ -806,8 +806,7 @@ async function connectDevice(useFilters) {
 
 async function runFlashMode(mode) {
   if (!state.esploader) return;
-  const betaEntry = state.activeBeta || null;
-  state.activeBeta = null;
+  const betaEntry = state.selectedBeta?.beta || null;
   clearFeedback();
   state.busy = true;
 
@@ -982,35 +981,41 @@ function initEvents() {
   $("tab-x3").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x3";
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x3") state.selectedBeta = null;
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x3";
     updateUI();
   });
   $("tab-x4").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4";
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4") state.selectedBeta = null;
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x4";
     updateUI();
   });
   $("tab-x4c").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4c";
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4c") state.selectedBeta = null;
     if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4c";
     updateUI();
   });
   $("tab-x4pro").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4pro";
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4pro") state.selectedBeta = null;
     if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4pro";
     updateUI();
   });
 
   $("mode-dual").addEventListener("click", () => {
     if (state.busy) return;
+    state.selectedBeta = null;
     state.mode = "dual";
     updateUI();
   });
   $("mode-standalone").addEventListener("click", () => {
     if (state.busy) return;
+    state.selectedBeta = null;
     state.mode = "standalone";
     updateUI();
   });
@@ -1022,7 +1027,7 @@ function initEvents() {
     clearFeedback();
   });
 
-  $("btn-flash").addEventListener("click", () => runFlashMode(state.mode));
+  $("btn-flash").addEventListener("click", () => runFlashMode(state.selectedBeta ? state.selectedBeta.mode : state.mode));
   $("btn-update-xtype").addEventListener("click", () => runFlashMode("update_xtype"));
   $("btn-force-xtype").addEventListener("click", () => runFlashMode("reset_otadata"));
   $("btn-backup").addEventListener("click", () => runFullBackup());

@@ -1048,20 +1048,26 @@ test("privacy policy discloses the anonymous flash counter", () => {
 
 test("Test Beta versions section and beta manifest binaries are valid", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(html.includes('id="beta-versions"'), "missing #beta-versions accordion");
-  assert.ok(html.includes("Test Beta versions"), "missing 'Test Beta versions' heading");
+  const step3 = html.indexOf('id="step-mode-heading"');
+  const beta = html.indexOf('id="beta-versions"');
+  const step4 = html.indexOf('id="step-flash-heading"');
+  assert.ok(step3 >= 0 && beta > step3 && beta < step4, "#beta-versions should sit inside Step 3 above Step 4");
+  assert.ok(html.includes("OR TRY A BETA VERSION"), "missing 'OR TRY A BETA VERSION' summary");
   assert.ok(html.includes('id="beta-list"'), "missing #beta-list container");
+
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(css, /\.beta-red\s*\{[^}]*color:\s*#c62828/i, "BETA VERSION label should be styled in red");
 
   const manifest = JSON.parse(fs.readFileSync(path.join(FIRMWARE_DIR, "manifest.json"), "utf8"));
   assert.ok(Array.isArray(manifest.betas) && manifest.betas.length > 0, "manifest.betas should contain beta builds");
-  for (const beta of manifest.betas) {
-    assert.ok(beta.version.endsWith("_beta"), `beta version must end with _beta: ${beta.version}`);
-    assert.ok(manifest.devices[beta.device], `unknown beta device: ${beta.device}`);
-    const full = path.join(__dirname, beta.path);
+  for (const betaEntry of manifest.betas) {
+    assert.ok(betaEntry.version.endsWith("_beta"), `beta version must end with _beta: ${betaEntry.version}`);
+    assert.ok(manifest.devices[betaEntry.device], `unknown beta device: ${betaEntry.device}`);
+    const full = path.join(__dirname, betaEntry.path);
     assert.ok(fs.existsSync(full), `missing beta file: ${full}`);
     const bytes = new Uint8Array(fs.readFileSync(full));
-    assert.equal(bytes.length, beta.size, `beta size mismatch for ${beta.path}`);
-    assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), beta.sha256, `beta sha256 mismatch for ${beta.path}`);
-    validateAppImage(bytes, beta.path);
+    assert.equal(bytes.length, betaEntry.size, `beta size mismatch for ${betaEntry.path}`);
+    assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), betaEntry.sha256, `beta sha256 mismatch for ${betaEntry.path}`);
+    validateAppImage(bytes, betaEntry.path);
   }
 });
