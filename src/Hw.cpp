@@ -456,7 +456,11 @@ bool epdWakeAndPaint(Lut wakeLut, const uint8_t* fb) {
 
 // Shows the window's new contents with the typing waveform (Type or TypeHold).
 bool epdQuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols, int rows) {
+#if FREEINK_DEVICE_X4CLASSIC
+  if (g_epdDeepSleep) return epdWakeAndPaint(Lut::WakePage, fb);
+#else
   if (g_epdDeepSleep) return epdWakeAndPaint(Lut::Wake, fb);
+#endif
   const uint32_t t0 = micros();
   epdLoadLut(lut);
   const uint32_t t1 = micros();
@@ -548,6 +552,9 @@ constexpr uint32_t kX4cRailsOffMs = 1000;
 constexpr uint32_t kX4cRailsOffNoBlinkMs = 2000;
 constexpr uint32_t kX4cIdleSleepMs = 2000;
 constexpr uint32_t kX4cIdleSleepNoBlinkMs = 2500;
+// After idling for 30 s+ (e.g. pausing a full minute before typing again),
+// force a full clean refresh on wake so the panel cannot suddenly shift grey.
+constexpr uint32_t kX4cLongIdleCleanMs = 30000;
 bool g_x4cIdleDeepSleep = false;
 #endif
 constexpr uint8_t kUcCmdDtm1 = 0x10;
@@ -2496,7 +2503,14 @@ void show(Refresh mode) {
   // It is never slipped in on its own account: a flash in the middle of typing
   // or of moving along a menu is not what was asked for.
   const bool quick = g_fastFrames > 0 && supportsQuick();
+#if FREEINK_DEVICE_X4CLASSIC
+  const uint32_t x4cIdleMs = (g_cleanDone && g_lastDisplayMs != 0) ? (millis() - g_lastDisplayMs) : 0;
+  const bool x4cLongIdle = x4cIdleMs >= kX4cLongIdleCleanMs;
+  const bool x4cWokeFromSleep = g_x4cIdleDeepSleep || (supportsQuickSsd1677() && g_epdDeepSleep);
+  const bool clean = mode == Refresh::Clean || !g_cleanDone || x4cLongIdle;
+#else
   const bool clean = mode == Refresh::Clean || !g_cleanDone;
+#endif
   const uint32_t start = millis();
   const uint8_t* fb = g_display.getFrameBuffer();
   const Dirty dirty = rehash(fb);
@@ -2515,6 +2529,12 @@ void show(Refresh mode) {
   if (hadBaseline && !dirty.any()) return;  // the panel already shows exactly this
 #if FREEINK_DEVICE_X4CLASSIC
   x4cWakeFromIdleDeepSleep(g_shadow);
+  // After waking from a short idle deep sleep (2..29 s), refresh the whole
+  // panel cleanly instead of a tiny partial window so unchanged pixels cannot
+  // shift grey when the boost rails ramp back up.
+  if (x4cWokeFromSleep && uc && mode == Refresh::Fast) {
+    mode = Refresh::ForcePage;
+  }
 #endif
 
   const int cols = dirty.c1 - dirty.c0 + 1;
@@ -2646,8 +2666,13 @@ void show(Refresh mode) {
     }
   }
   const bool turnOff = uc || BoardConfig::ACTIVE.displayController == BoardConfig::DisplayController::UC8279;
+#if FREEINK_DEVICE_X4CLASSIC
+  const bool window = !x4cWokeFromSleep && mode == Refresh::Fast && windowBytes <= kMaxWindowBytes &&
+                      largestFreeBlock() > windowBytes + 4096;
+#else
   const bool window =
       mode == Refresh::Fast && windowBytes <= kMaxWindowBytes && largestFreeBlock() > windowBytes + 4096;
+#endif
   if (window) {
     g_display.displayWindow(static_cast<uint16_t>(dirty.c0 * 8), static_cast<uint16_t>(dirty.r0),
                             static_cast<uint16_t>(cols * 8), static_cast<uint16_t>(rows), turnOff);
