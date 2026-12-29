@@ -646,11 +646,6 @@ a:hover {
   gap: 10px;
 }
 
-.beta-card.selected {
-  border: 2.5px solid var(--ok);
-  background: #edf7f0;
-}
-
 .beta-card-head {
   display: flex;
   flex-wrap: wrap;
@@ -692,9 +687,9 @@ a:hover {
 }
 
 .beta-choice.selected {
-  border: 2.5px solid var(--ok);
-  background: #ffffff;
-  color: var(--ok);
+  border: 2.5px solid var(--green);
+  background: var(--selected-bg);
+  color: var(--ink);
   font-weight: 700;
 }
 

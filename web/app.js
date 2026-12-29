@@ -552,7 +552,7 @@ function renderBetaVersions() {
     const isCardSelected = Boolean(state.selectedBeta && state.selectedBeta.beta.id === beta.id);
 
     const card = document.createElement("div");
-    card.className = isCardSelected ? "beta-card selected" : "beta-card";
+    card.className = "beta-card";
 
     const head = document.createElement("div");
     head.className = "beta-card-head";
@@ -593,7 +593,7 @@ function renderBetaVersions() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = selected ? "btn beta-choice selected" : "btn beta-choice";
-      btn.textContent = selected ? `✓ ${label}` : label;
+      btn.textContent = label;
       btn.disabled = state.busy;
       btn.addEventListener("click", () => {
         if (state.busy) return;
