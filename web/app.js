@@ -432,6 +432,7 @@ function updateUI() {
 
   $("mode-dual").classList.toggle("selected", !state.selectedBeta && state.mode === "dual");
   $("mode-standalone").classList.toggle("selected", !state.selectedBeta && state.mode === "standalone");
+  $("beta-versions")?.classList.toggle("beta-selected", Boolean(state.selectedBeta));
 
   for (const el of document.querySelectorAll(".device-tab, .mode-card")) {
     el.disabled = state.busy;

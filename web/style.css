@@ -633,6 +633,15 @@ a:hover {
   color: var(--ink);
 }
 
+.beta-accordion.beta-selected {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+}
+
+.beta-accordion.beta-selected > summary {
+  color: var(--err-ink);
+}
+
 .beta-list {
   display: grid;
   gap: 12px;
@@ -857,13 +866,16 @@ a:hover {
 .site-tabs {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-top: 18px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--rule);
+  padding-top: 16px;
+  padding-bottom: 8px;
+  border-top: 1px solid var(--rule);
 }
 
 .site-tab {
+  position: relative;
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -888,6 +900,17 @@ a:hover {
   background: var(--ink);
   color: var(--surface);
   border-color: var(--ink);
+}
+
+.site-tab.selected::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 7px solid var(--ink);
 }
 
 .tab-pill {
