@@ -342,7 +342,7 @@ void saveStore() {
   out += "blWarmth=" + std::to_string(g_store.settings.backlightWarmth) + "\n";
   out += "scrollMode=" + std::to_string(static_cast<int>(g_store.settings.scrollMode)) + "\n";
   out += "caretStyle=" + std::to_string(static_cast<int>(g_store.settings.caretStyle)) + "\n";
-  out += "noBlinkRefresh=" + std::to_string(g_store.settings.noBlinkRefresh ? 1 : 0) + "\n";
+  out += "typingRefresh=" + std::to_string(g_store.settings.typingRefresh) + "\n";
   out += "keyboardLayout=" + g_store.settings.keyboardLayout + "\n";
   out += "markdownFormat=" + std::to_string(g_store.settings.markdownFormat ? 1 : 0) + "\n";
   out += "markdownRaw=" + std::to_string(g_store.settings.markdownRaw ? 1 : 0) + "\n";
@@ -518,8 +518,12 @@ void ensureLoaded() {
     } else if (k == "caretStyle") {
       const int cs = std::atoi(v.c_str());
       if (cs >= 0 && cs <= 2) g_store.settings.caretStyle = static_cast<xcore::CaretStyle>(cs);
+    } else if (k == "typingRefresh") {
+      const int tr = std::atoi(v.c_str());
+      const int maxMode = g_isPro ? 4 : 1;
+      g_store.settings.typingRefresh = (tr >= 0 && tr <= maxMode) ? tr : 0;
     } else if (k == "noBlinkRefresh") {
-      g_store.settings.noBlinkRefresh = std::atoi(v.c_str()) != 0;
+      g_store.settings.typingRefresh = (std::atoi(v.c_str()) != 0) ? 1 : 0;
     } else if (k == "keyboardLayout") {
       g_store.settings.keyboardLayout = xcore::keyLayoutIndex(v.c_str()) >= 0 ? v : "us";
     } else if (k == "markdownFormat") {
@@ -976,9 +980,25 @@ void setFrontlight(bool on, int brightness, int warmth) {
 }
 
 void setFastFrames(int) {}
-static bool g_noBlinkRefresh = false;
-void setNoBlinkRefresh(bool on) { g_noBlinkRefresh = on; }
-bool noBlinkRefresh() { return g_noBlinkRefresh; }
+static int g_typingRefreshMode = 0;
+int typingRefreshModeCount() { return g_isPro ? 5 : 2; }
+const char* typingRefreshModeName(int mode) {
+  switch (mode) {
+    case 1: return "Slow (no blinky)";
+    case 2: return "Fast (but grey text)";
+    case 3: return "Medium";
+    case 4: return "Slow (and black)";
+    case 0:
+    default: return "Fast (but blinky)";
+  }
+}
+void setTypingRefreshMode(int mode) {
+  const int maxMode = typingRefreshModeCount() - 1;
+  g_typingRefreshMode = std::clamp(mode, 0, maxMode);
+}
+int typingRefreshMode() { return g_typingRefreshMode; }
+void setNoBlinkRefresh(bool on) { setTypingRefreshMode(on ? 1 : 0); }
+bool noBlinkRefresh() { return g_typingRefreshMode == 1; }
 // X4 Pro: Settings -> Typing refresh. The emulator's screen shows a frame at
 // once either way; the row is there and keeps the choice, as on the device.
 static bool g_scanMode = true;

@@ -832,7 +832,16 @@ Settings loadSettings() {
   if (scroll >= 0 && scroll <= 2) s.scrollMode = static_cast<xcore::ScrollMode>(scroll);
   const int caret = doc["caretStyle"] | static_cast<int>(s.caretStyle);
   if (caret >= 0 && caret <= 2) s.caretStyle = static_cast<xcore::CaretStyle>(caret);
-  s.noBlinkRefresh = doc["noBlinkRefresh"] | false;
+  if (doc["typingRefresh"].is<int>()) {
+    const int tr = doc["typingRefresh"] | 0;
+#if FREEINK_DEVICE_X4PRO
+    s.typingRefresh = (tr >= 0 && tr <= 4) ? tr : 0;
+#else
+    s.typingRefresh = (tr >= 0 && tr <= 1) ? tr : 0;
+#endif
+  } else {
+    s.typingRefresh = (doc["noBlinkRefresh"] | false) ? 1 : 0;
+  }
   g_defaultMarkdown = s.markdownFormat;
   return s;
 }
@@ -857,7 +866,8 @@ bool saveSettings(const Settings& s) {
   if (s.backlightTimeoutMin != 2) doc["backlightTimeoutMin"] = s.backlightTimeoutMin;
   if (s.scrollMode != xcore::ScrollMode::HalfPage) doc["scrollMode"] = static_cast<int>(s.scrollMode);
   if (s.caretStyle != xcore::CaretStyle::Underline) doc["caretStyle"] = static_cast<int>(s.caretStyle);
-  if (s.noBlinkRefresh) doc["noBlinkRefresh"] = true;
+  if (s.typingRefresh != 0) doc["typingRefresh"] = s.typingRefresh;
+  if (s.typingRefresh == 1) doc["noBlinkRefresh"] = true;
   const std::string tmp = std::string(kSettingsPath) + ".tmp";
   FsFile f = SdMan.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
   if (!f) return false;

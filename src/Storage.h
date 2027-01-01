@@ -153,8 +153,13 @@ struct Settings {
   xcore::ScrollMode scrollMode = xcore::ScrollMode::HalfPage;
   // Editor caret style: Underline (default), Line, or Hidden (peeks on arrow keys).
   xcore::CaretStyle caretStyle = xcore::CaretStyle::Underline;
-  // Typing refresh: false = Fast (but blinky), true = Slow (no blinky) factory partial.
-  bool noBlinkRefresh = false;
+  // Typing refresh:
+  //   0 = Fast (but blinky)    [all devices, default]
+  //   1 = Slow (no blinky)     [all devices]
+  //   2 = Fast (but grey text) [X4 Pro only]
+  //   3 = Medium               [X4 Pro only]
+  //   4 = Slow (and black)     [X4 Pro only]
+  int typingRefresh = 0;
 };
 Settings loadSettings();
 bool saveSettings(const Settings& s);

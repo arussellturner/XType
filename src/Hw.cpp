@@ -201,10 +201,44 @@ void endBusyPowerSave() {
   applyCpuPowerState();
 }
 
-enum class Lut : uint8_t { None, Type, TypeHold, NoBlink, NoBlinkSettle, Settle, Wake, WakePage, OtpPartial };
+enum class Lut : uint8_t {
+  None,
+  Type,
+  TypeHold,
+  NoBlink,
+  NoBlinkSettle,
+  TypeFast,
+  TypeMedium,
+  TypeSlow,
+  Settle,
+  Wake,
+  WakePage,
+  OtpPartial,
+};
 
 int g_fastFrames = 0;
+int g_typingRefreshMode = 0;  // 0=Fast(blinky), 1=Slow(no blinky), X4Pro: 2=Fast(grey), 3=Medium, 4=Slow(black)
 bool g_noBlinkRefresh = false;
+uint8_t* g_ucTypeCleanMask = nullptr;
+bool g_ucTypeCleanHasBits = false;
+
+constexpr size_t kUcMaskBytes = static_cast<size_t>(xcore::Canvas::kPanelH) * xcore::Canvas::kPanelStride;
+
+bool ensureUcTypeCleanMask() {
+  if (g_ucTypeCleanMask) return true;
+#if defined(BOARD_HAS_PSRAM)
+  g_ucTypeCleanMask = static_cast<uint8_t*>(heap_caps_calloc(1, kUcMaskBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
+  if (!g_ucTypeCleanMask) {
+    g_ucTypeCleanMask = static_cast<uint8_t*>(calloc(1, kUcMaskBytes));
+  }
+  return g_ucTypeCleanMask != nullptr;
+}
+
+void resetUcTypeCleanMask() {
+  g_ucTypeCleanHasBits = false;
+  if (g_ucTypeCleanMask) memset(g_ucTypeCleanMask, 0, kUcMaskBytes);
+}
 // VCOM register value used by the quick updates; negative leaves the register
 // as the controller has it.
 int g_vcom = 0x30;
@@ -694,6 +728,32 @@ void uc8179LoadLut(Lut which) {
     p1 = 1;
     sel[1] = 0x80;  // nudge white -> white (phase 0)
     sel[4] = 0x40;  // nudge black -> black (phase 0)
+  } else if (which == Lut::TypeFast) {
+    // XType Reader #5 ("Fast (but grey text)"): 9f KW/WK + 1f WW + 3f KK @ 200 Hz (45 ms, end-aligned).
+    p0 = 6;
+    p1 = 2;
+    p2 = 1;
+    sel[1] = 0x08;
+    sel[2] = 0xA8;
+    sel[3] = 0x54;
+    sel[4] = 0x14;
+  } else if (which == Lut::TypeMedium) {
+    // XType Reader #6 ("Medium"): 12f KW/WK + 1f WW + 2f KK @ 200 Hz (60 ms, end-aligned).
+    p0 = 10;
+    p1 = 1;
+    p2 = 1;
+    sel[1] = 0x08;
+    sel[2] = 0xA8;
+    sel[3] = 0x54;
+    sel[4] = 0x14;
+  } else if (which == Lut::TypeSlow) {
+    // XType Reader #2 ("Slow (and black)"): 14f KW/WK + 1f WW + 1f KK @ 200 Hz (70 ms, end-aligned).
+    p0 = 13;
+    p1 = 1;
+    sel[1] = 0x20;
+    sel[2] = 0xA0;
+    sel[3] = 0x50;
+    sel[4] = 0x10;
   } else {  // Lut::Settle
     p0 = static_cast<uint8_t>(4 * ucFrameScale());
     sel[1] = 0x80;  // nudge white -> white
@@ -822,7 +882,10 @@ bool uc8179QuickUpdate(Lut lut, const uint8_t* fb, int col0, int row0, int cols,
   epdWrite(kUcCmdPtin);
   uc8179SetPartialWindow(col0, row0, cols, rows);
   uc8179SendWindow(kUcCmdDtm2, fb, col0, row0, cols, rows);
-  if (lut == Lut::TypeHold || lut == Lut::NoBlink) uc8179ResetPartialWindow();
+  if (lut == Lut::TypeHold || lut == Lut::NoBlink || lut == Lut::TypeFast || lut == Lut::TypeMedium ||
+      lut == Lut::TypeSlow) {
+    uc8179ResetPartialWindow();
+  }
   if (g_ucPll >= 0) epdWrite1(kUcCmdPll, static_cast<uint8_t>(g_ucPll));
   const uint32_t t2 = micros();
   epdWrite(kUcCmdDrf);
@@ -871,6 +934,67 @@ bool uc8179FactoryPartial(const uint8_t* fb) {
   epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
   if (ok) uc8179StreamFullPlane(kUcCmdDtm1, fb);
   if (!ok) uc8179RailsOff();
+  resetUcTypeCleanMask();
+  g_lutLoaded = Lut::None;
+  return ok;
+}
+
+// XType Reader pause-time masked clean for X4 Pro modes 2/3/4: writes
+// DTM1 = fb ^ mask and DTM2 = fb, then runs the UC8179's factory OTP partial
+// waveform so only pixels touched during typing get driven to jet-black/pure-
+// white while untouched paper stays completely flash-free.
+bool uc8179MaskedClean(const uint8_t* fb) {
+  if (!g_ucTypeCleanMask || !g_ucTypeCleanHasBits) return true;
+  if (!uc8179WaitIdle(false)) return false;
+  g_settlePending = false;
+  g_quickSinceHold = 0;
+
+  // Stream DTM1 = fb ^ g_ucTypeCleanMask (inverted bits only where typed/deleted).
+  const auto& d = BoardConfig::ACTIVE.display;
+  uint8_t row[xcore::Canvas::kPanelStride];
+  epdWrite(kUcCmdDtm1);
+  SPI.beginTransaction(SPISettings(epdSpiHz(), MSBFIRST, SPI_MODE0));
+  digitalWrite(d.dc, HIGH);
+  digitalWrite(d.cs, LOW);
+  for (int y = xcore::Canvas::kPanelH - 1; y >= 0; --y) {
+    const uint8_t* src = fb + y * xcore::Canvas::kPanelStride;
+    const uint8_t* msk = g_ucTypeCleanMask + y * xcore::Canvas::kPanelStride;
+    for (int x = 0; x < xcore::Canvas::kPanelStride; ++x) {
+      row[x] = static_cast<uint8_t>(src[x] ^ msk[x]);
+    }
+    SPI.writeBytes(row, xcore::Canvas::kPanelStride);
+  }
+  memset(row, 0xFF, sizeof(row));
+  for (int y = xcore::Canvas::kPanelH; y < kUcTresH; ++y) {
+    SPI.writeBytes(row, xcore::Canvas::kPanelStride);
+  }
+  digitalWrite(d.cs, HIGH);
+  SPI.endTransaction();
+
+  uc8179StreamFullPlane(kUcCmdDtm2, fb);
+  epdWrite(kUcCmdCdi, kUcCdiActive, sizeof(kUcCdiActive));
+  epdWrite1(kUcCmdCcset, kUcCcset);
+  epdWrite1(kUcCmdTsset, kUcTssetFast);
+  epdWrite(kUcCmdPsr, kUcPsrOtp, sizeof(kUcPsrOtp));
+  epdWrite1(kUcCmdPfs, kUcPfs);
+  epdWrite1(kUcCmdGateScan, kUcGateScan);
+  if (g_ucPll >= 0) epdWrite1(kUcCmdPll, kUcPllDefault);
+  if (!g_railsOn && !uc8179PowerOn()) {
+    g_lutLoaded = Lut::None;
+    return false;
+  }
+  epdWrite(kUcCmdPtin);
+  uc8179ResetPartialWindow();
+  epdWrite(kUcCmdDrf);
+  const bool ok = uc8179WaitIdle(true, true);
+  epdWrite(kUcCmdPtout);
+  epdWrite(kUcCmdCdi, kUcCdiIdle, sizeof(kUcCdiIdle));
+  if (ok) {
+    uc8179StreamFullPlane(kUcCmdDtm1, fb);
+    resetUcTypeCleanMask();
+  } else {
+    uc8179RailsOff();
+  }
   g_lutLoaded = Lut::None;
   return ok;
 }
@@ -2463,6 +2587,7 @@ static void cleanRefresh() {
   const bool x3 = supportsQuickX3();
   if (uc) {
     uc8179CleanRefresh(g_display.getFrameBuffer());
+    resetUcTypeCleanMask();
     g_lutLoaded = Lut::None;
     g_settlePending = false;
     g_quickSinceHold = 0;
@@ -2575,6 +2700,47 @@ void show(Refresh mode) {
     g_lastDisplayMs = g_lastQuickMs;
     Serial.printf("[epd] page %u ms (%u bytes)\n", static_cast<unsigned>(millis() - start),
                   static_cast<unsigned>(quickBytes));
+    return;
+  }
+  if (quick && uc && g_typingRefreshMode >= 2) {
+    // X4 Pro XType Reader modes:
+    //   2 = Fast (but grey text) [45 ms @ 200 Hz]
+    //   3 = Medium               [60 ms @ 200 Hz]
+    //   4 = Slow (and black)     [70 ms @ 200 Hz]
+    // Each tracks touched pixels in g_ucTypeCleanMask and runs a flash-free
+    // masked OTP partial clean once typing pauses.
+    uc8179TakeoverForPage(fb);
+    const Lut lut = (g_typingRefreshMode == 4)
+                        ? Lut::TypeSlow
+                        : ((g_typingRefreshMode == 3) ? Lut::TypeMedium : Lut::TypeFast);
+    const bool ok = uc8179QuickUpdate(lut, fb, dirty.c0, dirty.r0, cols, rows);
+    if (!ok) {
+      Serial.println("[epd] reader-mode update timed out; cleaning");
+      cleanRefresh();
+      return;
+    }
+    if (g_shadow && ensureUcTypeCleanMask()) {
+      for (int r = dirty.r0; r <= dirty.r1; ++r) {
+        const size_t off = static_cast<size_t>(r) * kCols + dirty.c0;
+        for (int c = 0; c < cols; ++c) {
+          const uint8_t diff = static_cast<uint8_t>(fb[off + c] ^ g_shadow[off + c]);
+          if (diff) {
+            g_ucTypeCleanMask[off + c] |= diff;
+            g_ucTypeCleanHasBits = true;
+          }
+        }
+      }
+    }
+    syncShadow(fb);
+    g_settlePending = true;
+    g_quickSinceHold = 0;
+    g_lastQuickMs = millis();
+    g_lastDisplayMs = g_lastQuickMs;
+    Serial.printf("[epd] x4pro-m%d %u ms (%u bytes)  compare %u, send %u, setup %u, drive %u ms\n",
+                  g_typingRefreshMode, static_cast<unsigned>(millis() - start),
+                  static_cast<unsigned>(windowBytes), static_cast<unsigned>(hashedMs),
+                  static_cast<unsigned>(g_stage[0] / 1000), static_cast<unsigned>(g_stage[1] / 1000),
+                  static_cast<unsigned>(g_stage[2] / 1000));
     return;
   }
   if (quick && g_noBlinkRefresh) {
@@ -2702,11 +2868,17 @@ void idle() {
   }
   if (g_railsOn) {
     const uint32_t since = millis() - g_lastQuickMs;
-    const uint32_t settleAfterMs = g_noBlinkRefresh ? 700u : kSettleAfterMs;
+    const uint32_t settleAfterMs = (g_typingRefreshMode >= 2)
+                                       ? ((g_typingRefreshMode == 4) ? 500u : 450u)
+                                       : (g_noBlinkRefresh ? 700u : kSettleAfterMs);
     if (g_settlePending && since >= settleAfterMs) {
       setPowerSaving(false);
       if (supportsQuickUc8179()) {
-        uc8179Settle();
+        if (g_typingRefreshMode >= 2 && g_ucTypeCleanHasBits) {
+          uc8179MaskedClean(g_display.getFrameBuffer());
+        } else {
+          uc8179Settle();
+        }
       } else if (supportsQuickX3()) {
         x3Settle();
       } else {
@@ -2717,7 +2889,7 @@ void idle() {
 #if FREEINK_DEVICE_X4CLASSIC
     const uint32_t railsOffMs = g_noBlinkRefresh ? kX4cRailsOffNoBlinkMs : kX4cRailsOffMs;
 #else
-    const uint32_t railsOffMs = g_noBlinkRefresh ? kRailsOffNoBlinkMs : kRailsOffAfterMs;
+    const uint32_t railsOffMs = (g_noBlinkRefresh || g_typingRefreshMode >= 2) ? kRailsOffNoBlinkMs : kRailsOffAfterMs;
 #endif
     if (since >= railsOffMs) {
       setPowerSaving(false);
@@ -2759,7 +2931,11 @@ void parkPanel() {
     setPowerSaving(false);
     if (g_settlePending) {
       if (supportsQuickUc8179()) {
-        uc8179Settle();
+        if (g_typingRefreshMode >= 2 && g_ucTypeCleanHasBits) {
+          uc8179MaskedClean(g_display.getFrameBuffer());
+        } else {
+          uc8179Settle();
+        }
       } else if (supportsQuickX3()) {
         x3Settle();
       } else {
@@ -2866,16 +3042,44 @@ void setFastFrames(int frames) {
   if (frames == 0) railsOff();
 }
 
-void setNoBlinkRefresh(bool on) {
-  if (on == g_noBlinkRefresh) return;
-  g_noBlinkRefresh = on;
-  if (on) {
+int typingRefreshModeCount() {
+#if FREEINK_DEVICE_X4PRO
+  return 5;
+#else
+  return 2;
+#endif
+}
+
+const char* typingRefreshModeName(int mode) {
+  switch (mode) {
+    case 1: return "Slow (no blinky)";
+    case 2: return "Fast (but grey text)";
+    case 3: return "Medium";
+    case 4: return "Slow (and black)";
+    case 0:
+    default: return "Fast (but blinky)";
+  }
+}
+
+void setTypingRefreshMode(int mode) {
+  const int maxMode = typingRefreshModeCount() - 1;
+  if (mode < 0) mode = 0;
+  if (mode > maxMode) mode = maxMode;
+  if (mode == g_typingRefreshMode) return;
+  g_typingRefreshMode = mode;
+  g_noBlinkRefresh = (mode == 1);
+  resetUcTypeCleanMask();
+  if (mode >= 1) {
     g_settlePending = false;
     g_quickSinceHold = 0;
   }
 }
 
-bool noBlinkRefresh() { return g_noBlinkRefresh; }
+int typingRefreshMode() { return g_typingRefreshMode; }
+
+void setNoBlinkRefresh(bool on) { setTypingRefreshMode(on ? 1 : 0); }
+
+bool noBlinkRefresh() { return g_typingRefreshMode == 1; }
 
 void setScanMode(bool on) {
   if (on == g_scanMode) return;

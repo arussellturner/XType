@@ -584,9 +584,12 @@ test("index.html says what is new in each version, in a few plain points, newest
     }
   }
   // Newest first: the dates in the titles never go up.
-  const months = { November: 11, December: 12 };
+  const months = {
+    January: 1, February: 2, March: 3, April: 4, May: 5, June: 6,
+    July: 7, August: 8, September: 9, October: 10, November: 11, December: 12,
+  };
   const dates = versions.map((block) => {
-    const m = /(November|December) (\d+)(?:[^,]*)?, (\d{4})/.exec(plain(block.slice(0, block.indexOf("</h3>"))));
+    const m = /(January|February|March|April|May|June|July|August|September|October|November|December) (\d+)(?:[^,]*)?, (\d{4})/.exec(plain(block.slice(0, block.indexOf("</h3>"))));
     assert.ok(m, "a version title without a date");
     return Number(m[3]) * 10000 + months[m[1]] * 100 + Number(m[2]);
   });

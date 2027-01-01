@@ -46,10 +46,16 @@ void show(Refresh mode = Refresh::Fast);
 // with lighter blacks and more ghosting until the next clean-up refresh.
 void setFastFrames(int frames);
 int defaultFastFrames();
-// When true ("Slow (no blinky)"), typing and menu updates use the panel's
-// factory partial waveform with rails held up between updates: slower than the
-// short custom typing LUT, but with zero background greying and no settle blink
-// when typing pauses.
+// Typing refresh modes:
+//   0 = Fast (but blinky)    [all devices, default]
+//   1 = Slow (no blinky)     [all devices]
+//   2 = Fast (but grey text) [X4 Pro only — 45 ms @ 200 Hz + masked pause clean]
+//   3 = Medium               [X4 Pro only — 60 ms @ 200 Hz + masked pause clean]
+//   4 = Slow (and black)     [X4 Pro only — 70 ms @ 200 Hz + masked pause clean]
+void setTypingRefreshMode(int mode);
+int typingRefreshMode();
+int typingRefreshModeCount();
+const char* typingRefreshModeName(int mode);
 void setNoBlinkRefresh(bool on);
 bool noBlinkRefresh();
 // X4 Pro: the UC8179's frame-rate setting (register 0x30, 0..15) during quick

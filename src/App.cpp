@@ -163,7 +163,7 @@ void App::begin() {
   settings_ = storage::loadSettings();
   hw::canvas().setOrientation(settings_.orientation);
   hw::setFastFrames(hw::defaultFastFrames());
-  hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
+  hw::setTypingRefreshMode(settings_.typingRefresh);
   keyboard::setLayout(xcore::keyLayoutIndex(settings_.keyboardLayout.c_str()));
   xcore::setFontFamily(settings_.fontFamily);
   editor_.setScrollMode(settings_.scrollMode);
@@ -2706,7 +2706,7 @@ void App::settingsMenuText() {
       row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
     }
     row(TypingMode, "Typing mode", typingModeName(settings_.scrollMode));
-    row(TypingRefresh, "Typing refresh", settings_.noBlinkRefresh ? "Slow (no blinky)" : "Fast (but blinky)");
+    row(TypingRefresh, "Typing refresh", hw::typingRefreshModeName(settings_.typingRefresh));
     row(Caret, "Caret style", caretStyleName(settings_.caretStyle));
     row(AutoSleep, "Auto-sleep", formatMinutes(settings_.autoSleepMin));
     if (hw::hasFrontlight()) {
@@ -2772,8 +2772,8 @@ void App::settingsMenuText() {
         nextMode = hw::Refresh::Fast;
         break;
       case TypingRefresh:
-        settings_.noBlinkRefresh = !settings_.noBlinkRefresh;
-        hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
+        settings_.typingRefresh = (settings_.typingRefresh + 1) % hw::typingRefreshModeCount();
+        hw::setTypingRefreshMode(settings_.typingRefresh);
         nextMode = hw::Refresh::Fast;
         break;
       case Caret: {
@@ -3070,7 +3070,7 @@ bool App::noteSettingsText() {
     actions.push_back(Delete);
     menu.add("Typing mode", typingModeName(settings_.scrollMode));
     actions.push_back(TypingMode);
-    menu.add("Typing refresh", settings_.noBlinkRefresh ? "Slow (no blinky)" : "Fast (but blinky)");
+    menu.add("Typing refresh", hw::typingRefreshModeName(settings_.typingRefresh));
     actions.push_back(TypingRefresh);
     menu.add("Caret style", caretStyleName(settings_.caretStyle));
     actions.push_back(Caret);
@@ -3116,8 +3116,8 @@ bool App::noteSettingsText() {
         nextMode = hw::Refresh::Fast;
         break;
       case TypingRefresh:
-        settings_.noBlinkRefresh = !settings_.noBlinkRefresh;
-        hw::setNoBlinkRefresh(settings_.noBlinkRefresh);
+        settings_.typingRefresh = (settings_.typingRefresh + 1) % hw::typingRefreshModeCount();
+        hw::setTypingRefreshMode(settings_.typingRefresh);
         storage::saveSettings(settings_);
         nextMode = hw::Refresh::Fast;
         break;
