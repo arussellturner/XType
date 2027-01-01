@@ -1202,7 +1202,7 @@ a:hover {
   background: transparent;
   color: var(--muted);
   border: none;
-  border-bottom: 2.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
   cursor: pointer;
   transition: color 0.14s ease, border-color 0.14s ease;
 }
@@ -1215,7 +1215,7 @@ a:hover {
 .site-tab.selected {
   color: var(--ink);
   font-weight: 700;
-  border-bottom-color: var(--ink);
+  border-bottom-color: var(--green);
 }
 
 .tab-pill {
