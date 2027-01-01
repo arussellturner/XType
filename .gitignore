@@ -6,9 +6,15 @@ dist/
 *.pyc
 __pycache__/
 .DS_Store
-# Never commit credentials copied off the SD card.
+# Never commit credentials copied off the SD card or local secrets/keys.
 config.json
 !docs/config.example.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
 # Flash dumps of the device (contain its saved Wi-Fi passwords).
 .backup/
 # Web flasher firmware payloads are built on demand and pushed only to gh-pages.

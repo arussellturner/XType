@@ -1079,3 +1079,33 @@ test("Test Beta versions section and beta manifest binaries are valid", () => {
     validateAppImage(bytes, betaEntry.path);
   }
 });
+
+test("security: no private keys, tokens, config.json, or local secrets exist in web/", () => {
+  const forbiddenNames = new Set(["config.json", ".env", "OAuthDefaults.h"]);
+  const secretPatterns = [
+    { name: "PEM private key body", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\r\n]+[A-Za-z0-9+/=]{20,}/ },
+    { name: "plaintext Google OAuth secret", re: /GOCSPX-[A-Za-z0-9_-]{10,}/ },
+    { name: "Google API key", re: /AIza[0-9A-Za-z_-]{30,}/ },
+    { name: "GitHub token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/ },
+    { name: "Google OAuth refresh/access token", re: /\b(?:ya29\.[0-9A-Za-z_-]{20,}|1\/\/[0-9A-Za-z_-]{30,})\b/ },
+  ];
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === "vendor") continue;
+        walk(full);
+        continue;
+      }
+      assert.ok(!forbiddenNames.has(ent.name), `forbidden secret file in web/: ${full}`);
+      assert.ok(!/\.(pem|key|p12|pfx)$/i.test(ent.name), `forbidden key file in web/: ${full}`);
+      if (/\.(png|jpg|jpeg|pdf|woff2?)$/i.test(ent.name)) continue;
+      if (ent.name === "test.mjs") continue;
+      const text = fs.readFileSync(full, "utf8");
+      for (const { name, re } of secretPatterns) {
+        assert.doesNotMatch(text, re, `${name} found in ${path.relative(__dirname, full)}`);
+      }
+    }
+  };
+  walk(__dirname);
+});
