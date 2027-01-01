@@ -16,7 +16,10 @@ const DEVICES = {
 
 const state = {
   device: "x4",
+  deviceChosen: false,
   mode: "dual",
+  modeChosen: false,
+  selectedBeta: null,
   manifest: null,
   busy: false,
   port: null,
@@ -225,21 +228,6 @@ function formatDate(dateStr) {
   return `${MONTH_NAMES[month - 1]} ${day}, ${year}`;
 }
 
-function updateDeviceVersions() {
-  for (const devId of Object.keys(DEVICES)) {
-    const dev = state.manifest?.devices?.[devId];
-    const ver = dev?.version;
-    const dateStr = dev?.updatedDate ? formatDate(dev.updatedDate) : "";
-    const text = ver
-      ? `XType ${ver}${dateStr ? ` · Updated ${dateStr}` : ""}`
-      : "Version unavailable until manifest loads";
-    for (const prefix of ["tab-ver-", "emu-ver-"]) {
-      const el = $(`${prefix}${devId}`);
-      if (el) el.textContent = text;
-    }
-  }
-}
-
 function updateDirectDownloads() {
   for (const card of document.querySelectorAll("[data-dl-device][data-dl-key]")) {
     const devId = card.dataset.dlDevice;
@@ -329,10 +317,8 @@ function setProgress(active, label = "", pct = 0, detail = "") {
 function updateSizes() {
   const devManifest = state.manifest?.devices?.[state.device];
   if (!devManifest?.files) {
-    $("dual-versions").textContent = "Versions unavailable until manifest loads";
-    $("standalone-versions").textContent = "Version unavailable until manifest loads";
-    $("dual-size").textContent = "Sizes unavailable until manifest loads";
-    $("standalone-size").textContent = "Sizes unavailable until manifest loads";
+    if ($("dual-versions")) $("dual-versions").textContent = "Versions unavailable until manifest loads";
+    if ($("standalone-versions")) $("standalone-versions").textContent = "Version unavailable until manifest loads";
     return;
   }
   const f = devManifest.files;
@@ -341,9 +327,11 @@ function updateSizes() {
   const cpVer = f.crosspoint.version || devManifest.crosspointVersion || "";
   const cpDate = f.crosspoint.updatedDate ? formatDate(f.crosspoint.updatedDate) : "";
 
-  $("standalone-versions").textContent = state.localXtype
-    ? `Local XType: ${state.localXtype.name}`
-    : `XType ${xtypeVer}${xtypeDate ? ` · Updated ${xtypeDate}` : ""}`;
+  if ($("standalone-versions")) {
+    $("standalone-versions").textContent = state.localXtype
+      ? `Local XType: ${state.localXtype.name}`
+      : `XType ${xtypeVer}${xtypeDate ? ` (${xtypeDate})` : ""}`;
+  }
 
   const xtypeDualLabel = state.localXtype
     ? `Local XType (${state.localXtype.name})`
@@ -351,17 +339,9 @@ function updateSizes() {
   const cpDualLabel = state.localCrosspoint
     ? `Local CrossPoint (${state.localCrosspoint.name})`
     : `CrossPoint ${cpVer}${cpDate ? ` (${cpDate})` : ""}`;
-  $("dual-versions").textContent = `${xtypeDualLabel} · ${cpDualLabel}`;
-
-  const xtypeSize = state.localXtype ? state.localXtype.bytes.length : f.xtype.size;
-  const standaloneTotal = f.bootloader.size + f.partitions_standalone.size + xtypeSize;
-  $("standalone-size").textContent = `${DEVICES[state.device].label} download: ${formatMB(standaloneTotal)}`;
-
-  const cpSize = state.localCrosspoint ? state.localCrosspoint.bytes.length : f.crosspoint.size;
-  const dualTotal = f.bootloader.size + f.partitions_dual.size + xtypeSize + cpSize;
-  $("dual-size").textContent =
-    `${DEVICES[state.device].label} download: ${formatMB(dualTotal)} ` +
-    `(XType ${formatMB(xtypeSize)} + CrossPoint ${formatMB(cpSize)})`;
+  if ($("dual-versions")) {
+    $("dual-versions").textContent = `${xtypeDualLabel}\n${cpDualLabel}`;
+  }
 }
 
 function safetyAssessment() {
@@ -376,7 +356,7 @@ function safetyAssessment() {
   if (state.connectedChip !== expected.chip) {
     return {
       ok: false,
-      text: `Device mismatch: connected board is ${DEVICES[state.connectedDeviceId].label} (${state.connectedChip}), but ${expected.label} is selected in step 2.`,
+      text: `Device mismatch: connected board is ${DEVICES[state.connectedDeviceId].label} (${state.connectedChip}), but ${expected.label} is selected under Select your device.`,
     };
   }
   if (state.flashSize !== ESP32C3_EXPECTED_FLASH_SIZE) {
@@ -389,35 +369,35 @@ function safetyAssessment() {
   if (state.device === "x3" && layoutId === "launcher") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected in step 2.",
+      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected under Select your device.",
     };
   }
   if (state.device === "x4" && layoutId === "stock_x3") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected in step 2.",
+      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected under Select your device.",
     };
   }
   if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "launcher") {
     return {
       ok: true,
-      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 or X4 v1 (USB-C) in step 2)`,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X3 or X4 v1 (USB-C))`,
     };
   }
   if (state.connectedChip === "ESP32-S3") {
     return {
       ok: true,
-      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X4 v2 ("Classic") or X4 Pro in step 2)`,
+      text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize} — confirm X4 v2 ("Classic") or X4 Pro)`,
     };
   }
   return { ok: true, text: `Ready — ${expected.label} (${state.connectedChip}, ${state.flashSize})` };
 }
 
 function updateUI() {
-  const isX3 = state.device === "x3";
-  const isX4 = state.device === "x4";
-  const isX4c = state.device === "x4c";
-  const isPro = state.device === "x4pro";
+  const isX3 = state.deviceChosen && state.device === "x3";
+  const isX4 = state.deviceChosen && state.device === "x4";
+  const isX4c = state.deviceChosen && state.device === "x4c";
+  const isPro = state.deviceChosen && state.device === "x4pro";
   $("tab-x3").classList.toggle("selected", isX3);
   $("tab-x3").setAttribute("aria-selected", String(isX3));
   $("tab-x4").classList.toggle("selected", isX4);
@@ -430,15 +410,14 @@ function updateUI() {
   $("x4c-notice").classList.toggle("hidden", !isX4c);
   $("x4pro-notice").classList.toggle("hidden", !isPro);
 
-  $("mode-dual").classList.toggle("selected", !state.selectedBeta && state.mode === "dual");
-  $("mode-standalone").classList.toggle("selected", !state.selectedBeta && state.mode === "standalone");
+  $("mode-dual").classList.toggle("selected", state.modeChosen && !state.selectedBeta && state.mode === "dual");
+  $("mode-standalone").classList.toggle("selected", state.modeChosen && !state.selectedBeta && state.mode === "standalone");
   $("beta-versions")?.classList.toggle("beta-selected", Boolean(state.selectedBeta));
 
   for (const el of document.querySelectorAll(".device-tab, .mode-card")) {
     el.disabled = state.busy;
   }
 
-  updateDeviceVersions();
   updateSizes();
   updateDirectDownloads();
 
@@ -450,6 +429,7 @@ function updateUI() {
     el.textContent = text;
     return el;
   };
+  const deviceChipText = state.deviceChosen ? DEVICES[state.device].short : "choose device";
   if (state.selectedBeta) {
     const betaChip = document.createElement("span");
     betaChip.className = "flash-chip flash-chip-beta";
@@ -460,30 +440,53 @@ function updateUI() {
     betaChip.replaceChildren(betaTag, ` ${state.selectedBeta.beta.version} (${setupLabel})`);
     flashButton.replaceChildren(
       "Flash my ",
-      chip(DEVICES[state.device].short),
+      chip(deviceChipText),
       " with ",
       betaChip,
     );
   } else {
+    const modeChipText = state.modeChosen
+      ? state.mode === "dual"
+        ? "Dual Boot: XType + CrossPoint"
+        : "XType Only"
+      : "choose firmware";
     flashButton.replaceChildren(
       "Flash my ",
-      chip(DEVICES[state.device].short),
+      chip(deviceChipText),
       " with ",
-      chip(state.mode === "dual" ? "Dual Boot: XType + CrossPoint" : "XType Only"),
+      chip(modeChipText),
     );
   }
 
   const connected = Boolean(state.esploader);
   const serialSupported = "serial" in navigator;
+  $("connect-panel")?.classList.toggle("selected", connected);
+  $("btn-connect").classList.toggle("hidden", connected);
   $("btn-connect").disabled = state.busy || !serialSupported || connected;
+  $("btn-connect-all").classList.toggle("hidden", connected);
   $("btn-connect-all").disabled = state.busy || !serialSupported || connected;
+  $("connect-hint")?.classList.toggle("hidden", connected);
   $("btn-disconnect").classList.toggle("hidden", !connected);
   $("btn-disconnect").disabled = state.busy;
+
+  const revealStep = (id, show) => {
+    const el = $(id);
+    if (!el) return;
+    const wasRevealed = el.classList.contains("revealed");
+    el.classList.toggle("revealed", show);
+    if (show && !wasRevealed) {
+      requestAnimationFrame(() => el.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+    }
+  };
+  revealStep("step-firmware", state.deviceChosen);
+  revealStep("step-connect", state.deviceChosen && state.modeChosen);
+  revealStep("step-flash", (state.deviceChosen && state.modeChosen && connected) || Boolean($("status-ok")?.textContent));
 
   const safety = safetyAssessment();
   const manifestReady = Boolean(state.manifest?.devices?.[state.device]);
   const hasLocalForMode = Boolean(state.localXtype && (state.mode !== "dual" || state.localCrosspoint));
-  const canFlash = !state.busy && connected && safety.ok && (manifestReady || hasLocalForMode);
+  const canFlash =
+    !state.busy && connected && state.deviceChosen && state.modeChosen && safety.ok && (manifestReady || hasLocalForMode);
 
   $("btn-flash").disabled = !canFlash;
   $("btn-backup").disabled = state.busy || !connected || !state.connectedDeviceId;
@@ -599,7 +602,9 @@ function renderBetaVersions() {
       btn.addEventListener("click", () => {
         if (state.busy) return;
         state.device = beta.device;
+        state.deviceChosen = true;
         state.mode = mode;
+        state.modeChosen = true;
         state.selectedBeta = { beta, mode };
         updateUI();
       });
@@ -694,10 +699,34 @@ async function disconnectDevice() {
   updateUI();
 }
 
+function friendlyConnectError(err) {
+  const raw = String(err?.message || err || "").replace(/\.+$/, "");
+  const lower = raw.toLowerCase();
+  if (lower.includes("already open") || lower.includes("in use") || lower.includes("busy") || lower.includes("failed to open")) {
+    return "Couldn't open the USB port — another browser tab or app may be using your device. Close any other flasher tabs, press the Reset button on your device, and click Connect via USB again.";
+  }
+  if (lower.includes("disconnect") || lower.includes("lost") || lower.includes("device has been lost")) {
+    return "Lost connection to your device. Check your USB data cable, press the Reset button on your device, and click Connect via USB again.";
+  }
+  return "Couldn't connect to your device. Press the Reset button on your device (or hold Power for 1 second to wake it), make sure you're using a USB data cable, and click Connect via USB again.";
+}
+
+function friendlyFlashError(err) {
+  const raw = String(err?.message || err || "").replace(/\.+$/, "");
+  const lower = raw.toLowerCase();
+  if (lower.includes("lost") || lower.includes("disconnect") || lower.includes("cable") || lower.includes("networkerror")) {
+    return "Connection was interrupted while flashing. Reconnect your USB cable, press the Reset button on your device, and try again — nothing is permanently broken.";
+  }
+  if (lower.includes("timeout") || lower.includes("timed out") || lower.includes("sync")) {
+    return "Your device stopped responding while flashing. Press the Reset button on your device, reconnect, and try again.";
+  }
+  return `Flashing didn't finish (${raw}). Press the Reset button on your device, reconnect, and try again.`;
+}
+
 async function connectDevice(useFilters) {
   clearFeedback();
   progressAt = "connect-";
-  setProgress(true, "Waiting for USB serial permission…", 0, "Select your device in the browser dialog.");
+  setProgress(true, "Waiting for USB permission…", 0, "Pick your device in the browser pop-up.");
   let port;
   try {
     port = useFilters
@@ -707,7 +736,7 @@ async function connectDevice(useFilters) {
     setProgress(false);
     progressAt = "";
     if (err?.name !== "NotFoundError") {
-      setBanner("connect-err", err?.message || String(err));
+      setBanner("connect-err", friendlyConnectError(err));
     }
     return;
   }
@@ -794,10 +823,7 @@ async function connectDevice(useFilters) {
     showLog();
     await disconnectDevice();
     setProgress(false);
-    setBanner(
-      "connect-err",
-      `Could not connect: ${errText}. Make sure the device is awake and no other serial monitor is open.`
-    );
+    setBanner("connect-err", friendlyConnectError(err));
   } finally {
     progressAt = "";
     state.busy = false;
@@ -893,7 +919,7 @@ async function runFlashMode(mode) {
     logLine(`[error] ${err?.message || err}`);
     showLog();
     setProgress(false);
-    setBanner("status-err", `Flashing failed: ${err?.message || err}`);
+    setBanner("status-err", friendlyFlashError(err));
   } finally {
     state.busy = false;
     updateUI();
@@ -982,28 +1008,44 @@ function initEvents() {
   $("tab-x3").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x3";
-    if (state.selectedBeta && state.selectedBeta.beta.device !== "x3") state.selectedBeta = null;
+    state.deviceChosen = true;
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x3") {
+      state.selectedBeta = null;
+      state.modeChosen = false;
+    }
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x3";
     updateUI();
   });
   $("tab-x4").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4";
-    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4") state.selectedBeta = null;
+    state.deviceChosen = true;
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4") {
+      state.selectedBeta = null;
+      state.modeChosen = false;
+    }
     if (state.connectedChip === "ESP32-C3") state.connectedDeviceId = "x4";
     updateUI();
   });
   $("tab-x4c").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4c";
-    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4c") state.selectedBeta = null;
+    state.deviceChosen = true;
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4c") {
+      state.selectedBeta = null;
+      state.modeChosen = false;
+    }
     if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4c";
     updateUI();
   });
   $("tab-x4pro").addEventListener("click", () => {
     if (state.busy) return;
     state.device = "x4pro";
-    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4pro") state.selectedBeta = null;
+    state.deviceChosen = true;
+    if (state.selectedBeta && state.selectedBeta.beta.device !== "x4pro") {
+      state.selectedBeta = null;
+      state.modeChosen = false;
+    }
     if (state.connectedChip === "ESP32-S3") state.connectedDeviceId = "x4pro";
     updateUI();
   });
@@ -1012,12 +1054,14 @@ function initEvents() {
     if (state.busy) return;
     state.selectedBeta = null;
     state.mode = "dual";
+    state.modeChosen = true;
     updateUI();
   });
   $("mode-standalone").addEventListener("click", () => {
     if (state.busy) return;
     state.selectedBeta = null;
     state.mode = "standalone";
+    state.modeChosen = true;
     updateUI();
   });
 
@@ -1071,86 +1115,106 @@ function initEvents() {
     btn.addEventListener("click", () => setDownloadFilter(btn.dataset.dlFilter || "all"));
   }
 
+  const SITE_VIEWS = [
+    { id: "flasher", nav: "nav-flasher", view: "view-flasher" },
+    { id: "emulator", nav: "nav-emulator", view: "view-emulator" },
+    { id: "keyboards", nav: "nav-keyboards", view: "view-keyboards" },
+    { id: "whats-new", nav: "nav-whats-new", view: "view-whats-new" },
+    { id: "feedback", nav: "nav-feedback", view: "view-feedback" },
+    { id: "tools", nav: null, view: "view-tools" },
+    { id: "downloads", nav: null, view: "view-downloads" },
+  ];
+
+  function setProduct(product, updateHash) {
+    const isReader = product === "reader";
+    $("prod-xtype")?.classList.toggle("selected", !isReader);
+    $("prod-xtype")?.setAttribute("aria-selected", String(!isReader));
+    $("prod-reader")?.classList.toggle("selected", isReader);
+    $("prod-reader")?.setAttribute("aria-selected", String(isReader));
+    $("product-xtype-shell")?.classList.toggle("hidden", isReader);
+    $("view-reader")?.classList.toggle("hidden", !isReader);
+    if (isReader) {
+      document.querySelector(".page")?.classList.remove("emu-wide");
+      if (updateHash && location.hash !== "#reader") history.replaceState(null, "", "#reader");
+    } else if (updateHash && location.hash === "#reader") {
+      history.replaceState(null, "", "#flasher");
+    }
+  }
+
   function setSiteView(view, updateHash) {
-    const isEmu = view === "emulator";
-    $("nav-flasher").classList.toggle("selected", !isEmu);
-    $("nav-flasher").setAttribute("aria-selected", String(!isEmu));
-    $("nav-emulator").classList.toggle("selected", isEmu);
-    $("nav-emulator").setAttribute("aria-selected", String(isEmu));
-    $("view-flasher").classList.toggle("hidden", isEmu);
-    $("view-emulator").classList.toggle("hidden", !isEmu);
-    document.querySelector(".page")?.classList.toggle("emu-wide", isEmu);
+    setProduct("xtype", false);
+    const active = SITE_VIEWS.some((v) => v.id === view) ? view : "flasher";
+    for (const item of SITE_VIEWS) {
+      const on = item.id === active;
+      if (item.nav) {
+        $(item.nav)?.classList.toggle("selected", on);
+        $(item.nav)?.setAttribute("aria-selected", String(on));
+      }
+      $(item.view)?.classList.toggle("hidden", !on);
+    }
+    document.querySelector(".page")?.classList.toggle("emu-wide", active === "emulator");
     if (updateHash) {
-      const targetHash = isEmu ? "#emulator" : "#flasher";
+      const targetHash = `#${active}`;
       if (location.hash !== targetHash) history.replaceState(null, "", targetHash);
     }
-    window.dispatchEvent(new CustomEvent("xtype-view-change", { detail: { view } }));
-  }
-
-  function openDirectDownloads() {
-    const el = $("direct-downloads");
-    if (el) {
-      el.open = true;
-      requestAnimationFrame(() => el.scrollIntoView());
+    if (active === "tools" || active === "downloads") {
+      window.scrollTo?.({ top: 0, behavior: "smooth" });
     }
+    window.dispatchEvent(new CustomEvent("xtype-view-change", { detail: { view: active } }));
   }
 
-  function openBetaVersions() {
-    const el = $("beta-versions");
-    if (el) {
-      el.open = true;
-      requestAnimationFrame(() => el.scrollIntoView());
-    }
+  for (const item of SITE_VIEWS) {
+    if (item.nav) $(item.nav)?.addEventListener("click", () => setSiteView(item.id, true));
   }
+  $("btn-tools-back")?.addEventListener("click", () => setSiteView("flasher", true));
+  $("btn-downloads-back")?.addEventListener("click", () => setSiteView("flasher", true));
+  $("prod-xtype")?.addEventListener("click", () => setProduct("xtype", true));
+  $("prod-reader")?.addEventListener("click", () => setProduct("reader", true));
+  $("btn-back-xtype")?.addEventListener("click", () => setProduct("xtype", true));
+  $("btn-reader-feedback")?.addEventListener("click", () => setSiteView("feedback", true));
 
-  document.querySelector('a[href="#direct-downloads"]')?.addEventListener("click", () => {
-    setSiteView("flasher", false);
-    openDirectDownloads();
+  $("feedback-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const type = $("fb-type")?.value || "General feedback";
+    const device = $("fb-device")?.value || "Not sure / General";
+    const summary = ($("fb-title")?.value || "").trim();
+    const details = ($("fb-body")?.value || "").trim();
+    if (!summary || !details) return;
+    const title = `[${type}] ${summary}`;
+    const body = `**Type:** ${type}\n**Device:** ${device}\n\n${details}\n\n---\n_Submitted via the XType website feedback form._`;
+    const url =
+      `https://github.com/arussellturner/XType/issues/new?labels=${encodeURIComponent("Customer feedback")}` +
+      `&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+    window.open(url, "_blank", "noopener");
+    setBanner("feedback-ok", "Opened a pre-filled GitHub issue tagged 'Customer feedback'. Click 'Submit new issue' on GitHub to send it!");
   });
 
-  document.querySelector('a[href="#beta-versions"]')?.addEventListener("click", () => {
-    setSiteView("flasher", false);
-    openBetaVersions();
-  });
-
-  // Sections below both views that start closed: a link to one opens it.
-  const pageAccordions = ["compatible-keyboards", "whats-new"];
-  function openPageAccordion(id) {
-    const el = $(id);
-    if (!el || !pageAccordions.includes(id)) return false;
-    el.open = true;
-    requestAnimationFrame(() => el.scrollIntoView());
-    return true;
-  }
-  for (const id of pageAccordions) {
-    for (const link of document.querySelectorAll(`a[href="#${id}"]`)) {
-      link.addEventListener("click", () => openPageAccordion(id));
+  function applyHash() {
+    const h = location.hash.replace(/^#/, "");
+    if (h === "reader") {
+      setProduct("reader", false);
+    } else if (h === "compatible-keyboards" || h === "keyboards") {
+      setSiteView("keyboards", false);
+    } else if (h === "more-tools" || h === "tools") {
+      setSiteView("tools", false);
+    } else if (h === "direct-downloads" || h === "downloads") {
+      setSiteView("downloads", false);
+    } else if (h === "beta-versions") {
+      setSiteView("flasher", false);
+      const el = $("beta-versions");
+      if (el) {
+        el.open = true;
+        requestAnimationFrame(() => el.scrollIntoView());
+      }
+    } else if (SITE_VIEWS.some((v) => v.id === h)) {
+      setSiteView(h, false);
+    } else {
+      setSiteView("flasher", false);
     }
   }
 
-  $("nav-flasher").addEventListener("click", () => setSiteView("flasher", true));
-  $("nav-emulator").addEventListener("click", () => setSiteView("emulator", true));
-  window.addEventListener("hashchange", () => {
-    // These sit below the flasher and the emulator alike: no change of view.
-    if (openPageAccordion(location.hash.slice(1))) return;
-    const isEmu = location.hash === "#emulator";
-    setSiteView(isEmu ? "emulator" : "flasher", false);
-    if (!isEmu && location.hash === "#direct-downloads") {
-      openDirectDownloads();
-    } else if (!isEmu && location.hash === "#beta-versions") {
-      openBetaVersions();
-    }
-  });
-
-  if (location.hash === "#emulator") {
-    setSiteView("emulator", false);
-  } else if (location.hash === "#direct-downloads") {
-    openDirectDownloads();
-  } else if (location.hash === "#beta-versions") {
-    openBetaVersions();
-  } else {
-    openPageAccordion(location.hash.slice(1));
-  }
+  window.addEventListener("hashchange", applyHash);
+  applyHash();
 }
 
 // A fault in this page's own code must never pass in silence (it once left the

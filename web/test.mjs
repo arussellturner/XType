@@ -311,16 +311,13 @@ test("index.html direct-download .bin links exist and match manifest.json", () =
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   assert.ok(html.includes("Xteink X4 v1 (USB-C)"), "missing Xteink X4 v1 (USB-C) label in web/index.html");
   assert.ok(html.includes('Xteink X4 v2 ("Classic")'), 'missing Xteink X4 v2 ("Classic") label in web/index.html');
-  assert.ok(html.includes("Beta. Not device tested."), "missing Beta. Not device tested. badge in web/index.html");
   assert.ok(html.includes('id="tab-x4c"'), "missing #tab-x4c device tab in web/index.html");
   assert.ok(html.includes('id="emu-tab-x4c"'), "missing #emu-tab-x4c emulator tab in web/index.html");
-  for (const id of ["tab-ver-x3", "tab-ver-x4", "tab-ver-x4c", "tab-ver-x4pro", "emu-ver-x3", "emu-ver-x4", "emu-ver-x4c", "emu-ver-x4pro", "dual-versions", "standalone-versions"]) {
+  for (const id of ["dual-versions", "standalone-versions"]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id} version element in web/index.html`);
   }
-  const startIdx = html.search(/<details\b[^>]*id="direct-downloads"[^>]*>/);
-  assert.ok(startIdx >= 0, "missing #direct-downloads accordion in web/index.html");
-  const openTagMatch = /<details\b[^>]*id="direct-downloads"[^>]*>/.exec(html.slice(startIdx));
-  assert.ok(openTagMatch && !/\bopen\b/.test(openTagMatch[0]), "#direct-downloads must be collapsed by default");
+  const startIdx = html.indexOf('id="direct-downloads"');
+  assert.ok(startIdx >= 0, "missing #direct-downloads panel in web/index.html");
   const endIdx = html.indexOf('id="view-emulator"', startIdx);
   assert.ok(endIdx > startIdx, "missing #view-emulator after #direct-downloads");
   const sectionHtml = html.slice(startIdx, endIdx);
@@ -570,8 +567,8 @@ test("index.html says what is new in each version, in a few plain points, newest
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const start = html.indexOf('id="whats-new"');
   assert.ok(start >= 0, "missing #whats-new section in web/index.html");
-  assert.ok(html.includes('href="#whats-new"'), "missing a link to #whats-new");
-  const section = html.slice(start, html.indexOf("</details>", start));
+  assert.ok(html.includes('id="nav-whats-new"'), "missing #nav-whats-new tab button");
+  const section = html.slice(start, html.indexOf("</section>", start));
   const plain = (t) => t.replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, " ").replace(/\s+/g, " ").trim();
   const versions = section.split('<div class="news-version">').slice(1);
   assert.ok(versions.length >= 3, `the earlier versions are listed too, not just ${versions.length}`);
@@ -604,21 +601,24 @@ test("index.html says what is new in each version, in a few plain points, newest
   }
 });
 
-test("Compatible keyboards and What's new are closed accordions, What's new last, and their links open them", () => {
+test("top navigation has Install XType, See XType online, Compatible keyboards, What's new, Give me feedback, and footer links Specialty tools & Direct downloads", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  const kb = html.indexOf('<details class="accordion" id="compatible-keyboards">');
-  const news = html.indexOf('<details class="accordion" id="whats-new">');
-  assert.ok(kb >= 0 && news >= 0, "both are accordions, and neither starts open");
-  assert.ok(kb < news, "What's new comes after Compatible keyboards");
-  const after = html.slice(html.indexOf("</details>", news));
-  assert.ok(!after.includes('<details class="accordion"'), "What's new is the last accordion on the page");
-  for (const id of ["compatible-keyboards", "whats-new"]) {
-    assert.match(html.slice(html.indexOf(`id="${id}"`)), /^[^>]*>\s*<summary>[^<]+<\/summary>/, `${id} has a summary to click`);
+  for (const [id, label] of [
+    ["nav-flasher", "Install XType"],
+    ["nav-emulator", "See XType online"],
+    ["nav-keyboards", "Compatible keyboards"],
+    ["nav-whats-new", "What&rsquo;s new"],
+    ["nav-feedback", "Give me feedback"],
+  ]) {
+    const idx = html.indexOf(`id="${id}"`);
+    assert.ok(idx >= 0, `missing nav tab #${id}`);
+    assert.ok(html.slice(idx, idx + 120).includes(label), `#${id} should say ${label}`);
   }
-  // A closed section cannot be jumped to: the script opens it when its link is used.
-  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
-  assert.match(app, /pageAccordions = \["compatible-keyboards", "whats-new"\]/);
-  assert.match(app, /openPageAccordion\(location\.hash\.slice\(1\)\)/);
+  for (const viewId of ["view-flasher", "view-emulator", "view-keyboards", "view-whats-new", "view-feedback", "view-tools", "view-downloads", "view-reader"]) {
+    assert.ok(html.includes(`id="${viewId}"`), `missing view #${viewId}`);
+  }
+  assert.ok(html.includes('href="#tools"') && html.includes('href="#downloads"'), "missing footer links for Specialty tools and Direct downloads");
+  assert.ok(!html.includes('id="btn-emu-download-rtf"'), "Download .rtf button should be removed from emulator");
 });
 
 test("an image released in the latest release carries that release's version", () => {
@@ -633,40 +633,44 @@ test("an image released in the latest release carries that release's version", (
   }
 });
 
-test("the support bar is at the top of the page, under the header", () => {
+test("the support bar sits in the footer area below a hairline and above the footer links", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const wrap = html.indexOf('class="footer-wrap"');
   const bar = html.indexOf('class="support-bar"');
-  assert.ok(bar >= 0, "missing the support bar");
+  const footer = html.indexOf('<footer class="footer">');
+  assert.ok(wrap >= 0 && bar > wrap && footer > bar, "support bar sits inside .footer-wrap above <footer>");
   assert.equal(html.split('class="support-bar"').length - 1, 1, "one support bar, not two");
-  assert.ok(html.indexOf("</header>") < bar && bar < html.indexOf('class="site-tabs"'), "it sits between the header and the tabs");
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(css, /\.footer-wrap \{[^}]*border-top: 1px solid var\(--rule\);/);
 });
 
-test("each device's flag sits under the rule of its card, above its version", () => {
+test("device cards stay clean with just device names and no pre-selected green state on initial load", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  const feet = [...html.matchAll(/<div class="tab-foot">\s*<span class="badge [^"]*">([^<]+)<\/span>\s*<div class="tab-version" id="((?:tab|emu)-ver-[a-z0-9]+)">/g)];
-  assert.equal(feet.length, 8, "four flasher cards and four emulator cards");
-  const flags = Object.fromEntries(feet.map((m) => [m[2], m[1]]));
-  assert.equal(flags["tab-ver-x3"], "Verified on hardware");
-  assert.equal(flags["tab-ver-x4c"], "Beta. Not device tested.");
-  // No flag is left beside a device's name.
-  assert.doesNotMatch(html, /<div class="tab-title-row">\s*<span class="tab-name">[^<]*<\/span>\s*<span class="badge/);
+  for (const id of ["tab-x3", "tab-x4", "tab-x4c", "tab-x4pro"]) {
+    const m = new RegExp(`<button[^>]*id="${id}"[^>]*>`).exec(html);
+    assert.ok(m, `missing #${id}`);
+    assert.doesNotMatch(m[0], /class="[^"]*\bselected\b/, `#${id} should not start pre-selected`);
+  }
+  for (const id of ["mode-dual", "mode-standalone"]) {
+    const m = new RegExp(`<button[^>]*id="${id}"[^>]*>`).exec(html);
+    assert.ok(m, `missing #${id}`);
+    assert.doesNotMatch(m[0], /class="[^"]*\bselected\b/, `#${id} should not start pre-selected`);
+  }
 });
 
-test("the flash button names the device and the setup chosen, each in a box", () => {
+test("the flash button names the device and the setup chosen, underlined on the button", () => {
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   for (const name of ['short: "X3"', 'short: "X4 v1 (USB-C)"', `short: 'X4 v2 ("Classic")'`, 'short: "X4 Pro"']) {
     assert.ok(app.includes(name), `missing the device name ${name}`);
   }
-  assert.match(app, /"Flash my ",\s*chip\(DEVICES\[state\.device\]\.short\),\s*" with ",\s*chip\(state\.mode === "dual" \? "Dual Boot: XType \+ CrossPoint" : "XType Only"\)/);
-  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.match(html, /id="btn-flash" disabled>\s*Flash my <span class="flash-chip">X4 v1 \(USB-C\)<\/span> with <span class="flash-chip">Dual Boot: XType \+ CrossPoint<\/span>/);
+  assert.match(app, /"Flash my ",\s*chip\(deviceChipText\),\s*" with ",\s*chip\(modeChipText\)/);
   const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
-  assert.match(css, /\.flash-chip \{[^}]*background: var\(--surface\);[^}]*color: var\(--ink\);/);
+  assert.match(css, /\.flash-chip \{[^}]*text-decoration: underline;/);
 });
 
 test("what is selected has a bold line all the way round and a green fill", () => {
   const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
-  const rule = /\.device-tab\.selected,\s*\.mode-card\.selected,\s*\.emu-device-tab\.selected \{([^}]*)\}/.exec(css);
+  const rule = /\.device-tab\.selected,\s*\.mode-card\.selected,\s*\.emu-device-tab\.selected,\s*\.panel\.selected \{([^}]*)\}/.exec(css);
   assert.ok(rule, "one rule for every selected card");
   assert.match(rule[1], /border-color: var\(--green\);/);
   assert.match(rule[1], /outline: 2px solid var\(--green\);/);
@@ -913,9 +917,14 @@ test("the flasher page works once a device is connected, and shows the log while
     for (const device of Object.keys(DEVICES)) {
       for (const mode of ["dual", "standalone"]) {
         connect(device);
+        state.deviceChosen = true;
+        state.modeChosen = true;
         state.mode = mode;
         updateUI(); // the published page threw here, and stayed busy for good
         assert.equal(page.el("connection-badge").textContent, `${DEVICES[device].label} connected`);
+        assert.equal(page.el("connect-panel").classList.contains("selected"), true, "connect panel turns green when connected");
+        assert.equal(page.el("btn-connect").classList.contains("hidden"), true, "Connect via USB hides when connected");
+        assert.equal(page.el("btn-connect-all").classList.contains("hidden"), true, "Show all ports hides when connected");
         assert.equal(page.el("btn-flash").disabled, false, `${device}/${mode}: Flash is not offered`);
         assert.equal(
           page.el("btn-flash").textContent,
@@ -958,7 +967,7 @@ test("the flasher page works once a device is connected, and shows the log while
     assert.equal(statCommits, 2, "a failed flash start was not counted");
     assert.equal(page.el("flash-count-badge").textContent, "Installed 43 times");
     assert.equal(state.busy, false);
-    assert.match(page.el("status-err").textContent, /^Flashing failed: the cable was pulled/);
+    assert.match(page.el("status-err").textContent, /Reset button on your device/);
     assert.equal(flasher.celebrations, 1, "confetti for a flash that failed");
     assert.match(page.el("log-output").textContent, /\[error\] the cable was pulled/);
     assert.equal(page.el("btn-flash").disabled, false, "Flash cannot be tried again");
@@ -976,7 +985,7 @@ test("the flasher page works once a device is connected, and shows the log while
     state.device = "no-such-device";
     await runFlashMode("dual").catch((err) => faults.push(err));
     assert.equal(state.busy, false, "a fault left the page busy");
-    assert.match(page.el("status-err").textContent, /^Flashing failed: /);
+    assert.match(page.el("status-err").textContent, /Flashing didn't finish|Reset button on your device/);
     state.device = "x4";
     state.esploader = null;
     updateUI();
@@ -1002,7 +1011,7 @@ test("the flasher log is in the Flash box, under the Flash button and the progre
   assert.match(js, /async function runFullBackup\(\) \{[\s\S]*?try \{\s*updateUI\(\);\s*showLog\(\);/);
 });
 
-test("the flasher goes: connect, select the device, select the firmware, flash", () => {
+test("the flasher goes: select your device, select the firmware you want, connect your device, flash your device", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const at = (needle) => {
     const i = html.indexOf(needle);
@@ -1010,18 +1019,18 @@ test("the flasher goes: connect, select the device, select the firmware, flash",
     return i;
   };
   const steps = [
-    at('<h2 id="step-connect-heading">1. Connect your device</h2>'),
+    at('<h2 id="step-device-heading">Select your device</h2>'),
+    at('id="tab-x3"'),
+    at('id="tab-x4pro"'),
+    at('<h2 id="step-mode-heading">Select the firmware you want</h2>'),
+    at('id="mode-dual"'),
+    at('id="mode-standalone"'),
+    at('<h2 id="step-connect-heading">Connect your device</h2>'),
     at('id="btn-connect"'),
     at('id="device-info"'),
     at('id="connect-progress-wrap"'),
     at('id="connect-err"'),
-    at('<h2 id="step-device-heading">2. Select the device you just connected</h2>'),
-    at('id="tab-x3"'),
-    at('id="tab-x4pro"'),
-    at('<h2 id="step-mode-heading">3. Select the firmware you want</h2>'),
-    at('id="mode-dual"'),
-    at('id="mode-standalone"'),
-    at('<h2 id="step-flash-heading">4. Flash my device</h2>'),
+    at('<h2 id="step-flash-heading">Flash your device</h2>'),
     at('id="btn-flash"'),
     at('id="progress-wrap"'),
     at('id="status-ok"'),
@@ -1029,14 +1038,13 @@ test("the flasher goes: connect, select the device, select the firmware, flash",
     at('id="more-tools"'),
   ];
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i] > steps[i - 1], `out of order at item ${i}`);
-  assert.ok(at('id="connection-badge"') < at('id="btn-connect"'), "whether a device is connected is said in step 1");
-  // What connecting has to say is said in step 1; what flashing has to say, in step 4.
+  assert.ok(at('id="connection-badge"') < at('id="btn-connect"'), "whether a device is connected is said in the Connect section");
+  // What connecting has to say is said in Connect; what flashing has to say, in Flash.
   const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   const connect = /async function connectDevice\(useFilters\) \{[\s\S]*?\n\}\n/.exec(js)[0];
   assert.match(connect, /progressAt = "connect-";/);
   assert.ok(connect.includes('"connect-err"') && !connect.includes('"status-err"'));
   assert.match(connect, /finally \{\s*progressAt = "";/);
-  assert.ok(!/selected above|tab above/.test(js), "the device is no longer chosen above the Connect button");
 });
 
 test("privacy policy discloses the anonymous flash counter", () => {

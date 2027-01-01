@@ -1097,8 +1097,6 @@ function initEmulatorUI() {
     $("emu-screen-wrap").focus({ preventScroll: true });
   });
 
-  $("btn-emu-download-rtf").addEventListener("click", downloadActiveNoteRtf);
-
   $("btn-emu-reset").addEventListener("click", () => {
     try {
       localStorage.removeItem(STORAGE_KEY);
