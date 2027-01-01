@@ -1,0 +1,20 @@
+[
+  {
+    "id": "x4pro-reader-typing-modes",
+    "device": "x4pro",
+    "version": "v2027.01.01_beta",
+    "date": "2027-01-01",
+    "title": "X4 Pro — XType Reader typing refresh modes",
+    "notes": "Adds three new X4 Pro Typing refresh modes from XType Reader — Fast (but grey text), Medium, and Slow (and black) — using 200 Hz end-aligned waveforms with flash-free masked pause cleanup, while keeping both existing Fast (but blinky) and Slow (no blinky) modes.",
+    "file": "XType-x4pro-v2027.01.01_beta.bin"
+  },
+  {
+    "id": "x4c-idle-grey-fix",
+    "device": "x4c",
+    "version": "v2026.12.28_beta",
+    "date": "2026-12-28",
+    "title": "X4 v2 (\"Classic\") — Idle grey-shift fix",
+    "notes": "Puts the X4 Classic display controller (UC8279, UC8179, or SSD1677) into deep sleep with a floating border after ~2 seconds of idling, refreshes the full panel when waking from a short pause, and runs a full clean refresh when resuming after 30+ seconds of idle so the screen cannot suddenly shift grey.",
+    "file": "XType-x4c-v2026.12.28_beta.bin"
+  }
+]

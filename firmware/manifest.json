@@ -1,0 +1,239 @@
+{
+  "version": "v2027.01.01",
+  "release": 1,
+  "updatedDate": "2027-01-01",
+  "crosspointVersion": "v2.1.0rc",
+  "commit": "046fa97",
+  "builtAt": "2027-01-01T15:01:58-08:00",
+  "devices": {
+    "x3": {
+      "name": "Xteink X3",
+      "chip": "ESP32-C3",
+      "flashSize": "16MB",
+      "version": "v2027.01.01",
+      "updatedDate": "2027-01-01",
+      "crosspointVersion": "v2.1.0rc",
+      "crosspointUpdatedDate": "2026-11-29",
+      "files": {
+        "bootloader": {
+          "path": "firmware/x3/bootloader.bin",
+          "size": 18688,
+          "sha256": "46893df6619f0c7d7689fa309e76551e964e3d83d68c38ccb3e52ed8c3537226",
+          "version": "IDF 5.5.5",
+          "updatedDate": "2026-12-06",
+          "updatedAt": "2026-12-06T09:22:13-08:00"
+        },
+        "partitions_standalone": {
+          "path": "firmware/partitions_standalone.bin",
+          "size": 3072,
+          "sha256": "e87397c26d7b94796aad66d0371970d395f34390806f93e41a14042c8a1443a4",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-28",
+          "updatedAt": "2026-11-28T21:44:37-08:00"
+        },
+        "partitions_dual": {
+          "path": "firmware/partitions_dual.bin",
+          "size": 3072,
+          "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T01:30:52-08:00"
+        },
+        "xtype": {
+          "path": "firmware/x3/XType.bin",
+          "size": 4445872,
+          "sha256": "db537a6eb6a8a8d4438ff6a295b4329f605fb2062d3e50c666bbe617cc11ad4f",
+          "version": "v2027.01.01",
+          "updatedDate": "2027-01-01",
+          "updatedAt": "2027-01-01T14:59:36-08:00"
+        },
+        "crosspoint": {
+          "path": "firmware/x4/CrossPoint-XType.bin",
+          "size": 5694480,
+          "sha256": "801320f2c51afb01afebadec93bd3f40ed03c08206a6fbad0f6f541dd459f271",
+          "version": "v2.1.0rc",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T11:32:04-08:00"
+        }
+      }
+    },
+    "x4": {
+      "name": "Xteink X4 v1 (USB-C)",
+      "chip": "ESP32-C3",
+      "flashSize": "16MB",
+      "version": "v2027.01.01",
+      "updatedDate": "2027-01-01",
+      "crosspointVersion": "v2.1.0rc",
+      "crosspointUpdatedDate": "2026-11-29",
+      "files": {
+        "bootloader": {
+          "path": "firmware/x4/bootloader.bin",
+          "size": 18688,
+          "sha256": "46893df6619f0c7d7689fa309e76551e964e3d83d68c38ccb3e52ed8c3537226",
+          "version": "IDF 5.5.5",
+          "updatedDate": "2026-12-06",
+          "updatedAt": "2026-12-06T09:20:38-08:00"
+        },
+        "partitions_standalone": {
+          "path": "firmware/partitions_standalone.bin",
+          "size": 3072,
+          "sha256": "e87397c26d7b94796aad66d0371970d395f34390806f93e41a14042c8a1443a4",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-28",
+          "updatedAt": "2026-11-28T21:44:37-08:00"
+        },
+        "partitions_dual": {
+          "path": "firmware/partitions_dual.bin",
+          "size": 3072,
+          "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T01:30:52-08:00"
+        },
+        "xtype": {
+          "path": "firmware/x4/XType.bin",
+          "size": 4454432,
+          "sha256": "90c2f6a88dd3cc83c5df93042cbb8f36769aff30b32a9757ccbd8d14e084d5d4",
+          "version": "v2027.01.01",
+          "updatedDate": "2027-01-01",
+          "updatedAt": "2027-01-01T14:16:08-08:00"
+        },
+        "crosspoint": {
+          "path": "firmware/x4/CrossPoint-XType.bin",
+          "size": 5694480,
+          "sha256": "801320f2c51afb01afebadec93bd3f40ed03c08206a6fbad0f6f541dd459f271",
+          "version": "v2.1.0rc",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T11:32:04-08:00"
+        }
+      }
+    },
+    "x4c": {
+      "name": "Xteink X4 v2 (\"Classic\")",
+      "chip": "ESP32-S3",
+      "flashSize": "16MB",
+      "beta": true,
+      "version": "v2027.01.01-beta",
+      "updatedDate": "2027-01-01",
+      "crosspointVersion": "v2.1.0rc",
+      "crosspointUpdatedDate": "2026-12-06",
+      "files": {
+        "bootloader": {
+          "path": "firmware/x4c/bootloader.bin",
+          "size": 18720,
+          "sha256": "15f88ae11793eddc5b7e1f770fba54b10a6f59809c14d7c51cfbf0db8d2fa3ca",
+          "version": "IDF 5.5.5",
+          "updatedDate": "2026-12-06",
+          "updatedAt": "2026-12-06T09:25:03-08:00"
+        },
+        "partitions_standalone": {
+          "path": "firmware/partitions_standalone.bin",
+          "size": 3072,
+          "sha256": "e87397c26d7b94796aad66d0371970d395f34390806f93e41a14042c8a1443a4",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-28",
+          "updatedAt": "2026-11-28T21:44:37-08:00"
+        },
+        "partitions_dual": {
+          "path": "firmware/partitions_dual.bin",
+          "size": 3072,
+          "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T01:30:52-08:00"
+        },
+        "xtype": {
+          "path": "firmware/x4c/XType-x4c.bin",
+          "size": 4299120,
+          "sha256": "b538f5d23966f0a28be018569df8246568627972846abfd8b426e5d0bcf3e84e",
+          "version": "v2027.01.01-beta",
+          "updatedDate": "2027-01-01",
+          "updatedAt": "2027-01-01T15:00:40-08:00"
+        },
+        "crosspoint": {
+          "path": "firmware/x4c/CrossPoint-XType-x4c.bin",
+          "size": 5575808,
+          "sha256": "ec2e9b949c1c299b5928d141082c9f830c468ad4b147d7e23ad436da42cb93a7",
+          "version": "v2.1.0rc",
+          "updatedDate": "2026-12-06",
+          "updatedAt": "2026-12-06T09:29:32-08:00"
+        }
+      }
+    },
+    "x4pro": {
+      "name": "Xteink X4 Pro",
+      "chip": "ESP32-S3",
+      "flashSize": "16MB",
+      "version": "v2027.01.01",
+      "updatedDate": "2027-01-01",
+      "crosspointVersion": "v2.1.0rc",
+      "crosspointUpdatedDate": "2026-12-13",
+      "files": {
+        "bootloader": {
+          "path": "firmware/x4pro/bootloader.bin",
+          "size": 18720,
+          "sha256": "15f88ae11793eddc5b7e1f770fba54b10a6f59809c14d7c51cfbf0db8d2fa3ca",
+          "version": "IDF 5.5.5",
+          "updatedDate": "2026-12-06",
+          "updatedAt": "2026-12-06T09:28:15-08:00"
+        },
+        "partitions_standalone": {
+          "path": "firmware/partitions_standalone.bin",
+          "size": 3072,
+          "sha256": "e87397c26d7b94796aad66d0371970d395f34390806f93e41a14042c8a1443a4",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-28",
+          "updatedAt": "2026-11-28T21:44:37-08:00"
+        },
+        "partitions_dual": {
+          "path": "firmware/partitions_dual.bin",
+          "size": 3072,
+          "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce",
+          "version": "Layout v1",
+          "updatedDate": "2026-11-29",
+          "updatedAt": "2026-11-29T01:30:52-08:00"
+        },
+        "xtype": {
+          "path": "firmware/x4pro/XType-x4pro.bin",
+          "size": 4305264,
+          "sha256": "290285e664403971d0fa0a7d950f713c2792a758d8817ad9d6ef9396d11b8df9",
+          "version": "v2027.01.01",
+          "updatedDate": "2027-01-01",
+          "updatedAt": "2027-01-01T14:15:22-08:00"
+        },
+        "crosspoint": {
+          "path": "firmware/x4pro/CrossPoint-XType-x4pro.bin",
+          "size": 5589408,
+          "sha256": "9dbf627028e0c673db5e198ae6a6416e7147ac042df483ca2a8d0ea5642228be",
+          "version": "v2.1.0rc",
+          "updatedDate": "2026-12-13",
+          "updatedAt": "2026-12-13T15:34:05-08:00"
+        }
+      }
+    }
+  },
+  "betas": [
+    {
+      "id": "x4pro-reader-typing-modes",
+      "device": "x4pro",
+      "version": "v2027.01.01_beta",
+      "date": "2027-01-01",
+      "title": "X4 Pro \u2014 XType Reader typing refresh modes",
+      "notes": "Adds three new X4 Pro Typing refresh modes from XType Reader \u2014 Fast (but grey text), Medium, and Slow (and black) \u2014 using 200 Hz end-aligned waveforms with flash-free masked pause cleanup, while keeping both existing Fast (but blinky) and Slow (no blinky) modes.",
+      "path": "firmware/beta/XType-x4pro-v2027.01.01_beta.bin",
+      "size": 4305264,
+      "sha256": "290285e664403971d0fa0a7d950f713c2792a758d8817ad9d6ef9396d11b8df9"
+    },
+    {
+      "id": "x4c-idle-grey-fix",
+      "device": "x4c",
+      "version": "v2026.12.28_beta",
+      "date": "2026-12-28",
+      "title": "X4 v2 (\"Classic\") \u2014 Idle grey-shift fix",
+      "notes": "Puts the X4 Classic display controller (UC8279, UC8179, or SSD1677) into deep sleep with a floating border after ~2 seconds of idling, refreshes the full panel when waking from a short pause, and runs a full clean refresh when resuming after 30+ seconds of idle so the screen cannot suddenly shift grey.",
+      "path": "firmware/beta/XType-x4c-v2026.12.28_beta.bin",
+      "size": 4297776,
+      "sha256": "8a7451a5833155fc12b2261b8100d353a76e830148381cef9745ea85b24d5b98"
+    }
+  ]
+}
