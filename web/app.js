@@ -8,10 +8,10 @@ import {
 } from "./partitions.js";
 
 const DEVICES = {
-  x3: { id: "x3", label: "Xteink X3", short: "X3", chip: "ESP32-C3", hasCrosspointDual: true },
-  x4: { id: "x4", label: "Xteink X4 v1 (USB-C)", short: "X4 v1 (USB-C)", chip: "ESP32-C3", hasCrosspointDual: true },
-  x4c: { id: "x4c", label: 'Xteink X4 v2 ("Classic")', short: 'X4 v2 ("Classic")', chip: "ESP32-S3", hasCrosspointDual: true, beta: true },
-  x4pro: { id: "x4pro", label: "Xteink X4 Pro", short: "X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
+  x3: { id: "x3", label: "XTEINK X3", short: "X3", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4: { id: "x4", label: "XTEINK X4 v1 (USB-C)", short: "X4 v1 (USB-C)", chip: "ESP32-C3", hasCrosspointDual: true },
+  x4c: { id: "x4c", label: 'XTEINK X4 v2 ("Classic")', short: 'X4 v2 ("Classic")', chip: "ESP32-S3", hasCrosspointDual: true, beta: true },
+  x4pro: { id: "x4pro", label: "XTEINK X4 Pro", short: "X4 Pro", chip: "ESP32-S3", hasCrosspointDual: true },
 };
 
 const state = {
@@ -369,13 +369,13 @@ function safetyAssessment() {
   if (state.device === "x3" && layoutId === "launcher") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches Xteink X4 v1 (USB-C) (Launcher-X4), but Xteink X3 is selected under Select your device.",
+      text: "Device mismatch: partition table matches XTEINK X4 v1 (USB-C) (Launcher-X4), but XTEINK X3 is selected under Select your device.",
     };
   }
   if (state.device === "x4" && layoutId === "stock_x3") {
     return {
       ok: false,
-      text: "Device mismatch: partition table matches stock Xteink X3, but Xteink X4 v1 (USB-C) is selected under Select your device.",
+      text: "Device mismatch: partition table matches stock XTEINK X3, but XTEINK X4 v1 (USB-C) is selected under Select your device.",
     };
   }
   if (state.connectedChip === "ESP32-C3" && layoutId !== "stock_x3" && layoutId !== "launcher") {
@@ -468,19 +468,6 @@ function updateUI() {
   $("connect-hint")?.classList.toggle("hidden", connected);
   $("btn-disconnect").classList.toggle("hidden", !connected);
   $("btn-disconnect").disabled = state.busy;
-
-  const revealStep = (id, show) => {
-    const el = $(id);
-    if (!el) return;
-    const wasRevealed = el.classList.contains("revealed");
-    el.classList.toggle("revealed", show);
-    if (show && !wasRevealed) {
-      requestAnimationFrame(() => el.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
-    }
-  };
-  revealStep("step-firmware", state.deviceChosen);
-  revealStep("step-connect", state.deviceChosen && state.modeChosen);
-  revealStep("step-flash", (state.deviceChosen && state.modeChosen && connected) || Boolean($("status-ok")?.textContent));
 
   const safety = safetyAssessment();
   const manifestReady = Boolean(state.manifest?.devices?.[state.device]);

@@ -1,4 +1,4 @@
-// Interactive WASM firmware emulator controller for Xteink X3, X4 v1 (USB-C), X4 v2 ("Classic") & X4 Pro.
+// Interactive WASM firmware emulator controller for XTEINK X3, X4 v1 (USB-C), X4 v2 ("Classic") & X4 Pro.
 // Lazy-loads ./emu/xtype_emu_*.js when the #emulator tab opens and caches each
 // compiled WebAssembly.Module so switching devices is instant.
 

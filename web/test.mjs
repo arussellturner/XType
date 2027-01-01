@@ -309,8 +309,8 @@ test("manifest.json entries exist and match SHA-256 and image headers for x3, x4
 
 test("index.html direct-download .bin links exist and match manifest.json", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  assert.ok(html.includes("Xteink X4 v1 (USB-C)"), "missing Xteink X4 v1 (USB-C) label in web/index.html");
-  assert.ok(html.includes('Xteink X4 v2 ("Classic")'), 'missing Xteink X4 v2 ("Classic") label in web/index.html');
+  assert.ok(html.includes("XTEINK X4 v1 (USB-C)"), "missing XTEINK X4 v1 (USB-C) label in web/index.html");
+  assert.ok(html.includes('XTEINK X4 v2 ("Classic")'), 'missing XTEINK X4 v2 ("Classic") label in web/index.html');
   assert.ok(html.includes('id="tab-x4c"'), "missing #tab-x4c device tab in web/index.html");
   assert.ok(html.includes('id="emu-tab-x4c"'), "missing #emu-tab-x4c emulator tab in web/index.html");
   for (const id of ["dual-versions", "standalone-versions"]) {
@@ -955,7 +955,7 @@ test("the flasher page works once a device is connected, and shows the log while
     assert.equal(page.el("progress-wrap").classList.contains("hidden"), true);
     assert.equal(page.el("log-accordion").open, true, "the log stays open to be read");
     const log = page.el("log-output").textContent;
-    assert.match(log, /\[flash\] Starting mode=dual for Xteink X4 v1 \(USB-C\)/);
+    assert.match(log, /\[flash\] Starting mode=dual for XTEINK X4 v1 \(USB-C\)/);
     assert.match(log, /\[verify\] XType firmware: \d+ bytes/);
     assert.match(log, /\[flash\] Done\. The device is restarting\./);
     assert.equal(page.el("btn-connect").disabled, false, "Connect is not offered again");
@@ -1019,18 +1019,18 @@ test("the flasher goes: select your device, select the firmware you want, connec
     return i;
   };
   const steps = [
-    at('<h2 id="step-device-heading">Select your device</h2>'),
+    at('<h2 id="step-device-heading">1. Select your device</h2>'),
     at('id="tab-x3"'),
     at('id="tab-x4pro"'),
-    at('<h2 id="step-mode-heading">Select the firmware you want</h2>'),
+    at('<h2 id="step-mode-heading">2. Select the firmware you want</h2>'),
     at('id="mode-dual"'),
     at('id="mode-standalone"'),
-    at('<h2 id="step-connect-heading">Connect your device</h2>'),
+    at('<h2 id="step-connect-heading">3. Connect your device</h2>'),
     at('id="btn-connect"'),
     at('id="device-info"'),
     at('id="connect-progress-wrap"'),
     at('id="connect-err"'),
-    at('<h2 id="step-flash-heading">Flash your device</h2>'),
+    at('<h2 id="step-flash-heading">4. Flash your device</h2>'),
     at('id="btn-flash"'),
     at('id="progress-wrap"'),
     at('id="status-ok"'),

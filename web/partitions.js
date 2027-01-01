@@ -138,7 +138,7 @@ export function classifyLayout(parsed) {
   ) {
     return {
       id: "stock_x4pro",
-      label: 'Stock Xteink X4 v2 ("Classic") / X4 Pro layout (0x7E0000 slots)',
+      label: 'Stock XTEINK X4 v2 ("Classic") / X4 Pro layout (0x7E0000 slots)',
       nvsSize,
       nvsPreserved5Pages,
       canUpdateXtypeOnly: false,
@@ -163,7 +163,7 @@ export function classifyLayout(parsed) {
   ) {
     return {
       id: "stock_x3",
-      label: "Stock Xteink X3 layout (0x770000 slots)",
+      label: "Stock XTEINK X3 layout (0x770000 slots)",
       nvsSize,
       nvsPreserved5Pages,
       canUpdateXtypeOnly: true,
